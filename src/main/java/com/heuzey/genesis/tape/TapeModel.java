@@ -6,14 +6,14 @@ import com.heuzey.genesis.feed.FeedInfo;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalTime;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Every trade for one symbol, in arrival order. Never drops or merges one. Used on one thread only. */
+/**
+ * Recent trades for one symbol, in arrival order. Each stays until {@link #forgetBefore} passes it,
+ * and none is dropped sooner or merged. Used on one thread only.
+ */
 public final class TapeModel {
 
     private record Key(String exchange, long id) {
@@ -24,11 +24,10 @@ public final class TapeModel {
     /** Official and corrected closing prints. They arrive just after 4:00 PM but belong to regular hours. */
     private static final Set<String> CLOSING_PRINTS = Set.of("6", "9", "M");
 
-    private final List<TapeRow> rows = new ArrayList<>();
+    private final RowRing rows = new RowRing();
     private final Map<Key, TapeRow> byId = new HashMap<>();
-    /** Positions in {@link #rows} that pass the filter. Unused while there is no filter. */
-    private int[] shown = new int[256];
-    private int shownCount;
+    /** The rows that pass the filter. Empty while there is no filter. */
+    private final RowRing shown = new RowRing();
     private BigDecimal minimumSize = BigDecimal.ZERO;
 
     private BigDecimal bid;
@@ -36,6 +35,7 @@ public final class TapeModel {
     private FeedEvent.State state = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
     private Instant lostAt;
     private long trades;
+    private long forgotten;
     private long unmatched;
 
     public void apply(FeedEvent event) {
@@ -59,7 +59,7 @@ public final class TapeModel {
     }
 
     private void trade(FeedEvent.Trade t) {
-        TapeRow row = new TapeRow(t.time(), t.exchange(), t.price(), t.size(), bid, ask);
+        TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange(), t.id(), t.price(), t.size(), bid, ask);
         row.side = side(row);
         row.extended = isExtended(t.time(), t.conditions());
         byId.put(new Key(t.exchange(), t.id()), row);
@@ -75,6 +75,7 @@ public final class TapeModel {
         }
         byId.put(new Key(c.exchange(), c.newId()), row);
         boolean before = passes(row);
+        row.id = c.newId();
         row.price = c.price();
         row.size = c.size();
         row.side = side(row);
@@ -127,7 +128,7 @@ public final class TapeModel {
     private void append(TapeRow row) {
         rows.add(row);
         if (filtering() && passes(row)) {
-            show(rows.size() - 1);
+            shown.add(row);
         }
     }
 
@@ -139,18 +140,11 @@ public final class TapeModel {
         return row.isGap() || row.size.compareTo(minimumSize) >= 0;
     }
 
-    private void show(int index) {
-        if (shownCount == shown.length) {
-            shown = Arrays.copyOf(shown, shownCount * 2);
-        }
-        shown[shownCount++] = index;
-    }
-
     private void refilter() {
-        shownCount = 0;
+        shown.clear();
         for (int i = 0; filtering() && i < rows.size(); i++) {
             if (passes(rows.get(i))) {
-                show(i);
+                shown.add(rows.get(i));
             }
         }
     }
@@ -161,21 +155,50 @@ public final class TapeModel {
         refilter();
     }
 
+    /**
+     * Drops rows received before the cutoff, so memory use stays level all day.
+     *
+     * @return how many of them were passing the filter
+     */
+    public int forgetBefore(Instant cutoff) {
+        int before = size();
+        while (rows.size() > 0 && rows.get(0).received.isBefore(cutoff)) {
+            TapeRow row = rows.removeOldest();
+            if (shown.size() > 0 && shown.get(0) == row) {
+                shown.removeOldest();
+            }
+            if (!row.isGap()) {
+                byId.remove(new Key(row.exchange(), row.id), row);
+                forgotten++;
+            }
+        }
+        return before - size();
+    }
+
     /** Number of rows that pass the filter. */
     public int size() {
-        return filtering() ? shownCount : rows.size();
+        return filtering() ? shown.size() : rows.size();
     }
 
     public TapeRow row(int index) {
-        return rows.get(filtering() ? shown[index] : index);
+        return filtering() ? shown.get(index) : rows.get(index);
     }
 
-    /** All trades kept, filtered or not. */
+    /** All trades seen since this symbol was loaded, including forgotten ones. */
     public long trades() {
         return trades;
     }
 
-    /** Corrections and cancels for trades from before this symbol was loaded. */
+    /** Trades still in memory, filtered or not. */
+    public long kept() {
+        return trades - forgotten;
+    }
+
+    int trackedIds() {
+        return byId.size();
+    }
+
+    /** Corrections and cancels for trades that are not in memory: forgotten, or from before this symbol was loaded. */
     public long unmatched() {
         return unmatched;
     }

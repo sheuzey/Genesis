@@ -29,7 +29,7 @@ import java.time.Duration;
 
 /**
  * Entry point. {@code --feed=} picks the trade source: iex (default), sip, test or replay.
- * {@code --debug} opens the timing overlay, which Cmd+D also toggles.
+ * {@code --debug} opens the timing box, which Cmd+D also toggles. It never shows on the real feeds.
  */
 public class GenesisApp extends Application {
 

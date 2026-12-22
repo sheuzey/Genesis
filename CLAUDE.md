@@ -42,11 +42,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `schwab`: login, Keychain storage, GET-only REST client, stream
 - `alpaca`: trade and quote stream
 - `feed`: the `TradeFeed` interface, its events, feed hours, the active symbol, the replay feed
-- `tape`: Time & Sales data with no UI code. `TapeModel` keeps every trade.
+- `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
 - `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
-Cmd+D in the app toggles the timing overlay.
+Cmd+D toggles the timing box, on the replay and test feeds only.
 
 Tests use fake servers and never contact Schwab or Alpaca. Keep it that way.
 

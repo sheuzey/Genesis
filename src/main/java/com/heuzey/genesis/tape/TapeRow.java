@@ -17,8 +17,12 @@ public final class TapeRow {
     final BigDecimal bid;
     final BigDecimal ask;
     private final Instant time;
+    /** When it reached this Mac, which decides when it is forgotten. */
+    final Instant received;
     private final Instant gapEnd;
     private final String exchange;
+    /** The exchange's id for this trade. A correction changes it. */
+    long id;
     BigDecimal price;
     BigDecimal size;
     Side side;
@@ -26,8 +30,11 @@ public final class TapeRow {
     boolean corrected;
     boolean cancelled;
 
-    TapeRow(Instant time, String exchange, BigDecimal price, BigDecimal size, BigDecimal bid, BigDecimal ask) {
+    TapeRow(Instant time, Instant received, String exchange, long id, BigDecimal price, BigDecimal size,
+            BigDecimal bid, BigDecimal ask) {
         this.time = time;
+        this.received = received;
+        this.id = id;
         this.gapEnd = null;
         this.exchange = exchange;
         this.price = price;
@@ -39,6 +46,7 @@ public final class TapeRow {
     /** A stretch where trades may be missing. */
     TapeRow(Instant from, Instant to) {
         this.time = from;
+        this.received = to;
         this.gapEnd = to;
         this.exchange = "";
         this.bid = null;

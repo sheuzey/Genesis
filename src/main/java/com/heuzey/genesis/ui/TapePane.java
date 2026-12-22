@@ -21,6 +21,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,9 @@ import java.util.Locale;
 
 /** Time and Sales for the active symbol. {@link #frame} runs once per screen refresh. */
 public final class TapePane extends BorderPane {
+
+    /** How long the tape remembers a trade. */
+    private static final Duration HISTORY = Duration.ofMinutes(4);
 
     private final TradeFeed feed;
     private final TapeCanvas canvas = new TapeCanvas();
@@ -116,7 +120,11 @@ public final class TapePane extends BorderPane {
         context.onChange(this::load);
     }
 
+    /** Shows or hides the timing box. It is for test and simulated data only, never the real market. */
     public void toggleDebug() {
+        if (feed.info().isReal()) {
+            return;
+        }
         debug.setVisible(!debug.isVisible());
         nextStatus = 0;
     }
@@ -169,6 +177,11 @@ public final class TapePane extends BorderPane {
                 arrivals.add(t.arrival().nanos());
             }
         });
+        int forgotten = model.forgetBefore(Instant.now().minus(HISTORY));
+        if (forgotten > 0) {
+            scroll.oldestRemoved(forgotten);
+            dirty = true;
+        }
         boolean refresh = now >= nextStatus;
         if (refresh) {
             nextStatus = now + 250_000_000L;
@@ -203,12 +216,15 @@ public final class TapePane extends BorderPane {
             case RECONNECTING -> "Reconnecting: " + state.detail();
             case FAILED -> "Not connected";
         });
-        count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades", model.trades()));
+        count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades in %d min", model.kept(), HISTORY.toMinutes()));
 
         String next = symbol == null ? "Type a symbol and press Return"
                 : state.status() == FeedEvent.Status.FAILED ? state.detail()
                 : !open ? info.closed() + ". This feed runs " + info.opens() + " to " + info.closes() + " ET on trading days"
-                : isLive ? "Waiting for the first trade" : "Connecting…";
+                : !isLive ? "Connecting…"
+                : model.trades() == 0 ? "Waiting for the first trade"
+                : model.kept() == 0 ? "No trades in the last " + HISTORY.toMinutes() + " minutes"
+                : "No trades this large in the last " + HISTORY.toMinutes() + " minutes";
         if (!next.equals(message)) {
             message = next;
             dirty = true;
@@ -222,8 +238,8 @@ public final class TapePane extends BorderPane {
     String debugText() {
         long received = inbox.tradesReceived();
         return String.format(Locale.US, "received to drawn  p50 %5.1f  p99 %5.1f ms%nframe gap          p50 %5.1f  max %5.1f ms%n"
-                        + "trades received %,d  kept %,d%nunmatched corrections %,d",
+                        + "trades received %,d  handled %,d%nin memory %,d%nunmatched corrections %,d",
                 drawTimes.percentile(50), drawTimes.percentile(99), frameGaps.percentile(50), frameGaps.percentile(100),
-                received, model.trades(), model.unmatched());
+                received, model.trades(), model.kept(), model.unmatched());
     }
 }

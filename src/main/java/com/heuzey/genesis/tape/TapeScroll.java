@@ -22,6 +22,11 @@ public final class TapeScroll {
         return live ? newest : Math.clamp(first, Math.min(newest, visible - 1), newest);
     }
 
+    /** Tells a paused view that the oldest rows are gone, so it stays on the trades it was showing. */
+    public void oldestRemoved(int rows) {
+        first -= rows;
+    }
+
     public boolean live() {
         return live;
     }

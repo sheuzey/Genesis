@@ -122,6 +122,57 @@ class TapeModelTest {
         assertFalse(TapeModel.isExtended(Instant.parse("2026-07-06T13:30:00Z"), Set.of()));
     }
 
+    private void tradeAt(long id, Instant received, int size) {
+        model.apply(new FeedEvent.Trade("X", id, "V", BigDecimal.TEN, BigDecimal.valueOf(size), Set.of(), received,
+                new Arrival(0, received)));
+    }
+
+    @Test
+    void memoryStaysLevelOverHundredsOfThousandsOfTrades() {
+        // 100 a second for 50 minutes, keeping 4 minutes.
+        for (int i = 1; i <= 300_000; i++) {
+            Instant now = NOON.plusMillis(i * 10L);
+            tradeAt(i, now, 100);
+            model.forgetBefore(now.minusSeconds(240));
+        }
+        assertEquals(300_000, model.trades());
+        assertEquals(24_001, model.kept());
+        assertEquals(24_001, model.size());
+        assertEquals(24_001, model.trackedIds());
+    }
+
+    @Test
+    void forgettingRespectsTheFilterAndCorrectedTrades() {
+        for (int i = 0; i < 10; i++) {
+            tradeAt(i, NOON.plusSeconds(i), i % 2 == 0 ? 1000 : 1);
+        }
+        correct(0, 100, "10.00", 1000);
+        model.setMinimumSize(BigDecimal.valueOf(500));
+        assertEquals(5, model.size());
+        assertEquals(2, model.forgetBefore(NOON.plusSeconds(4)));
+        assertEquals(3, model.size());
+        assertEquals(6, model.kept());
+        assertEquals(6, model.trackedIds());
+        // A late cancel for a forgotten trade is harmless.
+        model.apply(new FeedEvent.Cancel("X", "V", 100));
+        assertEquals(1, model.unmatched());
+        assertEquals(3, model.forgetBefore(NOON.plusSeconds(60)));
+        assertEquals(0, model.size());
+    }
+
+    @Test
+    void aPausedViewStaysOnItsTradesAsOldOnesGo() {
+        TapeScroll s = new TapeScroll();
+        s.scrollBy(30, 100, 20);
+        assertEquals(69, s.first(100, 20));
+        s.oldestRemoved(10);
+        assertEquals(59, s.first(90, 20));
+        // Once its trades expire, the view moves on to the oldest that are left.
+        s.oldestRemoved(50);
+        assertEquals(19, s.first(40, 20));
+        assertEquals(-1, s.first(0, 20));
+    }
+
     @Test
     void scrollingDownHoldsStillWhileTradesArrive() {
         TapeScroll s = new TapeScroll();
