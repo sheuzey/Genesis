@@ -19,6 +19,7 @@ public final class MarketState implements DepthListener {
     private final Map<String, Book> books = new ConcurrentHashMap<>();
     private final AtomicLong version = new AtomicLong();
     private volatile Top top;
+    private volatile Shorting shorting;
     private volatile FeedEvent.State state = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
 
     @Override
@@ -34,12 +35,19 @@ public final class MarketState implements DepthListener {
     }
 
     @Override
+    public void onShorting(Shorting newShorting) {
+        shorting = newShorting;
+        version.incrementAndGet();
+    }
+
+    @Override
     public void onState(FeedEvent.State newState) {
         state = newState;
         if (isBroken()) {
             // Old depth looks just like live depth, so it must not stay on screen.
             books.clear();
             top = null;
+            shorting = null;
         }
         version.incrementAndGet();
     }
@@ -61,6 +69,11 @@ public final class MarketState implements DepthListener {
     /** The latest quote, or null if there is none to trust. */
     public Top top() {
         return isBroken() ? null : top;
+    }
+
+    /** Null while unknown. */
+    public Shorting shorting() {
+        return isBroken() ? null : shorting;
     }
 
     public FeedEvent.State state() {

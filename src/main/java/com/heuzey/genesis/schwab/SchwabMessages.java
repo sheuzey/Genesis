@@ -46,15 +46,46 @@ final class SchwabMessages {
     /** Level-one messages carry only what changed, so this remembers the rest. One per subscription. */
     static final class TopMerger {
         private final Map<String, BigDecimal> fields = new HashMap<>();
+        private Boolean hard;
+        private Boolean shortable;
 
         DepthListener.Top merge(JsonNode c, Arrival at) {
-            for (String field : List.of("1", "2", "3", "8")) {
+            for (String field : List.of("1", "2", "3", "8", "11", "12", "47")) {
                 if (c.has(field)) {
                     fields.put(field, c.path(field).decimalValue(BigDecimal.ZERO));
                 }
             }
+            if (c.has("48")) {
+                hard = flag(c.path("48"));
+            }
+            if (c.has("49")) {
+                shortable = flag(c.path("49"));
+            }
             return new DepthListener.Top(c.path("key").asString(""), price("1"), price("2"), price("3"),
                     fields.getOrDefault("8", BigDecimal.ZERO).longValue(), at);
+        }
+
+        /**
+         * VERIFY: fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown.
+         * The restriction is an estimate from today's low, and misses one carried over from the day before.
+         */
+        DepthListener.Shorting shorting(String symbol) {
+            DepthListener.Borrow borrow = shortable == null ? DepthListener.Borrow.UNKNOWN
+                    : !shortable ? DepthListener.Borrow.NONE
+                    : hard == null ? DepthListener.Borrow.UNKNOWN
+                    : hard ? DepthListener.Borrow.HARD : DepthListener.Borrow.EASY;
+            long close = price("12");
+            long last = price("3");
+            long low = price("11") > 0 ? Math.min(price("11"), last) : last;
+            return new DepthListener.Shorting(symbol, borrow, fields.get("47"), close > 0 && last > 0 ? low * 10 <= close * 9 : null);
+        }
+
+        private static Boolean flag(JsonNode n) {
+            if (n.isBoolean()) {
+                return n.asBoolean();
+            }
+            int value = n.asInt(-1);
+            return value == 1 ? Boolean.TRUE : value == 0 ? Boolean.FALSE : null;
         }
 
         private long price(String field) {

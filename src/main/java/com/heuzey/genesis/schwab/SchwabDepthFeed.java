@@ -78,6 +78,7 @@ public final class SchwabDepthFeed implements DepthFeed {
         }
         if (service.equals("LEVELONE_EQUITIES")) {
             s.listener.onTop(s.top.merge(content, at));
+            s.listener.onShorting(s.top.shorting(s.symbol));
         } else if (service.endsWith("_BOOK")) {
             s.listener.onBook(SchwabMessages.book(service, content, at));
         }
@@ -110,7 +111,7 @@ public final class SchwabDepthFeed implements DepthFeed {
 
         @Override
         public void subscribe(SchwabStream stream, String symbol) throws Exception {
-            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8");
+            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,46,47,48,49");
             for (String book : BOOKS) {
                 stream.subscribe(book, symbol, "0,1,2,3");
             }

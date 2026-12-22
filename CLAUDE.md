@@ -29,6 +29,8 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew build    # compile, test and package
 ./gradlew run      # launch the app on Alpaca's IEX feed
 ./gradlew run --args='--feed=replay --debug'   # made-up market, 5,000 trades in one second every 10 s
+./gradlew run --args='--feed=replay --time=08:30'  # the same, starting in pre-market
+./gradlew run --args='--view-only'             # real Schwab position and orders, no order entry
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
@@ -44,8 +46,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
 - `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, newest market and account state
+- `orders`: sessions, order rules, the simulated broker and `OrderManager`, with no UI code. Every order goes through `OrderRules`, then `OrderManager.transmit`, the only place that sends new ones.
 - `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
+
+Orders are simulated on every feed; no code can send one to Schwab until milestone 5. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 

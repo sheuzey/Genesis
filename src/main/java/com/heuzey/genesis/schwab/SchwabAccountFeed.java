@@ -21,7 +21,7 @@ public final class SchwabAccountFeed implements AccountFeed {
             Thread.ofPlatform().daemon().name("schwab-account").factory());
     private final AtomicBoolean queued = new AtomicBoolean();
     private volatile Following following;
-    /** Schwab's stand-in for the account number. Reader thread only. */
+    /** Schwab's stand-in for the account number. */
     private String accountHash;
     /** Set when only a new login can help, so a rejected login is not sent again and again. Reader thread only. */
     private boolean needsLogin;
@@ -45,7 +45,8 @@ public final class SchwabAccountFeed implements AccountFeed {
         refresh();
     }
 
-    /** Reads again soon. Many calls at once cause one read. */
+    /** Many calls at once cause one read. */
+    @Override
     public void refresh() {
         if (!reader.isShutdown() && queued.compareAndSet(false, true)) {
             reader.execute(() -> {
@@ -68,14 +69,7 @@ public final class SchwabAccountFeed implements AccountFeed {
         }
         try {
             needsLogin = false;
-            if (accountHash == null) {
-                accountHash = onlyAccount(rest.accountNumbers());
-            }
-            // Orders first: if one fills in between, the position read after it already includes the fill.
-            JsonNode orders = rest.orders(accountHash);
-            JsonNode account = rest.account(accountHash);
-            Snapshot snapshot = new Snapshot(f.symbol, SchwabMessages.position(account, f.symbol),
-                    SchwabMessages.openOrders(orders, f.symbol));
+            Snapshot snapshot = read(f.symbol);
             if (f == following) {
                 f.listener.onSnapshot(snapshot);
             }
@@ -87,6 +81,18 @@ public final class SchwabAccountFeed implements AccountFeed {
                 f.listener.onUnknown(e instanceof IOException && e.getMessage() != null ? e.getMessage() : "could not read the account");
             }
         }
+    }
+
+    @Override
+    public synchronized Snapshot read(String symbol) throws IOException, InterruptedException {
+        long asOf = System.nanoTime();
+        if (accountHash == null) {
+            accountHash = onlyAccount(rest.accountNumbers());
+        }
+        // Orders first: if one fills in between, the position read after it already includes the fill.
+        JsonNode orders = rest.orders(accountHash);
+        JsonNode account = rest.account(accountHash);
+        return new Snapshot(symbol, SchwabMessages.position(account, symbol), SchwabMessages.openOrders(orders, symbol), asOf);
     }
 
     private static String onlyAccount(JsonNode accounts) throws IOException {

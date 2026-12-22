@@ -2,6 +2,7 @@ package com.heuzey.genesis.feed;
 
 import com.heuzey.genesis.net.Arrival;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /** Receives market state on a feed thread. Each message replaces the one before it. */
@@ -19,9 +20,24 @@ public interface DepthListener {
     record Top(String symbol, long bid, long ask, long last, long volume, Arrival arrival) {
     }
 
+    enum Borrow {
+        EASY, HARD, NONE, UNKNOWN
+    }
+
+    /**
+     * Whether the stock can be shorted.
+     *
+     * @param rate       yearly borrowing cost in percent, or null
+     * @param restricted true under the short sale restriction, or null while unknown
+     */
+    record Shorting(String symbol, Borrow borrow, BigDecimal rate, Boolean restricted) {
+    }
+
     void onBook(Book book);
 
     void onTop(Top top);
+
+    void onShorting(Shorting shorting);
 
     void onState(FeedEvent.State state);
 }

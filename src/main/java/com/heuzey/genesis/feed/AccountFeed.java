@@ -28,7 +28,8 @@ public interface AccountFeed extends AutoCloseable {
         public static final Position FLAT = new Position(BigDecimal.ZERO, BigDecimal.ZERO, null);
     }
 
-    record Snapshot(String symbol, Position position, List<Order> orders) {
+    /** @param asOf {@link System#nanoTime} from just before reading began */
+    record Snapshot(String symbol, Position position, List<Order> orders, long asOf) {
     }
 
     interface Listener {
@@ -40,6 +41,12 @@ public interface AccountFeed extends AutoCloseable {
 
     void follow(String symbol, Listener listener);
 
+    /** Reads now, and blocks until done. Orders are read before the position. */
+    Snapshot read(String symbol) throws Exception;
+
+    /** Reads the followed symbol again soon. Does not block for long. */
+    void refresh();
+
     @Override
     void close();
 
@@ -48,6 +55,15 @@ public interface AccountFeed extends AutoCloseable {
             @Override
             public void follow(String symbol, Listener listener) {
                 listener.onUnknown(why);
+            }
+
+            @Override
+            public Snapshot read(String symbol) throws java.io.IOException {
+                throw new java.io.IOException(why);
+            }
+
+            @Override
+            public void refresh() {
             }
 
             @Override

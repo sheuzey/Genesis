@@ -7,15 +7,21 @@ public final class AccountState implements AccountFeed.Listener {
 
     private volatile AccountFeed.Snapshot snapshot;
     private volatile String unknown = "Loading";
+    private long latest;
 
     @Override
-    public void onSnapshot(AccountFeed.Snapshot newSnapshot) {
+    public synchronized void onSnapshot(AccountFeed.Snapshot newSnapshot) {
+        // Two readers can finish out of order. The older answer loses.
+        if (newSnapshot.asOf() - latest < 0 && latest != 0) {
+            return;
+        }
+        latest = newSnapshot.asOf();
         snapshot = newSnapshot;
         unknown = null;
     }
 
     @Override
-    public void onUnknown(String reason) {
+    public synchronized void onUnknown(String reason) {
         unknown = reason;
         snapshot = null;
     }
