@@ -32,7 +32,16 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
 ```
 
-There are no tests yet, so `./gradlew test` passes without checking anything. Remove this line when the first test is added.
+`./measure` is the milestone 1 console tool. Run it on its own to see its commands. It needs a real terminal for `keys` and `login`.
+
+## Code layout
+
+- `net`: JSON mapper and a WebSocket that stamps arrival times
+- `schwab`: login, Keychain storage, GET-only REST client, stream
+- `alpaca`: trade and quote stream
+- `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
+
+Tests use fake servers and never contact Schwab or Alpaca. Keep it that way.
 
 ## Git
 

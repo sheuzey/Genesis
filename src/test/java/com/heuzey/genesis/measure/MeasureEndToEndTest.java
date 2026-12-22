@@ -1,0 +1,177 @@
+package com.heuzey.genesis.measure;
+
+import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.testing.FakeWebSocketServer;
+import com.heuzey.genesis.testing.MemorySecretStore;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Runs the whole tool against fake Schwab and Alpaca servers. */
+class MeasureEndToEndTest {
+
+    @TempDir
+    Path dir;
+    private final MemorySecretStore secrets = new MemorySecretStore();
+    private final List<String> httpMethods = new CopyOnWriteArrayList<>();
+    private final Set<String> services = ConcurrentHashMap.newKeySet();
+    private volatile String refuse = "";
+    private volatile boolean dropAfterBooks;
+    private HttpServer http;
+    private FakeWebSocketServer schwab;
+    private FakeWebSocketServer alpaca;
+
+    @BeforeEach
+    void start() throws Exception {
+        schwab = new FakeWebSocketServer(new FakeWebSocketServer.Script() {
+            @Override
+            public void connected(FakeWebSocketServer.Connection c, String head) {
+            }
+
+            @Override
+            public void received(FakeWebSocketServer.Connection c, String text) throws Exception {
+                JsonNode r = Json.MAPPER.readTree(text).path("requests").path(0);
+                String service = r.path("service").asString();
+                boolean ok = !service.equals(refuse) && (!service.equals("ADMIN")
+                        || r.path("parameters").path("Authorization").asString().equals("ACCESSTOKEN"));
+                services.add(service);
+                c.send("{\"response\":[{\"service\":\"" + service + "\",\"requestid\":\"" + r.path("requestid").asString()
+                        + "\",\"command\":\"" + r.path("command").asString() + "\",\"content\":{\"code\":" + (ok ? 0 : 3)
+                        + ",\"msg\":\"" + (ok ? "ok" : "denied") + "\"}}]}");
+                if (!ok || service.equals("ADMIN")) {
+                    return;
+                }
+                for (int i = 0; i < 5; i++) {
+                    long now = Instant.now().toEpochMilli();
+                    String content = service.equals("LEVELONE_EQUITIES")
+                            ? "{\"key\":\"TEST\",\"1\":10.01,\"3\":10.02,\"34\":" + now + ",\"35\":" + now + ",\"48\":0,\"49\":1}"
+                            : "{\"key\":\"TEST\",\"1\":" + now + ",\"2\":[{\"0\":10.01,\"1\":200,\"2\":1,\"3\":[{\"0\":\"X\",\"1\":200}]}],\"3\":[]}";
+                    c.send("{\"notify\":[{\"heartbeat\":\"" + now + "\"}]}");
+                    c.send("{\"data\":[{\"service\":\"" + service + "\",\"timestamp\":" + now + ",\"command\":\"SUBS\",\"content\":[" + content + "]}]}");
+                    Thread.sleep(10);
+                }
+                if (dropAfterBooks && service.equals("NASDAQ_BOOK")) {
+                    c.drop();
+                }
+            }
+        });
+        alpaca = new FakeWebSocketServer(new FakeWebSocketServer.Script() {
+            @Override
+            public void connected(FakeWebSocketServer.Connection c, String head) throws Exception {
+                c.send("[{\"T\":\"success\",\"msg\":\"connected\"}]");
+                boolean ok = head.contains("ALPACAID") && head.contains("ALPACASECRET");
+                c.send(ok ? "[{\"T\":\"success\",\"msg\":\"authenticated\"}]" : "[{\"T\":\"error\",\"code\":402,\"msg\":\"auth failed\"}]");
+            }
+
+            @Override
+            public void received(FakeWebSocketServer.Connection c, String text) throws Exception {
+                c.send("[{\"T\":\"subscription\",\"trades\":[\"TEST\"],\"quotes\":[\"TEST\"]}]");
+                c.send("[{\"T\":\"t\",\"S\":\"TEST\",\"p\":10.02,\"s\":5,\"t\":\"" + Instant.now()
+                        + "\"},{\"T\":\"q\",\"S\":\"TEST\",\"t\":\"" + Instant.now() + "\"}]");
+            }
+        });
+        http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        http.createContext("/", x -> {
+            httpMethods.add(x.getRequestMethod());
+            String body = switch (x.getRequestURI().getPath()) {
+                case "/trader/v1/userPreference" -> "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + schwab.uri("/ws")
+                        + "\",\"schwabClientCustomerId\":\"CUSTOMERID\",\"schwabClientCorrelId\":\"b\",\"schwabClientChannel\":\"c\",\"schwabClientFunctionId\":\"d\"}]}";
+                case "/marketdata/v1/markets" -> "{\"equity\":{\"EQ\":{\"sessionHours\":{\"preMarket\":[{\"start\":\"07:00\",\"end\":\"09:30\"}]}}}}";
+                default -> "[]";
+            };
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, bytes.length);
+            x.getResponseBody().write(bytes);
+            x.close();
+        });
+        http.start();
+        secrets.write("schwab-tokens", "{\"access\":\"ACCESSTOKEN\",\"refresh\":\"REFRESHTOKEN\",\"accessExpires\":"
+                + Instant.now().plusSeconds(1800).toEpochMilli() + ",\"loginAt\":" + Instant.now().toEpochMilli() + "}");
+        secrets.write(SchwabAuth.APP_KEY, "APPKEY");
+        secrets.write(SchwabAuth.APP_SECRET, "APPSECRET");
+        secrets.write(AlpacaStream.KEY_ID, "ALPACAID");
+        secrets.write(AlpacaStream.SECRET, "ALPACASECRET");
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        http.stop(0);
+        schwab.close();
+        alpaca.close();
+    }
+
+    private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
+        URI api = URI.create("http://127.0.0.1:" + http.getAddress().getPort());
+        new MeasureCli(secrets, api, alpaca.uri("/v2/"), dir).measure("TEST", length, useSchwab, useAlpaca, "iex");
+        return Files.readString(dir.resolve("docs/feed-measurements.md"));
+    }
+
+    private String capture() throws Exception {
+        try (var files = Files.list(dir.resolve("local/captures"))) {
+            return Files.readString(files.findFirst().orElseThrow());
+        }
+    }
+
+    @Test
+    void measuresEveryFeedReadOnlyAndLeaksNoSecrets() throws Exception {
+        String report = measure(Duration.ofMillis(700), true, true);
+        assertEquals(Set.of("ADMIN", "LEVELONE_EQUITIES", "NYSE_BOOK", "NASDAQ_BOOK"), services);
+        assertTrue(report.contains("| NYSE_BOOK | 4 |"), report);
+        assertTrue(report.contains("| LEVELONE_EQUITIES, bid or ask | 4 |"), report);
+        assertTrue(report.contains("| Alpaca iex trades | 1 |"), report);
+        assertTrue(report.contains("49 (shortable) = `1`"), report);
+        assertTrue(report.contains("preMarket 07:00 to 09:30"), report);
+        assertTrue(report.contains("Venues: X."), report);
+        String capture = capture();
+        assertEquals(17, capture.lines().count());
+        for (String secret : List.of("ACCESSTOKEN", "REFRESHTOKEN", "APPKEY", "APPSECRET", "ALPACAID", "ALPACASECRET", "CUSTOMERID")) {
+            assertFalse(report.contains(secret) || capture.contains(secret), secret);
+        }
+        assertEquals(Set.of("GET"), Set.copyOf(httpMethods));
+    }
+
+    @Test
+    void aRefusedServiceIsReportedAndTheRestStillRuns() throws Exception {
+        refuse = "NYSE_BOOK";
+        String report = measure(Duration.ofMillis(500), true, false);
+        assertTrue(report.contains("NYSE_BOOK SUBS failed: code 3, denied"), report);
+        assertTrue(report.contains("| NASDAQ_BOOK | 4 |"), report);
+    }
+
+    @Test
+    void aLostConnectionEndsTheRunAndMarksItIncomplete() throws Exception {
+        dropAfterBooks = true;
+        long begin = System.nanoTime();
+        String report = measure(Duration.ofSeconds(20), true, false);
+        assertTrue(System.nanoTime() - begin < 15_000_000_000L);
+        assertTrue(report.contains("Schwab connection lost"), report);
+        assertTrue(report.contains("Stopped early"), report);
+    }
+
+    @Test
+    void wrongAlpacaKeysGiveAClearError() {
+        secrets.write(AlpacaStream.SECRET, "WRONG");
+        Exception e = assertThrows(java.io.IOException.class, () -> measure(Duration.ofSeconds(5), false, true));
+        assertEquals("Alpaca login failed: code 402, auth failed", e.getMessage());
+    }
+}

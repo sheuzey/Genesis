@@ -1,0 +1,4 @@
+#!/bin/bash
+# Milestone 1 console tool. Run ./measure on its own to see the commands.
+cd "$(dirname "$0")" || exit 1
+./gradlew -q measureLauncher && exec build/measure/launch "$@"
