@@ -4,11 +4,21 @@ import atlantafx.base.theme.PrimerDark;
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
+import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.ReplayFeed;
+import com.heuzey.genesis.feed.SimulatedAccount;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.schwab.KeychainSecretStore;
+import com.heuzey.genesis.schwab.SchwabAccountFeed;
+import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.schwab.SchwabDepthFeed;
+import com.heuzey.genesis.schwab.SchwabRest;
+import com.heuzey.genesis.schwab.SchwabStream;
+import com.heuzey.genesis.schwab.SecretStore;
+import com.heuzey.genesis.ui.LadderPane;
 import com.heuzey.genesis.ui.TapePane;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
@@ -16,6 +26,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
@@ -25,15 +36,20 @@ import javafx.scene.layout.HBox;
 import javafx.stage.Stage;
 
 import java.net.http.HttpClient;
+import java.time.Clock;
 import java.time.Duration;
 
 /**
- * Entry point. {@code --feed=} picks the trade source: iex (default), sip, test or replay.
- * {@code --debug} opens the timing box, which Cmd+D also toggles. It never shows on the real feeds.
+ * Entry point. {@code --feed=} picks the data: iex (default) or sip for live trades with Schwab depth,
+ * test for Alpaca's test stream, or replay for a made-up market. {@code --debug} opens the timing box,
+ * which Cmd+D also toggles. It never shows on the real feeds.
  */
 public class GenesisApp extends Application {
 
-    private TradeFeed feed;
+    private record Feeds(TradeFeed trades, DepthFeed depth, AccountFeed account) {
+    }
+
+    private Feeds feeds;
     private AnimationTimer frames;
 
     @Override
@@ -41,16 +57,12 @@ public class GenesisApp extends Application {
         Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
 
         String choice = getParameters().getNamed().getOrDefault("feed", "iex");
-        feed = switch (choice) {
-            case "iex" -> alpaca("iex", FeedInfo.IEX);
-            case "sip" -> alpaca("sip", FeedInfo.SIP);
-            case "test" -> alpaca("test", FeedInfo.TEST);
-            case "replay" -> new ReplayFeed();
-            default -> throw new IllegalArgumentException("Unknown feed: " + choice);
-        };
+        feeds = connect(choice);
 
         SymbolContext context = new SymbolContext();
-        TapePane tape = new TapePane(context, feed);
+        LadderPane ladder = new LadderPane(context, feeds.depth, feeds.account, choice.equals("replay"));
+        TapePane tape = new TapePane(context, feeds.trades);
+        tape.alsoShow(ladder::timings);
         TextField symbol = new TextField();
         symbol.setPromptText("Symbol");
         symbol.setPrefColumnCount(8);
@@ -68,7 +80,9 @@ public class GenesisApp extends Application {
         top.setPadding(new Insets(10, 14, 10, 14));
         top.setStyle("-fx-border-color: transparent transparent #21262d transparent;");
 
-        Scene scene = new Scene(new BorderPane(tape, top, null, null, null), 640, 760);
+        SplitPane views = new SplitPane(ladder, tape);
+        views.setDividerPositions(0.56);
+        Scene scene = new Scene(new BorderPane(views, top, null, null, null), 1180, 820);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN), tape::toggleDebug);
         if (getParameters().getUnnamed().contains("--debug")) {
             tape.toggleDebug();
@@ -77,6 +91,7 @@ public class GenesisApp extends Application {
         frames = new AnimationTimer() {
             @Override
             public void handle(long now) {
+                ladder.frame(now);
                 tape.frame(now);
             }
         };
@@ -84,8 +99,8 @@ public class GenesisApp extends Application {
 
         stage.setTitle("Genesis");
         stage.setScene(scene);
-        stage.setMinWidth(480);
-        stage.setMinHeight(320);
+        stage.setMinWidth(860);
+        stage.setMinHeight(400);
         stage.show();
         symbol.requestFocus();
         if (choice.equals("test")) {
@@ -100,17 +115,39 @@ public class GenesisApp extends Application {
         if (frames != null) {
             frames.stop();
         }
-        if (feed != null) {
-            feed.close();
+        if (feeds != null) {
+            feeds.trades.close();
+            feeds.depth.close();
+            feeds.account.close();
         }
     }
 
-    private static TradeFeed alpaca(String name, FeedInfo info) {
+    private static Feeds connect(String choice) {
+        if (choice.equals("replay")) {
+            ReplayFeed replay = new ReplayFeed();
+            return new Feeds(replay, replay.depth(), new SimulatedAccount());
+        }
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        KeychainSecretStore secrets = new KeychainSecretStore("Genesis");
-        return new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, name,
+        SecretStore secrets = new KeychainSecretStore("Genesis");
+        FeedInfo info = switch (choice) {
+            case "iex" -> FeedInfo.IEX;
+            case "sip" -> FeedInfo.SIP;
+            case "test" -> FeedInfo.TEST;
+            default -> throw new IllegalArgumentException("Unknown feed: " + choice);
+        };
+        TradeFeed trades = new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, choice,
                 secrets.read(AlpacaStream.KEY_ID).orElseThrow(AlpacaTradeFeed.MissingKeys::new),
                 secrets.read(AlpacaStream.SECRET).orElseThrow(AlpacaTradeFeed.MissingKeys::new), listener));
+        if (!info.isReal()) {
+            String why = "The test feed has trades only";
+            return new Feeds(trades, DepthFeed.none(why), AccountFeed.none(why));
+        }
+        SchwabAuth auth = new SchwabAuth(http, SchwabAuth.API, secrets, Clock.systemUTC());
+        SchwabRest rest = new SchwabRest(http, SchwabAuth.API, auth);
+        SchwabAccountFeed account = new SchwabAccountFeed(rest);
+        DepthFeed depth = new SchwabDepthFeed(listener ->
+                SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener), account::refresh);
+        return new Feeds(trades, depth, account);
     }
 
     public static void main(String[] args) {

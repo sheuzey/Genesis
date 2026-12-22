@@ -65,6 +65,23 @@ public final class SchwabStream implements AutoCloseable {
         request(service, "SUBS", Map.of("keys", symbol, "fields", fields));
     }
 
+    public void unsubscribe(String service, String symbol) throws Exception {
+        request(service, "UNSUBS", Map.of("keys", symbol));
+    }
+
+    /** Asks to be told when any order changes. The messages only say that something changed. */
+    public void subscribeAccountActivity() throws Exception {
+        request("ACCT_ACTIVITY", "SUBS", Map.of("keys", info.path("schwabClientCorrelId").asString(""), "fields", "0,1,2,3"));
+    }
+
+    public Duration silence() {
+        return socket.silence();
+    }
+
+    public void ping() {
+        socket.ping();
+    }
+
     public Duration longestSilence() {
         return socket.longestSilence();
     }

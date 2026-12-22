@@ -93,12 +93,22 @@ public final class SchwabAuth {
 
     /** A valid access token, refreshed first if it is close to expiring. */
     public synchronized String accessToken() throws IOException, InterruptedException {
+        try {
+            return freshToken();
+        } catch (LoginRequired e) {
+            // Look in the Keychain again next time: ./measure login may have stored a new login.
+            tokens = null;
+            throw e;
+        }
+    }
+
+    private String freshToken() throws IOException, InterruptedException {
         Tokens t = current();
         if (clock.instant().isBefore(t.accessExpires().minus(REFRESH_EARLY))) {
             return t.access();
         }
         if (!clock.instant().isBefore(t.loginExpires())) {
-            throw new LoginRequired("The Schwab login has expired. Log in again");
+            throw new LoginRequired("The Schwab login has expired. Run ./measure login, then press Return in the symbol box");
         }
         JsonNode body = post(Map.of("grant_type", "refresh_token", "refresh_token", t.refresh()));
         return save(body, t.refresh(), t.loginAt()).access();
@@ -108,7 +118,7 @@ public final class SchwabAuth {
     public synchronized Tokens current() throws IOException {
         if (tokens == null) {
             tokens = Tokens.fromJson(secrets.read(TOKENS)
-                    .orElseThrow(() -> new LoginRequired("Not logged in to Schwab")));
+                    .orElseThrow(() -> new LoginRequired("Not logged in to Schwab. Run ./measure login, then press Return in the symbol box")));
         }
         return tokens;
     }

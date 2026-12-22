@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /** Time and Sales for the active symbol. {@link #frame} runs once per screen refresh. */
 public final class TapePane extends BorderPane {
@@ -44,6 +45,8 @@ public final class TapePane extends BorderPane {
     private final LatencyWindow drawTimes = new LatencyWindow(5_000);
     private final LatencyWindow frameGaps = new LatencyWindow(600);
     private final List<Long> arrivals = new ArrayList<>();
+
+    private Supplier<String> moreTimings = () -> "";
 
     private String symbol;
     private TapeInbox inbox = new TapeInbox();
@@ -73,6 +76,11 @@ public final class TapePane extends BorderPane {
         minimumLabel.getStyleClass().add(Styles.TEXT_MUTED);
         HBox bar = new HBox(10, title, badge, status, space, count, minimumLabel, minimum);
         bar.setAlignment(Pos.CENTER_LEFT);
+        // When space runs short only the status text shrinks. The feed name must always be readable.
+        for (Region r : List.of(title, badge, count, minimumLabel, minimum)) {
+            r.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        status.setMinWidth(0);
         bar.setPadding(new Insets(8, 14, 8, 14));
         count.getStyleClass().add(Styles.TEXT_MUTED);
         setTop(bar);
@@ -118,6 +126,11 @@ public final class TapePane extends BorderPane {
         });
 
         context.onChange(this::load);
+    }
+
+    /** Adds another view's timings to the timing box. */
+    public void alsoShow(Supplier<String> timings) {
+        moreTimings = timings;
     }
 
     /** Shows or hides the timing box. It is for test and simulated data only, never the real market. */
@@ -230,7 +243,7 @@ public final class TapePane extends BorderPane {
             dirty = true;
         }
         if (debug.isVisible()) {
-            debug.setText(debugText());
+            debug.setText(debugText() + moreTimings.get());
         }
     }
 
