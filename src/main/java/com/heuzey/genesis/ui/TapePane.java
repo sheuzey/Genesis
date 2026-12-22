@@ -1,0 +1,245 @@
+package com.heuzey.genesis.ui;
+
+import atlantafx.base.theme.Styles;
+import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.SymbolContext;
+import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.tape.TapeInbox;
+import com.heuzey.genesis.tape.TapeModel;
+import com.heuzey.genesis.tape.TapeScroll;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Time and Sales for the active symbol. {@link #frame} runs once per screen refresh. */
+public final class TapePane extends BorderPane {
+
+    /** How long the tape remembers a trade. */
+    private static final Duration HISTORY = Duration.ofMinutes(4);
+
+    private final TradeFeed feed;
+    private final TapeCanvas canvas = new TapeCanvas();
+    private final TapeScroll scroll = new TapeScroll();
+    private final Label badge = new Label();
+    private final Label status = new Label();
+    private final Label count = new Label();
+    private final Label debug = new Label();
+    private final Button live = new Button("Jump to live");
+    private final LatencyWindow drawTimes = new LatencyWindow(5_000);
+    private final LatencyWindow frameGaps = new LatencyWindow(600);
+    private final List<Long> arrivals = new ArrayList<>();
+
+    private String symbol;
+    private TapeInbox inbox = new TapeInbox();
+    private TapeModel model = new TapeModel();
+    private BigDecimal minimumSize = BigDecimal.ZERO;
+    private boolean dirty = true;
+    private double wheel;
+    private long lastFrame;
+    private long nextStatus;
+    private String message = "";
+
+    public TapePane(SymbolContext context, TradeFeed feed) {
+        this.feed = feed;
+
+        Label title = new Label("Time & Sales");
+        title.getStyleClass().add(Styles.TEXT_BOLD);
+        badge.setPadding(new Insets(2, 8, 2, 8));
+        status.getStyleClass().add(Styles.TEXT_MUTED);
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        TextField minimum = new TextField();
+        minimum.setPromptText("Any");
+        minimum.setPrefColumnCount(5);
+        minimum.getStyleClass().add(Styles.SMALL);
+        minimum.textProperty().addListener((o, was, now) -> minimumSize(minimum, now));
+        Label minimumLabel = new Label("Min size");
+        minimumLabel.getStyleClass().add(Styles.TEXT_MUTED);
+        HBox bar = new HBox(10, title, badge, status, space, count, minimumLabel, minimum);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setPadding(new Insets(8, 14, 8, 14));
+        count.getStyleClass().add(Styles.TEXT_MUTED);
+        setTop(bar);
+
+        live.getStyleClass().addAll(Styles.ACCENT, Styles.SMALL);
+        live.setOnAction(e -> {
+            scroll.jumpToLive();
+            dirty = true;
+        });
+        StackPane.setAlignment(live, Pos.TOP_CENTER);
+        StackPane.setMargin(live, new Insets(34, 0, 0, 0));
+        debug.setStyle("-fx-font-family: Menlo; -fx-font-size: 11; -fx-background-color: rgba(1,4,9,0.88);"
+                + "-fx-text-fill: #8b949e; -fx-padding: 8; -fx-background-radius: 6;");
+        debug.setMouseTransparent(true);
+        debug.setVisible(false);
+        StackPane.setAlignment(debug, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(debug, new Insets(0, 14, 14, 0));
+        setCenter(new StackPane(canvas, live, debug));
+
+        canvas.setFocusTraversable(true);
+        canvas.setOnMousePressed(e -> canvas.requestFocus());
+        canvas.setOnScroll(e -> {
+            // Trackpads send many small steps, so add them up into whole rows.
+            wheel -= e.getDeltaY() / 21;
+            int rows = (int) wheel;
+            wheel -= rows;
+            scrollBy(rows);
+        });
+        canvas.setOnKeyPressed(e -> {
+            int page = canvas.visibleRows() - 1;
+            if (e.getCode() == KeyCode.HOME) {
+                scroll.jumpToLive();
+                dirty = true;
+            } else {
+                scrollBy(switch (e.getCode()) {
+                    case UP -> -1;
+                    case DOWN -> 1;
+                    case PAGE_UP -> -page;
+                    case PAGE_DOWN -> page;
+                    default -> 0;
+                });
+            }
+        });
+
+        context.onChange(this::load);
+    }
+
+    /** Shows or hides the timing box. It is for test and simulated data only, never the real market. */
+    public void toggleDebug() {
+        if (feed.info().isReal()) {
+            return;
+        }
+        debug.setVisible(!debug.isVisible());
+        nextStatus = 0;
+    }
+
+    private void load(String newSymbol) {
+        if (symbol != null && !symbol.equals(newSymbol)) {
+            feed.unsubscribe(symbol);
+        }
+        symbol = newSymbol;
+        // A fresh inbox: anything still arriving for the old symbol goes to the old one and is ignored.
+        inbox = new TapeInbox();
+        model = new TapeModel();
+        model.setMinimumSize(minimumSize);
+        scroll.jumpToLive();
+        dirty = true;
+        nextStatus = 0;
+        feed.subscribe(newSymbol, inbox);
+    }
+
+    private void minimumSize(TextField field, String text) {
+        String digits = text.replace(",", "").strip();
+        boolean valid = digits.matches("\\d{0,9}");
+        field.pseudoClassStateChanged(Styles.STATE_DANGER, !valid);
+        if (valid) {
+            minimumSize = digits.isEmpty() ? BigDecimal.ZERO : new BigDecimal(digits);
+            model.setMinimumSize(minimumSize);
+            scroll.jumpToLive();
+            dirty = true;
+        }
+    }
+
+    private void scrollBy(int rows) {
+        if (rows != 0) {
+            scroll.scrollBy(rows, model.size(), canvas.visibleRows());
+            dirty = true;
+        }
+    }
+
+    /** Takes in everything that arrived since the last frame and draws once. */
+    public void frame(long now) {
+        if (lastFrame != 0) {
+            frameGaps.add(now - lastFrame);
+        }
+        lastFrame = now;
+
+        arrivals.clear();
+        int events = inbox.drain(e -> {
+            model.apply(e);
+            if (e instanceof FeedEvent.Trade t) {
+                arrivals.add(t.arrival().nanos());
+            }
+        });
+        int forgotten = model.forgetBefore(Instant.now().minus(HISTORY));
+        if (forgotten > 0) {
+            scroll.oldestRemoved(forgotten);
+            dirty = true;
+        }
+        boolean refresh = now >= nextStatus;
+        if (refresh) {
+            nextStatus = now + 250_000_000L;
+            updateStatus();
+        }
+        if (canvas.takeRedraw() | dirty | events > 0) {
+            canvas.draw(model, scroll, message);
+            dirty = false;
+            long drawn = System.nanoTime();
+            for (long arrived : arrivals) {
+                drawTimes.add(drawn - arrived);
+            }
+        }
+        if (live.isVisible() == scroll.live()) {
+            live.setVisible(!scroll.live());
+        }
+    }
+
+    private void updateStatus() {
+        FeedInfo info = feed.info();
+        boolean open = info.isOpen(Instant.now());
+        FeedEvent.State state = model.state();
+        boolean isLive = symbol != null && state.status() == FeedEvent.Status.LIVE;
+
+        badge.setText(open ? info.label() : info.closed());
+        badge.setStyle("-fx-background-radius: 10; -fx-font-size: 11; -fx-font-weight: bold; "
+                + (open && isLive && info.isReal() ? "-fx-background-color: #12261e; -fx-text-fill: #3fb950;"
+                : "-fx-background-color: #2d2410; -fx-text-fill: #d29922;"));
+        status.setText(symbol == null ? "" : switch (state.status()) {
+            case CONNECTING -> "Connecting…";
+            case LIVE -> scroll.live() ? "" : "Paused, still collecting";
+            case RECONNECTING -> "Reconnecting: " + state.detail();
+            case FAILED -> "Not connected";
+        });
+        count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades in %d min", model.kept(), HISTORY.toMinutes()));
+
+        String next = symbol == null ? "Type a symbol and press Return"
+                : state.status() == FeedEvent.Status.FAILED ? state.detail()
+                : !open ? info.closed() + ". This feed runs " + info.opens() + " to " + info.closes() + " ET on trading days"
+                : !isLive ? "Connecting…"
+                : model.trades() == 0 ? "Waiting for the first trade"
+                : model.kept() == 0 ? "No trades in the last " + HISTORY.toMinutes() + " minutes"
+                : "No trades this large in the last " + HISTORY.toMinutes() + " minutes";
+        if (!next.equals(message)) {
+            message = next;
+            dirty = true;
+        }
+        if (debug.isVisible()) {
+            debug.setText(debugText());
+        }
+    }
+
+    /** "Drawn" means our drawing code finished. The screen shows it at its next refresh. */
+    String debugText() {
+        long received = inbox.tradesReceived();
+        return String.format(Locale.US, "received to drawn  p50 %5.1f  p99 %5.1f ms%nframe gap          p50 %5.1f  max %5.1f ms%n"
+                        + "trades received %,d  handled %,d%nin memory %,d%nunmatched corrections %,d",
+                drawTimes.percentile(50), drawTimes.percentile(99), frameGaps.percentile(50), frameGaps.percentile(100),
+                received, model.trades(), model.kept(), model.unmatched());
+    }
+}

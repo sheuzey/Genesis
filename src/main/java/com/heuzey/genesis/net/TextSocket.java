@@ -63,6 +63,16 @@ public final class TextSocket implements AutoCloseable {
         return Duration.ofNanos(Math.max(longestSilenceNanos, System.nanoTime() - lastFrameNanos));
     }
 
+    /** How long since anything arrived. */
+    public Duration silence() {
+        return Duration.ofNanos(System.nanoTime() - lastFrameNanos);
+    }
+
+    /** Asks the server for a sign of life. A failure shows up as growing {@link #silence()}. */
+    public void ping() {
+        socket.sendPing(ByteBuffer.allocate(0));
+    }
+
     @Override
     public void close() {
         closing = true;
@@ -129,6 +139,13 @@ public final class TextSocket implements AutoCloseable {
 
         @Override
         public CompletionStage<?> onPing(WebSocket ws, ByteBuffer message) {
+            frameSeen();
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onPong(WebSocket ws, ByteBuffer message) {
             frameSeen();
             ws.request(1);
             return null;

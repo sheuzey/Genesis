@@ -242,7 +242,7 @@ public final class MeasureCli {
             if (useAlpaca) {
                 m.expectAlpaca(feed);
                 alpacaStream = AlpacaStream.connect(http, alpaca, feed, stored(AlpacaStream.KEY_ID),
-                        stored(AlpacaStream.SECRET), symbol, new AlpacaStream.Listener() {
+                        stored(AlpacaStream.SECRET), new AlpacaStream.Listener() {
                             @Override
                             public void onData(String type, JsonNode message, Arrival at) {
                                 m.alpaca(type, message, at);
@@ -254,6 +254,7 @@ public final class MeasureCli {
                                 lost("Alpaca", reason, m, stop);
                             }
                         });
+                alpacaStream.subscribe(symbol);
             }
 
             System.out.println("Measuring " + symbol + ". Press Ctrl-C to stop early and keep the results.");

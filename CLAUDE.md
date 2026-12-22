@@ -27,7 +27,9 @@ Gradle itself needs an installed JDK 17 or later to start. If `JAVA_HOME` points
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew build    # compile, test and package
-./gradlew run      # launch the app
+./gradlew run      # launch the app on Alpaca's IEX feed
+./gradlew run --args='--feed=replay --debug'   # made-up trades, 5,000 in one second every 10 s
+./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
 ```
@@ -39,7 +41,12 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `net`: JSON mapper and a WebSocket that stamps arrival times
 - `schwab`: login, Keychain storage, GET-only REST client, stream
 - `alpaca`: trade and quote stream
+- `feed`: the `TradeFeed` interface, its events, feed hours, the active symbol, the replay feed
+- `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
+- `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
+
+Cmd+D toggles the timing box, on the replay and test feeds only.
 
 Tests use fake servers and never contact Schwab or Alpaca. Keep it that way.
 
