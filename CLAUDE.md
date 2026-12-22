@@ -1,0 +1,39 @@
+# Genesis
+
+JavaFX desktop app for trading US stocks through Schwab: a price ladder plus Time & Sales.
+
+**Read `PLAN.md` in full before starting any milestone.** It is the spec. If this file and `PLAN.md` disagree, `PLAN.md` wins; point out the difference.
+
+## Ground rules (PLAN.md section 2)
+
+- **Never send a live order.** All development and tests use the simulated gateway. Only Steve switches the app to LIVE, by hand, in the running app.
+- Never print, log or commit API keys, secrets, tokens or account numbers.
+- Work one milestone at a time. Stop at each "Done when" and wait for Steve.
+- Milestone 1 is a gate. Do not build the ladder UI until its numbers are in.
+- Anything marked **VERIFY** comes from open-source clients, not Schwab's own docs. Check it against the developer portal or live data and update `PLAN.md`.
+- Use `BigDecimal` or integer ticks for prices. Never `double`.
+
+## Stack
+
+- Java 25 LTS, set as the Gradle toolchain. Gradle downloads it if it is missing.
+- JavaFX 25 for the UI, with the AtlantaFX 3 `PrimerDark` theme. AtlantaFX 3 needs Java 25.
+- Gradle 9.9.4 through the wrapper, JUnit 6 for tests.
+- Do not add JFoenix (unmaintained, crashes on current JavaFX).
+
+## Commands
+
+Gradle itself needs an installed JDK 17 or later to start. If `JAVA_HOME` points to a missing JDK, `gradlew` stops with an error, so set it first:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+./gradlew build    # compile, test and package
+./gradlew run      # launch the app
+./gradlew test     # run the tests
+./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
+```
+
+There are no tests yet, so `./gradlew test` passes without checking anything. Remove this line when the first test is added.
+
+## Git
+
+`PLAN.md` is local only and ignored by git. Never commit or push it.
