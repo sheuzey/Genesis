@@ -78,14 +78,14 @@ public final class TapePane extends BorderPane {
             scroll.jumpToLive();
             dirty = true;
         });
-        StackPane.setAlignment(live, Pos.BOTTOM_CENTER);
-        StackPane.setMargin(live, new Insets(0, 0, 14, 0));
+        StackPane.setAlignment(live, Pos.TOP_CENTER);
+        StackPane.setMargin(live, new Insets(34, 0, 0, 0));
         debug.setStyle("-fx-font-family: Menlo; -fx-font-size: 11; -fx-background-color: rgba(1,4,9,0.88);"
                 + "-fx-text-fill: #8b949e; -fx-padding: 8; -fx-background-radius: 6;");
         debug.setMouseTransparent(true);
         debug.setVisible(false);
-        StackPane.setAlignment(debug, Pos.TOP_RIGHT);
-        StackPane.setMargin(debug, new Insets(34, 14, 0, 0));
+        StackPane.setAlignment(debug, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(debug, new Insets(0, 14, 14, 0));
         setCenter(new StackPane(canvas, live, debug));
 
         canvas.setFocusTraversable(true);
@@ -99,7 +99,7 @@ public final class TapePane extends BorderPane {
         });
         canvas.setOnKeyPressed(e -> {
             int page = canvas.visibleRows() - 1;
-            if (e.getCode() == KeyCode.END) {
+            if (e.getCode() == KeyCode.HOME) {
                 scroll.jumpToLive();
                 dirty = true;
             } else {

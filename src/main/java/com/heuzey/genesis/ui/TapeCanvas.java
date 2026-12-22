@@ -20,7 +20,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
 
-/** Draws the visible part of the tape. */
+/** Draws the visible part of the tape, newest trade first. */
 final class TapeCanvas extends Region {
 
     private static final double ROW = 21;
@@ -92,9 +92,9 @@ final class TapeCanvas extends Region {
 
         int visible = visibleRows();
         int count = model == null ? 0 : model.size();
-        int top = scroll.top(count, visible);
-        for (int i = 0; i < visible && top + i < count; i++) {
-            TapeRow row = model.row(top + i);
+        int first = scroll.first(count, visible);
+        for (int i = 0; i < visible && first - i >= 0; i++) {
+            TapeRow row = model.row(first - i);
             double y = HEADER + i * ROW;
             double mid = y + ROW / 2;
             if (row.isGap()) {
@@ -104,7 +104,7 @@ final class TapeCanvas extends Region {
                         + TIME.format(row.gapEnd()) + ": trades may be missing", time, mid);
                 continue;
             }
-            if ((top + i) % 2 == 1) {
+            if ((first - i) % 2 == 1) {
                 g.setFill(STRIPE);
                 g.fillRect(0, y, w, ROW);
             }
@@ -141,7 +141,7 @@ final class TapeCanvas extends Region {
             double track = h - HEADER;
             double thumb = Math.max(24, track * visible / count);
             g.setFill(THUMB);
-            g.fillRoundRect(w - 6, HEADER + (track - thumb) * top / (count - visible), 4, thumb, 4, 4);
+            g.fillRoundRect(w - 6, HEADER + (track - thumb) * (count - 1 - first) / (count - visible), 4, thumb, 4, 4);
         }
     }
 

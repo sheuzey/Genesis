@@ -1,22 +1,25 @@
 package com.heuzey.genesis.tape;
 
-/** Which rows are in view. Live means following the newest row, at the bottom. */
+/** Which rows are in view. The newest row is at the top, and live means following it. */
 public final class TapeScroll {
 
-    private int top;
+    private int first;
     private boolean live = true;
 
-    /** Rows to move, negative for up. Reaching the bottom goes live again. */
+    /** Rows to move, positive for down, toward older trades. Reaching the top goes live again. */
     public void scrollBy(int rows, int count, int visible) {
-        int last = Math.max(0, count - visible);
-        top = Math.clamp((long) top(count, visible) + rows, 0, last);
-        live = top == last;
+        int newest = count - 1;
+        first = Math.clamp((long) first(count, visible) - rows, Math.min(newest, visible - 1), newest);
+        live = first == newest;
     }
 
-    /** First visible row. While paused it stays put, however many trades arrive. */
-    public int top(int count, int visible) {
-        int last = Math.max(0, count - visible);
-        return live ? last : Math.min(top, last);
+    /**
+     * Index of the row at the top of the view, or -1 if there are none. Older rows follow below it.
+     * While paused it stays put, however many trades arrive.
+     */
+    public int first(int count, int visible) {
+        int newest = count - 1;
+        return live ? newest : Math.clamp(first, Math.min(newest, visible - 1), newest);
     }
 
     public boolean live() {

@@ -123,21 +123,24 @@ class TapeModelTest {
     }
 
     @Test
-    void scrollingUpHoldsStillWhileTradesArrive() {
+    void scrollingDownHoldsStillWhileTradesArrive() {
         TapeScroll s = new TapeScroll();
-        assertEquals(80, s.top(100, 20));
-        s.scrollBy(-30, 100, 20);
+        assertEquals(-1, s.first(0, 20));
+        assertEquals(99, s.first(100, 20));
+        s.scrollBy(30, 100, 20);
         assertFalse(s.live());
-        assertEquals(50, s.top(100, 20));
-        assertEquals(50, s.top(5000, 20));
-        s.scrollBy(-1000, 5000, 20);
-        assertEquals(0, s.top(5000, 20));
-        s.scrollBy(Integer.MAX_VALUE, 5000, 20);
+        assertEquals(69, s.first(100, 20));
+        assertEquals(69, s.first(5000, 20));
+        // The oldest trade stops at the bottom row.
+        s.scrollBy(100_000, 5000, 20);
+        assertEquals(19, s.first(5000, 20));
+        s.scrollBy(-100_000, 5000, 20);
         assertTrue(s.live());
-        s.scrollBy(-1, 10, 20);
+        // Nothing to scroll when everything fits.
+        s.scrollBy(1, 10, 20);
         assertTrue(s.live());
-        s.scrollBy(-5, 100, 20);
+        s.scrollBy(5, 100, 20);
         s.jumpToLive();
-        assertEquals(80, s.top(100, 20));
+        assertEquals(99, s.first(100, 20));
     }
 }
