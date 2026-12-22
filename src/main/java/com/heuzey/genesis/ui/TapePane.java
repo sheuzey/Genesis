@@ -174,7 +174,7 @@ public final class TapePane extends BorderPane {
             nextStatus = now + 250_000_000L;
             updateStatus();
         }
-        if (canvas.takeResized() | dirty | events > 0) {
+        if (canvas.takeRedraw() | dirty | events > 0) {
             canvas.draw(model, scroll, message);
             dirty = false;
             long drawn = System.nanoTime();
