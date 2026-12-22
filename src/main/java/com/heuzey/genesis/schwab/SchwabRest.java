@@ -9,9 +9,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 
 /** Reads from Schwab. It can only send GET requests, so it cannot place, change or cancel an order. */
 public final class SchwabRest {
+
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
     private final HttpClient http;
     private final URI api;
@@ -35,14 +41,31 @@ public final class SchwabRest {
         return get("/marketdata/v1/markets?markets=equity");
     }
 
+    /** The account's positions. The hash comes from {@link #accountNumbers()}. */
+    public JsonNode account(String hash) throws IOException, InterruptedException {
+        return get("/trader/v1/accounts/" + hash + "?fields=positions", "the account");
+    }
+
+    /** Orders entered in the last 60 days, which covers working good-till-cancelled orders. */
+    public JsonNode orders(String hash) throws IOException, InterruptedException {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        return get("/trader/v1/accounts/" + hash + "/orders?fromEnteredTime=" + TIME.format(now.minus(60, ChronoUnit.DAYS))
+                + "&toEnteredTime=" + TIME.format(now.plus(1, ChronoUnit.DAYS)), "orders");
+    }
+
     private JsonNode get(String path) throws IOException, InterruptedException {
+        return get(path, path);
+    }
+
+    /** @param name what to call this in an error, since the path can hold the account hash */
+    private JsonNode get(String path, String name) throws IOException, InterruptedException {
         HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(api + path))
                 .timeout(Duration.ofSeconds(20))
                 .header("Authorization", "Bearer " + auth.accessToken())
                 .header("Accept", "application/json")
                 .GET().build(), HttpResponse.BodyHandlers.ofString());
         if (r.statusCode() != 200) {
-            throw new IOException("Schwab answered HTTP " + r.statusCode() + " for " + path);
+            throw new IOException("Schwab answered HTTP " + r.statusCode() + " for " + name);
         }
         return Json.MAPPER.readTree(r.body());
     }

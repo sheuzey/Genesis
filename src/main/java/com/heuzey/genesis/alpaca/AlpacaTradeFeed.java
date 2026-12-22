@@ -2,16 +2,13 @@ package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /** Alpaca trades for one symbol at a time. Reconnects by itself, and reports each break in the data. */
 public final class AlpacaTradeFeed implements TradeFeed {
@@ -25,22 +22,9 @@ public final class AlpacaTradeFeed implements TradeFeed {
     private record Subscription(String symbol, TradeListener listener) {
     }
 
-    private static final Duration PING_EVERY = Duration.ofSeconds(5);
-    /** No frame for this long, pongs included, means the connection is dead even if nothing said so. */
-    private static final Duration DEAD_AFTER = Duration.ofSeconds(20);
-
     private final FeedInfo info;
-    private final Connector connector;
-    private final Duration firstRetry;
-    private final ScheduledExecutorService control = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("alpaca-control").factory());
+    private final KeptConnection<AlpacaStream> connection;
     private volatile Subscription wanted;
-    private volatile int connection;
-
-    // Used on the control thread only.
-    private AlpacaStream stream;
-    private String subscribed;
-    private int failures;
 
     public AlpacaTradeFeed(FeedInfo info, Connector connector) {
         this(info, connector, Duration.ofSeconds(1));
@@ -48,9 +32,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
     AlpacaTradeFeed(FeedInfo info, Connector connector, Duration firstRetry) {
         this.info = info;
-        this.connector = connector;
-        this.firstRetry = firstRetry;
-        control.scheduleWithFixedDelay(this::watch, PING_EVERY.toMillis(), PING_EVERY.toMillis(), TimeUnit.MILLISECONDS);
+        this.connection = new KeptConnection<>("alpaca-control", new Link(connector), firstRetry);
     }
 
     @Override
@@ -61,7 +43,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
     @Override
     public void subscribe(String symbol, TradeListener listener) {
         wanted = new Subscription(symbol, listener);
-        control.execute(this::sync);
+        connection.follow(symbol, listener::on);
     }
 
     @Override
@@ -69,105 +51,19 @@ public final class AlpacaTradeFeed implements TradeFeed {
         Subscription s = wanted;
         if (s != null && s.symbol.equals(symbol)) {
             wanted = null;
-            control.execute(this::sync);
         }
+        connection.unfollow(symbol);
     }
 
     @Override
     public void close() {
         wanted = null;
-        control.execute(this::disconnect);
-        control.shutdown();
+        connection.close();
     }
 
-    /** Makes the connection match what is wanted now. */
-    private void sync() {
-        Subscription want = wanted;
-        try {
-            if (stream != null && subscribed != null && (want == null || !subscribed.equals(want.symbol))) {
-                String old = subscribed;
-                subscribed = null;
-                stream.unsubscribe(old);
-            }
-            if (want == null) {
-                return;
-            }
-            if (stream == null) {
-                state(want, FeedEvent.Status.CONNECTING, "");
-                int id = ++connection;
-                stream = connector.connect(new AlpacaStream.Listener() {
-                    @Override
-                    public void onData(String type, JsonNode message, Arrival at) {
-                        deliver(id, AlpacaMessages.parse(type, message, at));
-                    }
-
-                    @Override
-                    public void onLost(String reason) {
-                        if (!control.isShutdown()) {
-                            control.execute(() -> {
-                                if (id == connection && stream != null) {
-                                    retry(reason);
-                                }
-                            });
-                        }
-                    }
-                });
-            }
-            if (subscribed == null) {
-                stream.subscribe(want.symbol);
-                subscribed = want.symbol;
-            }
-            failures = 0;
-            state(want, FeedEvent.Status.LIVE, "");
-        } catch (AlpacaStream.Rejected e) {
-            if (e.permanent()) {
-                disconnect();
-                state(want, FeedEvent.Status.FAILED, e.getMessage());
-            } else {
-                retry(e.getMessage());
-            }
-        } catch (MissingKeys e) {
-            state(want, FeedEvent.Status.FAILED, e.getMessage());
-        } catch (Exception e) {
-            // Only messages written by our own code reach the screen.
-            retry(e instanceof java.io.IOException && e.getMessage() != null ? e.getMessage() : "could not connect");
-        }
-    }
-
-    private void retry(String reason) {
-        disconnect();
-        long delay = Math.min(30_000, firstRetry.toMillis() << Math.min(failures++, 5));
-        state(wanted, FeedEvent.Status.RECONNECTING, reason);
-        control.schedule(() -> {
-            if (stream == null) {
-                sync();
-            }
-        }, delay, TimeUnit.MILLISECONDS);
-    }
-
-    private void watch() {
-        if (stream == null) {
-            return;
-        }
-        if (stream.silence().compareTo(DEAD_AFTER) > 0) {
-            retry("no answer from Alpaca");
-        } else {
-            stream.ping();
-        }
-    }
-
-    private void disconnect() {
-        connection++;
-        subscribed = null;
-        if (stream != null) {
-            stream.close();
-            stream = null;
-        }
-    }
-
-    private void deliver(int from, FeedEvent event) {
+    private void deliver(FeedEvent event) {
         Subscription s = wanted;
-        if (event != null && s != null && from == connection && symbolOf(event).equals(s.symbol)) {
+        if (event != null && s != null && symbolOf(event).equals(s.symbol)) {
             s.listener.on(event);
         }
     }
@@ -182,9 +78,58 @@ public final class AlpacaTradeFeed implements TradeFeed {
         };
     }
 
-    private void state(Subscription s, FeedEvent.Status status, String detail) {
-        if (s != null && s == wanted) {
-            s.listener.on(new FeedEvent.State(status, detail, Instant.now()));
+    private final class Link implements KeptConnection.Link<AlpacaStream> {
+        private final Connector connector;
+
+        Link(Connector connector) {
+            this.connector = connector;
+        }
+
+        @Override
+        public AlpacaStream connect(KeptConnection.Session session) throws Exception {
+            return connector.connect(new AlpacaStream.Listener() {
+                @Override
+                public void onData(String type, JsonNode message, Arrival at) {
+                    if (session.isCurrent()) {
+                        deliver(AlpacaMessages.parse(type, message, at));
+                    }
+                }
+
+                @Override
+                public void onLost(String reason) {
+                    session.lost(reason);
+                }
+            });
+        }
+
+        @Override
+        public void subscribe(AlpacaStream stream, String symbol) throws Exception {
+            stream.subscribe(symbol);
+        }
+
+        @Override
+        public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
+            stream.unsubscribe(symbol);
+        }
+
+        @Override
+        public void ping(AlpacaStream stream) {
+            stream.ping();
+        }
+
+        @Override
+        public Duration silence(AlpacaStream stream) {
+            return stream.silence();
+        }
+
+        @Override
+        public void close(AlpacaStream stream) {
+            stream.close();
+        }
+
+        @Override
+        public boolean isPermanent(Exception e) {
+            return e instanceof MissingKeys || e instanceof AlpacaStream.Rejected r && r.permanent();
         }
     }
 

@@ -9,7 +9,7 @@ JavaFX desktop app for trading US stocks through Schwab: a price ladder plus Tim
 - **Never send a live order.** All development and tests use the simulated gateway. Only Steve switches the app to LIVE, by hand, in the running app.
 - Never print, log or commit API keys, secrets, tokens or account numbers.
 - Work one milestone at a time. Stop at each "Done when" and wait for Steve.
-- Milestone 1 is a gate. Do not build the ladder UI until its numbers are in.
+- Milestone 1's gate was lifted by Steve on 2026-12-22, so ladder work may go ahead. The live measurements are still to be taken.
 - Anything marked **VERIFY** comes from open-source clients, not Schwab's own docs. Check it against the developer portal or live data and update `PLAN.md`.
 - Use `BigDecimal` or integer ticks for prices. Never `double`.
 
@@ -28,7 +28,7 @@ Gradle itself needs an installed JDK 17 or later to start. If `JAVA_HOME` points
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew build    # compile, test and package
 ./gradlew run      # launch the app on Alpaca's IEX feed
-./gradlew run --args='--feed=replay --debug'   # made-up trades, 5,000 in one second every 10 s
+./gradlew run --args='--feed=replay --debug'   # made-up market, 5,000 trades in one second every 10 s
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
@@ -39,10 +39,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ## Code layout
 
 - `net`: JSON mapper and a WebSocket that stamps arrival times
-- `schwab`: login, Keychain storage, GET-only REST client, stream
+- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed
 - `alpaca`: trade and quote stream
-- `feed`: the `TradeFeed` interface, its events, feed hours, the active symbol, the replay feed
+- `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
+- `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, newest market and account state
 - `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
