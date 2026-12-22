@@ -77,6 +77,15 @@ public final class ReplayFeed implements TradeFeed {
         timer.shutdownNow();
     }
 
+    /** Three symbols act differently, to try the short selling rules: HARD, NOSHORT and SSR. */
+    private static DepthListener.Shorting shorting(String symbol) {
+        return new DepthListener.Shorting(symbol, switch (symbol) {
+            case "HARD" -> DepthListener.Borrow.HARD;
+            case "NOSHORT" -> DepthListener.Borrow.NONE;
+            default -> DepthListener.Borrow.EASY;
+        }, symbol.equals("HARD") ? new BigDecimal("18.5") : null, symbol.equals("SSR"));
+    }
+
     /** Depth around the same prices the trades print at. */
     public DepthFeed depth() {
         return new DepthFeed() {
@@ -86,6 +95,7 @@ public final class ReplayFeed implements TradeFeed {
                     depthSymbol = newSymbol;
                     depthListener = newListener;
                     newListener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+                    newListener.onShorting(shorting(newSymbol));
                 });
             }
 
