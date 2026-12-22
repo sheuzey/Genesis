@@ -23,6 +23,30 @@ public final class AlpacaStream implements AutoCloseable {
     public static final String KEY_ID = "alpaca-key-id";
     public static final String SECRET = "alpaca-secret-key";
 
+    /** Alpaca refused a request. */
+    public static final class Rejected extends IOException {
+        private final int code;
+
+        Rejected(String step, int code, String message) {
+            super("Alpaca " + step + " failed: code " + code + ", " + message);
+            this.code = code;
+        }
+
+        /** True when trying again cannot help: wrong keys, a bad symbol, or a feed this account does not have. */
+        public boolean permanent() {
+            return code == 400 || code == 402 || code == 405 || code == 409 || code == 410;
+        }
+    }
+
+    private static final class ErrorMessage extends IOException {
+        private final int code;
+
+        ErrorMessage(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
     public interface Listener {
         /** @param type Alpaca's message type: {@code t} trade, {@code q} quote, {@code c} correction, {@code x} cancel */
         void onData(String type, JsonNode message, Arrival at);
@@ -32,7 +56,7 @@ public final class AlpacaStream implements AutoCloseable {
 
     private final Listener listener;
     private final CompletableFuture<Void> authenticated = new CompletableFuture<>();
-    private final CompletableFuture<Void> subscribed = new CompletableFuture<>();
+    private volatile CompletableFuture<Void> subscription = new CompletableFuture<>();
     private TextSocket socket;
 
     private AlpacaStream(Listener listener) {
@@ -41,17 +65,12 @@ public final class AlpacaStream implements AutoCloseable {
 
     /** @param feed {@code iex}, {@code sip} or {@code test} */
     public static AlpacaStream connect(HttpClient http, URI base, String feed, String keyId, String secret,
-                                       String symbol, Listener listener) throws Exception {
+                                       Listener listener) throws Exception {
         AlpacaStream stream = new AlpacaStream(listener);
         stream.socket = TextSocket.connect("alpaca-stream", http, base.resolve(feed),
                 Map.of("APCA-API-KEY-ID", keyId, "APCA-API-SECRET-KEY", secret), stream.new Receiver());
         try {
             await(stream.authenticated, "login");
-            ObjectNode request = Json.MAPPER.createObjectNode().put("action", "subscribe");
-            request.putArray("trades").add(symbol);
-            request.putArray("quotes").add(symbol);
-            stream.socket.send(request.toString());
-            await(stream.subscribed, "subscribe");
         } catch (Exception e) {
             stream.close();
             throw e;
@@ -59,8 +78,35 @@ public final class AlpacaStream implements AutoCloseable {
         return stream;
     }
 
+    /** Trades and quotes. Alpaca adds corrections and cancels for the same symbol by itself. */
+    public void subscribe(String symbol) throws Exception {
+        change("subscribe", symbol);
+    }
+
+    public void unsubscribe(String symbol) throws Exception {
+        change("unsubscribe", symbol);
+    }
+
+    private synchronized void change(String action, String symbol) throws Exception {
+        CompletableFuture<Void> answer = new CompletableFuture<>();
+        subscription = answer;
+        ObjectNode request = Json.MAPPER.createObjectNode().put("action", action);
+        request.putArray("trades").add(symbol);
+        request.putArray("quotes").add(symbol);
+        socket.send(request.toString());
+        await(answer, action);
+    }
+
     public Duration longestSilence() {
         return socket.longestSilence();
+    }
+
+    public Duration silence() {
+        return socket.silence();
+    }
+
+    public void ping() {
+        socket.ping();
     }
 
     @Override
@@ -72,6 +118,9 @@ public final class AlpacaStream implements AutoCloseable {
         try {
             step.get(15, TimeUnit.SECONDS);
         } catch (ExecutionException e) {
+            if (e.getCause() instanceof ErrorMessage m) {
+                throw new Rejected(name, m.code, m.getMessage());
+            }
             throw new IOException("Alpaca " + name + " failed: " + e.getCause().getMessage());
         } catch (TimeoutException e) {
             throw new IOException("Alpaca " + name + " got no answer");
@@ -90,8 +139,8 @@ public final class AlpacaStream implements AutoCloseable {
                             authenticated.complete(null);
                         }
                     }
-                    case "subscription" -> subscribed.complete(null);
-                    case "error" -> fail("code " + message.path("code").asInt(0) + ", " + message.path("msg").asString(""));
+                    case "subscription" -> subscription.complete(null);
+                    case "error" -> fail(new ErrorMessage(message.path("code").asInt(0), message.path("msg").asString("")));
                     default -> listener.onData(type, message, at);
                 }
             }
@@ -99,14 +148,13 @@ public final class AlpacaStream implements AutoCloseable {
 
         @Override
         public void onLost(String reason) {
-            fail(reason);
+            fail(new IOException(reason));
             listener.onLost(reason);
         }
 
-        private void fail(String reason) {
-            IOException e = new IOException(reason);
+        private void fail(IOException e) {
             authenticated.completeExceptionally(e);
-            subscribed.completeExceptionally(e);
+            subscription.completeExceptionally(e);
         }
     }
 }
