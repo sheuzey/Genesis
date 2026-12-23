@@ -1,5 +1,6 @@
 package com.heuzey.genesis.orders;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -609,7 +610,7 @@ class OrdersTest {
         rest(position > 0 ? click(Side.BUY, "99.90", 100) : click(Side.SELL, "100.10", 100));
         orders.flatten();
         assertTrue(click(Side.BUY, "99.95", 10).blocked().contains("Closing"));
-        fillUntil("flat", () -> orders.notice().text().equals("TEST is flat"));
+        fillUntil("flat", () -> orders.notice().text().endsWith("TEST is flat"));
         assertEquals(0, held());
         assertTrue(orders.working().isEmpty());
     }
@@ -620,7 +621,7 @@ class OrdersTest {
         rest(click(Side.BUY, "99.95", 100));
         broker.beforeNextCancel(() -> quote("99.93", "99.95", "99.94"));
         orders.flatten();
-        fillUntil("flat", () -> orders.notice().text().equals("TEST is flat"));
+        fillUntil("flat", () -> orders.notice().text().endsWith("TEST is flat"));
         assertEquals(0, held());
     }
 
@@ -663,7 +664,7 @@ class OrdersTest {
         untilNotice("NOT FLAT: 100 shares still open");
         assertEquals(position, held());
         assertEquals(1, orders.working().size());
-        fillUntil("flat", () -> orders.notice().text().equals("TEST is flat"));
+        fillUntil("flat", () -> orders.notice().text().endsWith("TEST is flat"));
         assertEquals(0, held());
     }
 
@@ -824,5 +825,67 @@ class OrdersTest {
             until("the refusal", () -> second.notice().tone() == OrderManager.Tone.BAD);
             assertTrue(second.working().isEmpty());
         }
+    }
+
+    @Test
+    void everyFillChimesOnceAndSaysWhatFilled() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        try (OrderManager second = desk.manager()) {
+            second.load("TEST", market);
+            until("the account", () -> second.account() != null);
+            rest(click(Side.BUY, "99.95", 150));
+            assertEquals(0, chimes.get());
+            quote("99.93", "99.95", "99.94");
+            untilNotice("Bought 100 of 150 TEST at 99.95");
+            quote("99.92", "99.94", "99.93");
+            untilNotice("Bought 150 TEST at 99.9467");
+            assertEquals(OrderManager.Tone.GOOD, orders.notice().tone());
+            broker.refresh();
+            Thread.sleep(50);
+            assertEquals(2, chimes.get());
+            assertEquals("", second.notice().text());
+        }
+    }
+
+    @Test
+    void aFillThatBeatsTheAnswerIsNotHiddenByIt() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        for (int i = 1; i <= 20; i++) {
+            int n = i;
+            send(orders.decide(new Intent.Market(Side.BUY, 100, Hours.REG)));
+            until("the shares", () -> held() == 100 * n && settled());
+            assertEquals("Bought 100 TEST at 100.01", orders.notice().text());
+            quote("99.99", "100.01", "100.00");
+        }
+        assertEquals(20, chimes.get());
+    }
+
+    @Test
+    void flattenSaysWhatItGotAndThatItIsFlat() throws Exception {
+        hold(100);
+        orders.flatten();
+        untilNotice("Sold 100 TEST at 99.99. TEST is flat");
+    }
+
+    @Test
+    void aCancelDoesNotChime() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        orders.cancel(List.of(rest(click(Side.BUY, "99.90", 100))));
+        untilNotice("Cancel accepted");
+        assertEquals(0, chimes.get());
+    }
+
+    @Test
+    void aFillIsToldEvenWhenItsWindowMovedOn() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        rest(click(Side.BUY, "99.95", 100));
+        orders.load("OTHER", new MarketState());
+        quote("99.93", "99.95", "99.94");
+        untilNotice("Bought 100 TEST at 99.95");
+        assertEquals(1, chimes.get());
     }
 }

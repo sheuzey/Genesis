@@ -10,6 +10,7 @@ public final class SchwabAccount {
     private final SchwabRest rest;
     private String number;
     private String hash;
+    private boolean old;
 
     public SchwabAccount(SchwabRest rest) {
         this.rest = rest;
@@ -17,7 +18,7 @@ public final class SchwabAccount {
 
     /** Schwab's stand-in for the account number, asked for once. */
     synchronized String hash() throws IOException, InterruptedException {
-        if (hash == null) {
+        if (hash == null || old) {
             JsonNode accounts = rest.accountNumbers();
             if (accounts.size() != 1) {
                 throw new IOException("Genesis needs exactly one Schwab account, but this login has " + accounts.size());
@@ -28,8 +29,14 @@ public final class SchwabAccount {
             }
             number = accounts.path(0).path("accountNumber").asString("");
             hash = found;
+            old = false;
         }
         return hash;
+    }
+
+    /** For a new login, which can be for another account. {@link #hide} still knows the old one until then. */
+    public synchronized void forget() {
+        old = true;
     }
 
     /** Takes the account out of a text from Schwab before it is shown or logged. */

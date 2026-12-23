@@ -98,6 +98,8 @@ public final class FakeSchwab implements AutoCloseable {
         position += instruction.startsWith("BUY") ? shares : -shares;
         average = position == 0 ? "0" : price;
         o.put("status", "FILLED").put("filledQuantity", shares).put("remainingQuantity", 0);
+        o.set("orderActivityCollection", Json.MAPPER.readTree("[{\"activityType\":\"EXECUTION\",\"executionLegs\":[{\"quantity\":"
+                + shares + ",\"price\":" + price + "}]}]"));
     }
 
     private long enter(ObjectNode o, String status) {

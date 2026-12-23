@@ -32,12 +32,24 @@ public interface AccountFeed extends AutoCloseable {
     }
 
     /**
+     * What an order has filled so far.
+     *
+     * @param instruction as in {@link Order}
+     * @param ordered     the size of the whole order
+     * @param price       the average, or null if the broker gave none
+     */
+    record Fill(String symbol, String instruction, BigDecimal shares, BigDecimal ordered, BigDecimal price) {
+    }
+
+    /**
      * @param orders  the open orders for this symbol
      * @param listed  the ID of every order in the list, finished ones too. A broker can take a moment to list a new order.
      * @param refused orders the broker turned down after first accepting them, with its reason
+     * @param fills   every order in the list that filled at least in part, in any symbol
      * @param asOf    {@link System#nanoTime} from just before reading began
      */
-    record Snapshot(String symbol, Position position, List<Order> orders, Set<String> listed, Map<String, String> refused, long asOf) {
+    record Snapshot(String symbol, Position position, List<Order> orders, Set<String> listed, Map<String, String> refused,
+                    Map<String, Fill> fills, long asOf) {
     }
 
     interface Listener {

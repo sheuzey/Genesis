@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -10,6 +11,7 @@ import com.heuzey.genesis.orders.OrderRequest;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -174,6 +176,31 @@ final class SchwabMessages {
                 String why = o.path("statusDescription").asString("");
                 result.put(o.path("orderId").asString(""), why.isBlank() ? "Schwab gave no reason" : why);
             }
+        });
+        return result;
+    }
+
+    /** What every order has filled so far. VERIFY: the names of the fields with the prices. */
+    static Map<String, Fill> fills(JsonNode orders) {
+        Map<String, Fill> result = new HashMap<>();
+        each(orders, o -> {
+            JsonNode leg = o.path("orderLegCollection").path(0);
+            String symbol = leg.path("instrument").path("symbol").asString("");
+            BigDecimal filled = number(o, "filledQuantity");
+            if (symbol.isEmpty() || filled.signum() <= 0) {
+                return;
+            }
+            BigDecimal shares = BigDecimal.ZERO;
+            BigDecimal value = BigDecimal.ZERO;
+            for (JsonNode activity : o.path("orderActivityCollection")) {
+                for (JsonNode part : activity.path("executionLegs")) {
+                    shares = shares.add(number(part, "quantity"));
+                    value = value.add(number(part, "quantity").multiply(number(part, "price")));
+                }
+            }
+            // An average over only some of the shares would be wrong, so then there is none.
+            result.put(o.path("orderId").asString(""), new Fill(symbol, leg.path("instruction").asString(""), filled, number(o, "quantity"),
+                    shares.compareTo(filled) == 0 && value.signum() > 0 ? value.divide(shares, 4, RoundingMode.HALF_UP) : null));
         });
         return result;
     }

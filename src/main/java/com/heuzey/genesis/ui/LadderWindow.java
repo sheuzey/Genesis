@@ -2,8 +2,10 @@ package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.feed.SymbolContext;
+import com.heuzey.genesis.login.Connections;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
+import javafx.beans.binding.Bindings;
 import javafx.event.Event;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -34,6 +36,8 @@ final class LadderWindow {
     private final ModeSwitch mode;
     private final SplitPane views;
     private final ResourceBadge resources = new ResourceBadge();
+    /** Null on the simulated market, which connects to nothing. */
+    private final ConnectionsButton connections;
     private Saved bounds;
     private long refusedAt;
     /** Where the divider belongs. It moves while a new window gets its size, so the first frames put it back. */
@@ -78,7 +82,7 @@ final class LadderWindow {
 
         Label name = new Label("Genesis");
         name.getStyleClass().add(Styles.TITLE_4);
-        Button another = new Button("New window");
+        Button another = new Button();
         another.getStyleClass().add(Styles.SMALL);
         another.setFocusTraversable(false);
         another.setTooltip(new Tooltip("Open another ladder (Cmd+N)"));
@@ -96,18 +100,26 @@ final class LadderWindow {
         views.setDividerPositions(divider);
         BorderPane root = new BorderPane(views, top, null, null, null);
         if (services.connect() != null) {
-            mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), services.loginExpires(), root);
-            mode.setMinWidth(0);
-            HBox.setHgrow(mode, Priority.ALWAYS);
-            top.getChildren().add(mode);
+            mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
+            mode.setMinWidth(Region.USE_PREF_SIZE);
         } else {
             mode = null;
-            Region gap = new Region();
-            HBox.setHgrow(gap, Priority.ALWAYS);
-            top.getChildren().add(gap);
+        }
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        top.getChildren().add(gap);
+        if (services.connections() != null) {
+            connections = new ConnectionsButton(() -> windows.openConnections(stage));
+            top.getChildren().add(connections);
+        } else {
+            connections = null;
+        }
+        if (mode != null) {
+            top.getChildren().add(mode);
         }
         top.getChildren().add(resources);
         // The title bar has the name too, so it is the first to go when space runs short.
+        another.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("New window").otherwise("+"));
         name.visibleProperty().bind(top.widthProperty().greaterThan(780));
         name.managedProperty().bind(name.visibleProperty());
         Scene scene = new Scene(root, 1300, 880);
@@ -170,6 +182,10 @@ final class LadderWindow {
         }
         ladder.frame(now);
         tape.frame(now);
+    }
+
+    void show(Connections c) {
+        connections.show(c);
     }
 
     void show(ResourceUse use) {

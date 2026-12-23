@@ -25,7 +25,7 @@ class CallbackServerTest {
         }
     }
 
-    private static void get(int port, String path) throws Exception {
+    static void get(int port, String path) throws Exception {
         // Plays the browser after its certificate warning has been accepted.
         SSLContext trusting = SSLContext.getInstance("TLS");
         trusting.init(null, new TrustManager[]{new X509TrustManager() {

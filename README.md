@@ -15,7 +15,8 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 | 3. View-only ladder | Built; not yet compared with thinkorswim |
 | 4. Simulated trading | Done |
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
-| 6. Bracket orders, hotkeys, more saved settings | Planned |
+| 6. Login screen | Done; not yet tried with a real Schwab login |
+| Later | Hotkeys, more saved settings |
 
 ## What it does
 
@@ -30,6 +31,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Click the ladder to place limits and stops, drag an order to move it, click its × to cancel it
 - One-click buttons for the bid, the ask and market orders
 - Flatten and Reverse
+- A bell and a green message with the price whenever an order fills, simulated or real. Orders placed in thinkorswim count too.
 - Long and short positions, with checks for borrow status and the short sale restriction
 - Pre-market, regular and after-hours sessions
 
@@ -42,6 +44,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
 - The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes and symbols, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
+- The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
 
 ## Try it
@@ -101,15 +104,22 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 
 You need a Schwab developer app with Trader API access (callback `https://127.0.0.1:8182`) and an Alpaca account.
 
-```bash
-./measure keys     # store the keys in the macOS Keychain
-./measure login    # log in to Schwab in the browser, about every 7 days
-./measure check    # test the connection
-./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
-./gradlew run
-```
+1. Start Genesis with `./gradlew run` and click **Schwab / Alpaca** in the top bar.
+2. Paste the keys from both providers and save them.
+3. Click **Log in to Schwab**. Your browser opens Schwab's own page, so Genesis never sees your password. After you approve, the browser warns about the certificate of 127.0.0.1. That is Genesis on your own Mac: continue anyway. If that page does not load, copy its address and paste it in Genesis.
+
+Open ladders then connect by themselves. A Schwab login lasts about 7 days. The top bar turns orange a day before it ends, and logging in again at any time renews it.
 
 Keys and logins are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
+
+The same from the terminal, plus two checks:
+
+```bash
+./measure keys     # store the keys
+./measure login    # log in to Schwab
+./measure check    # test the connections
+./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
+```
 
 `./measure run SYMBOL` records how fast each feed delivers and adds the result to [docs/feed-measurements.md](docs/feed-measurements.md).
 
@@ -139,6 +149,7 @@ Built with Java 25, JavaFX 25 and AtlantaFX. It runs on the ZGC garbage collecto
 | `feed` | Feed interfaces, reconnecting, the simulated market |
 | `schwab`, `alpaca` | Connections to the two providers. Only `SchwabGateway` can send real orders. |
 | `net` | JSON and WebSocket helpers |
+| `login` | What is connected, and what is missing. No UI code |
 | `measure` | The `./measure` tool |
 
 Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.

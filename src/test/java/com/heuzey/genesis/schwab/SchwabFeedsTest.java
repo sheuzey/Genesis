@@ -168,7 +168,7 @@ class SchwabFeedsTest {
         MarketState m = new MarketState();
         depth.subscribe("TEST", m);
         until("failure", () -> m.state().status() == Status.FAILED);
-        assertTrue(m.state().detail().contains("./measure login"));
+        assertTrue(m.state().detail().contains("Not logged in"));
         logIn();
         depth.subscribe("TEST", m);
         until("live", () -> m.state().status() == Status.LIVE);

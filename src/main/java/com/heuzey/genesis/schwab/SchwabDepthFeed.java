@@ -106,6 +106,15 @@ public final class SchwabDepthFeed implements DepthFeed {
         connection.follow(symbol, route::onState);
     }
 
+    /** How the connection is doing, or null before it was needed. */
+    public FeedEvent.State connection() {
+        return connection.overall();
+    }
+
+    public void connect(boolean evenIfConnected) {
+        connection.connect(evenIfConnected);
+    }
+
     @Override
     public synchronized void unsubscribe(DepthListener listener) {
         routes.forEach((symbol, route) -> {

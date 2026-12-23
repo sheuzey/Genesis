@@ -88,6 +88,7 @@ public final class KeptConnection<S> implements AutoCloseable {
     private final ScheduledExecutorService control;
     private final Map<String, Wanted> wanted = new ConcurrentHashMap<>();
     private volatile int connection;
+    private volatile FeedEvent.State overall;
 
     // Used on the control thread only.
     private S stream;
@@ -95,6 +96,8 @@ public final class KeptConnection<S> implements AutoCloseable {
     /** Symbols that stay refused until someone asks for them again. */
     private final Set<String> refused = new HashSet<>();
     private int failures;
+    /** Stay connected without a symbol. */
+    private boolean idle;
 
     public KeptConnection(String name, Link<S> link, Duration firstRetry) {
         this.link = link;
@@ -108,6 +111,28 @@ public final class KeptConnection<S> implements AutoCloseable {
         wanted.putIfAbsent(symbol, new Wanted(symbol, states));
         control.execute(() -> {
             refused.remove(symbol);
+            sync();
+        });
+    }
+
+    /** How the connection itself is doing, whatever the symbols. Null before the first attempt. */
+    public FeedEvent.State overall() {
+        return overall;
+    }
+
+    /** Connects now, even with no symbol yet, for when the user logged in or stored keys. */
+    public void connect(boolean evenIfConnected) {
+        if (control.isShutdown()) {
+            return;
+        }
+        control.execute(() -> {
+            idle = true;
+            if (stream != null && !evenIfConnected) {
+                return;
+            }
+            disconnect();
+            refused.clear();
+            failures = 0;
             sync();
         });
     }
@@ -135,12 +160,17 @@ public final class KeptConnection<S> implements AutoCloseable {
                     link.unsubscribe(stream, old.symbol);
                 }
             }
-            if (wanted.isEmpty()) {
+            if (wanted.isEmpty() && !idle) {
+                if (stream == null) {
+                    // Nothing is being tried any more.
+                    overall = null;
+                }
                 return;
             }
             if (stream == null) {
                 states(FeedEvent.Status.CONNECTING, "");
                 stream = link.connect(new Attempt(++connection));
+                overall = new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now());
             }
             for (Wanted w : wanted.values()) {
                 if (!subscribed.containsKey(w.symbol) && !refused.contains(w.symbol)) {
@@ -222,6 +252,7 @@ public final class KeptConnection<S> implements AutoCloseable {
     }
 
     private void states(FeedEvent.Status status, String detail) {
+        overall = new FeedEvent.State(status, detail, Instant.now());
         wanted.values().forEach(w -> state(w, status, detail));
     }
 }
