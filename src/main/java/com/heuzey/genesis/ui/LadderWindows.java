@@ -2,6 +2,7 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.login.Connections;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.animation.AnimationTimer;
@@ -10,10 +11,8 @@ import javafx.geometry.Rectangle2D;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.function.Supplier;
 
 /** Every open window. It draws them all from one timer, and reopens the same ones at the next launch. */
@@ -24,16 +23,17 @@ public final class LadderWindows {
      *
      * @param orders       simulated orders, or none for view-only use
      * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
-     * @param loginExpires when the Schwab login ends, or null like connect
+     * @param connections  keys and logins, or null on the simulated market
      * @param onLoad       runs whenever a window loads a symbol
      */
     public record Services(TradeFeed trades, DepthFeed depth, OrderDesk orders, Supplier<OrderDesk> connect,
-                           Callable<Instant> loginExpires, Runnable onLoad, boolean debug) {
+                           Connections connections, Runnable onLoad, boolean debug) {
     }
 
     private static final double STEP = 30;
     private static final long SAVE_EVERY = 1_000_000_000L;
     private static final long MEASURE_EVERY = 2_000_000_000L;
+    private static final long LOOK_EVERY = 250_000_000L;
 
     private final Services services;
     private final SavedWindows store;
@@ -43,6 +43,8 @@ public final class LadderWindows {
     private long nextSave;
     private final ResourceUse resources = new ResourceUse();
     private long nextMeasure;
+    private long nextLook;
+    private ConnectionsWindow connections;
     /** True from a window closing until the closing has settled. */
     private boolean settling;
     private final AnimationTimer frames = new AnimationTimer() {
@@ -54,6 +56,13 @@ public final class LadderWindows {
             if (now >= nextSave) {
                 nextSave = now + SAVE_EVERY;
                 save();
+            }
+            if (services.connections != null && now >= nextLook) {
+                nextLook = now + LOOK_EVERY;
+                windows.forEach(w -> w.show(services.connections));
+                if (connections != null) {
+                    connections.update();
+                }
             }
             if (now >= nextMeasure) {
                 nextMeasure = now + MEASURE_EVERY;
@@ -92,6 +101,13 @@ public final class LadderWindows {
         frames.stop();
     }
 
+    void openConnections(Stage over) {
+        if (connections == null) {
+            connections = new ConnectionsWindow(services.connections);
+        }
+        connections.open(over);
+    }
+
     void openBeside(LadderWindow from) {
         Saved s = from.state();
         open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), null));
@@ -104,6 +120,9 @@ public final class LadderWindows {
             windows.add(w);
         }
         w.show(resources);
+        if (services.connections != null) {
+            w.show(services.connections);
+        }
         return w;
     }
 
@@ -126,6 +145,10 @@ public final class LadderWindows {
      */
     void closed(LadderWindow w) {
         windows.remove(w);
+        if (windows.isEmpty() && connections != null) {
+            // By itself it would keep the app running.
+            connections.close();
+        }
         settling = true;
         Platform.runLater(() -> {
             settling = false;

@@ -34,6 +34,8 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         final OrderRequest request;
         final Instant entered;
         long remaining;
+        /** What the filled shares cost together. */
+        BigDecimal value = BigDecimal.ZERO;
         boolean triggered;
         /** Its trading hours have begun, so it expires when they end. */
         boolean started;
@@ -320,6 +322,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         }
         apply(h, buy ? shares : -shares, Px.toDecimal(quote));
         w.remaining -= shares;
+        w.value = w.value.add(Px.toDecimal(quote).multiply(BigDecimal.valueOf(shares)));
         if (w.remaining == 0) {
             working.remove(w.id);
         }
@@ -356,7 +359,19 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         List<Order> orders = working.values().stream().filter(w -> w.request.symbol().equals(symbol)).map(w -> new Order(w.id,
                 w.request.instruction().side(), w.request.instruction().name(), w.request.type().label(), w.request.price(),
                 BigDecimal.valueOf(w.remaining), w.request.hours() == Hours.EXT, false)).toList();
-        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, Set.copyOf(all.keySet()), Map.of(), asOf);
+        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, Set.copyOf(all.keySet()), Map.of(), fills(), asOf);
+    }
+
+    private Map<String, Fill> fills() {
+        Map<String, Fill> result = new HashMap<>();
+        for (Working w : all.values()) {
+            long filled = w.request.shares() - w.remaining;
+            if (filled > 0) {
+                result.put(w.id, new Fill(w.request.symbol(), w.request.instruction().name(), BigDecimal.valueOf(filled),
+                        BigDecimal.valueOf(w.request.shares()), w.value.divide(BigDecimal.valueOf(filled), 4, RoundingMode.HALF_UP)));
+            }
+        }
+        return result;
     }
 
     @Override

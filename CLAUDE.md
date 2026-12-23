@@ -50,11 +50,16 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, newest market and account state
 - `orders`: sessions, order rules, the simulated broker and `OrderManager`, with no UI code. Every order goes through `OrderRules`, then `OrderManager.transmit`, the only place that sends new ones. Each window has its own `OrderManager`; what they must share (request limit, orders on their way or without an answer) is in one `OrderDesk` per broker.
 - `ui`: views. `LadderWindows` holds every open `LadderWindow`, and its one `AnimationTimer` drives all drawing; feed threads never touch the UI. `SavedWindows` stores the set in `~/Library/Application Support/Genesis/windows.json`.
+- `login`: `Connections`, one for all windows: which keys and login are there, how both connections are doing, and reconnecting after a change. No UI code. `ConnectionsButton` and `ConnectionsWindow` in `ui` show it. The login itself is `SchwabLogin`. Never show or log a key, a token, the authorize address or a pasted address.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
 Windows share one connection per provider and one account reader, because Schwab allows one stream per user. Never open a second one.
 
 Orders are simulated at every launch and in every new window, and `windows.json` never stores which windows were live. Real ones start only when Steve clicks Go live in the window (`ModeSwitch`), on the iex and sip feeds. One click is enough and it asks nothing further, as he wants it. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
+
+No bracket orders: Steve does not use them. Hotkeys wait until he asks.
+
+A fill rings `Chime` once and says what filled. `OrderDesk.tellFills` finds new fills in the account snapshots, once for all windows. The sound is computed: never add a copy of the thinkorswim sound. Tests must not play it.
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 

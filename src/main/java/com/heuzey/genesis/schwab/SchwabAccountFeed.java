@@ -92,10 +92,10 @@ public final class SchwabAccountFeed implements AccountFeed {
         }
     }
 
-    private record Account(JsonNode orders, JsonNode positions, Map<String, String> refused, long asOf) {
+    private record Account(JsonNode orders, JsonNode positions, Map<String, String> refused, Map<String, Fill> fills, long asOf) {
         Snapshot snapshot(String symbol) {
             return new Snapshot(symbol, SchwabMessages.position(positions, symbol), SchwabMessages.openOrders(orders, symbol),
-                    SchwabMessages.ids(orders), refused, asOf);
+                    SchwabMessages.ids(orders), refused, fills, asOf);
         }
     }
 
@@ -112,6 +112,6 @@ public final class SchwabAccountFeed implements AccountFeed {
         JsonNode positions = rest.account(hash);
         Map<String, String> refused = SchwabMessages.refused(orders);
         refused.replaceAll((id, reason) -> account.hide(reason));
-        return new Account(orders, positions, refused, asOf);
+        return new Account(orders, positions, refused, SchwabMessages.fills(orders), asOf);
     }
 }

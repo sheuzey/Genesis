@@ -181,4 +181,23 @@ class AlpacaTradeFeedTest {
         assertEquals(List.of("subscribe TEST", "subscribe OTHER", "unsubscribe OTHER"), requests);
         assertEquals(1, connections.get());
     }
+
+    @Test
+    void newKeysConnectAtOnceEvenWithoutASymbol() throws Exception {
+        refuseKeys = true;
+        assertNull(feed.connection());
+        feed.connect(true);
+        until("the refusal", () -> feed.connection() != null && feed.connection().status() == Status.FAILED);
+        refuseKeys = false;
+        feed.connect(true);
+        until("the connection", () -> feed.connection().status() == Status.LIVE);
+        int before = connections.get();
+        // Nothing to do while it works, unless there are new keys.
+        feed.connect(false);
+        feed.subscribe("TEST", inbox);
+        until("live", () -> model.state().status() == Status.LIVE);
+        assertEquals(before, connections.get());
+        feed.connect(true);
+        until("a new connection with the symbol", () -> connections.get() == before + 1 && requests.size() == 2);
+    }
 }

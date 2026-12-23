@@ -7,15 +7,14 @@ import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.Hours;
 import com.heuzey.genesis.orders.Instruction;
 import com.heuzey.genesis.orders.OrderRequest;
-import com.heuzey.genesis.schwab.CallbackServer;
 import com.heuzey.genesis.schwab.KeychainSecretStore;
 import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabGateway;
+import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
 import com.heuzey.genesis.schwab.SecretStore;
-import com.heuzey.genesis.schwab.Tokens;
 import tools.jackson.databind.JsonNode;
 
 import java.io.BufferedWriter;
@@ -33,10 +32,8 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -82,7 +79,8 @@ public final class MeasureCli {
             exit = cli.dispatch(args);
         } catch (Exception e) {
             System.err.println("Error: " + (e instanceof IOException || e instanceof IllegalArgumentException
-                    ? e.getMessage() : e.getClass().getSimpleName()));
+                    ? e.getMessage() : e.getClass().getSimpleName())
+                    + (e instanceof SchwabAuth.LoginRequired ? ". Run: ./measure login" : ""));
             exit = 1;
         }
         System.exit(exit);
@@ -126,49 +124,29 @@ public final class MeasureCli {
     }
 
     private void login() throws Exception {
-        String state = SchwabAuth.newState();
-        URI url = auth.authorizeUrl(state);
         Console console = console();
-        CompletableFuture<String> code;
-        CallbackServer server = null;
-        try {
-            server = new CallbackServer(URI.create(SchwabAuth.CALLBACK).getPort(), state);
-            code = server.code();
-        } catch (Exception e) {
-            System.out.println("Could not listen for the login answer, so you will need to paste it.");
-            code = new CompletableFuture<>();
-        }
-        try {
-            new ProcessBuilder("/usr/bin/open", url.toString()).start();
-            System.out.println("""
-                    Your browser is opening Schwab's login page.
-                    After you approve, the browser warns about the certificate for 127.0.0.1. That is this
-                    tool on your own Mac: choose Advanced, then continue.
-                    If the page will not load, copy its full address and paste it here (it stays hidden).
-                    """);
-            CompletableFuture<String> answer = code;
-            Thread.ofPlatform().daemon().start(() -> {
-                while (!answer.isDone()) {
-                    char[] pasted = console.readPassword("Waiting for Schwab, or paste the address: ");
-                    if (pasted == null) {
-                        return;
-                    }
-                    try {
-                        answer.complete(SchwabAuth.codeFrom(new String(pasted), state));
-                    } catch (IOException e) {
-                        System.out.println(e.getMessage());
-                    }
+        SchwabLogin login = new SchwabLogin(auth, page -> new ProcessBuilder("/usr/bin/open", page.toString()).start());
+        System.out.println("""
+                Your browser is opening Schwab's login page.
+                After you approve, the browser warns about the certificate for 127.0.0.1. That is this
+                tool on your own Mac: choose Advanced, then continue.
+                If the page will not load, copy its full address and paste it here (it stays hidden).
+                """);
+        Thread.ofPlatform().daemon().start(() -> {
+            while (true) {
+                char[] pasted = console.readPassword("Waiting for Schwab, or paste the address: ");
+                if (pasted == null) {
+                    return;
                 }
-            });
-            Tokens tokens = auth.exchange(answer.get(5, TimeUnit.MINUTES));
-            System.out.println("\nLogged in. Log in again before " + local(tokens.loginExpires()) + ".");
-        } catch (TimeoutException e) {
-            throw new IOException("No login answer after 5 minutes");
-        } finally {
-            if (server != null) {
-                server.close();
+                try {
+                    login.paste(new String(pasted));
+                    return;
+                } catch (IOException e) {
+                    System.out.println(e.getMessage());
+                }
             }
-        }
+        });
+        System.out.println("\nLogged in. Log in again before " + local(login.login().loginExpires()) + ".");
     }
 
     private void check() throws Exception {

@@ -44,6 +44,7 @@ public final class SchwabAuth {
     private final SecretStore secrets;
     private final Clock clock;
     private Tokens tokens;
+    private volatile boolean refused;
 
     public SchwabAuth(HttpClient http, URI api, SecretStore secrets, Clock clock) {
         this.http = http;
@@ -94,10 +95,13 @@ public final class SchwabAuth {
     /** A valid access token, refreshed first if it is close to expiring. */
     public synchronized String accessToken() throws IOException, InterruptedException {
         try {
-            return freshToken();
+            String token = freshToken();
+            refused = false;
+            return token;
         } catch (LoginRequired e) {
-            // Look in the Keychain again next time: ./measure login may have stored a new login.
+            // Look in the Keychain again next time: there may be a new login by then.
             tokens = null;
+            refused = true;
             throw e;
         }
     }
@@ -108,17 +112,22 @@ public final class SchwabAuth {
             return t.access();
         }
         if (!clock.instant().isBefore(t.loginExpires())) {
-            throw new LoginRequired("The Schwab login has expired. Run ./measure login, then press Return in the symbol box");
+            throw new LoginRequired("The Schwab login has ended");
         }
         JsonNode body = post(Map.of("grant_type", "refresh_token", "refresh_token", t.refresh()));
         return save(body, t.refresh(), t.loginAt()).access();
+    }
+
+    /** True if the last use of the login failed and only a new one can help. */
+    public boolean isRefused() {
+        return refused;
     }
 
     /** The stored tokens, without refreshing them. */
     public synchronized Tokens current() throws IOException {
         if (tokens == null) {
             tokens = Tokens.fromJson(secrets.read(TOKENS)
-                    .orElseThrow(() -> new LoginRequired("Not logged in to Schwab. Run ./measure login, then press Return in the symbol box")));
+                    .orElseThrow(() -> new LoginRequired("Not logged in to Schwab")));
         }
         return tokens;
     }
@@ -137,6 +146,7 @@ public final class SchwabAuth {
         }
         tokens = new Tokens(access, refresh, clock.instant().plusSeconds(seconds), loginAt);
         secrets.write(TOKENS, tokens.toJson());
+        refused = false;
         return tokens;
     }
 
@@ -163,7 +173,7 @@ public final class SchwabAuth {
     }
 
     private String secret(String name) throws IOException {
-        return secrets.read(name).orElseThrow(() -> new IOException("No '" + name + "' stored. Run: ./measure keys"));
+        return secrets.read(name).orElseThrow(() -> new IOException("No '" + name + "' stored"));
     }
 
     private static String encode(String s) {

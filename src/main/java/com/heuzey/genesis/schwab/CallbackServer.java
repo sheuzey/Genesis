@@ -37,7 +37,7 @@ public final class CallbackServer implements AutoCloseable {
                     page = "Genesis received the login. You can close this tab.";
                 } catch (IOException e) {
                     // Keep waiting: a stray or forged request must not end the login.
-                    page = "Genesis could not use this login answer. Check the terminal and try again.";
+                    page = "Genesis could not use this login answer. Go back to Genesis and try again.";
                 }
             }
             byte[] body = page.getBytes(StandardCharsets.UTF_8);

@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthListener.Borrow;
@@ -421,5 +422,37 @@ class SchwabOrdersTest {
         try (var files = Files.list(folder)) {
             return Files.readString(files.findFirst().orElseThrow());
         }
+    }
+
+    @Test
+    void fillsChimeWhereverTheOrderWasPlacedButOldOnesDoNot() throws Exception {
+        String before = schwab.add(elsewhere("TEST", "BUY"));
+        schwab.fill(before);
+        trade(Duration.ofMinutes(30));
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        send(click(Side.BUY, "99.90", Hours.REG));
+        schwab.fill(only().id());
+        untilNotice("Bought 100 TEST at 99.90");
+        assertEquals(1, chimes.get());
+        // From thinkorswim, in a stock no window shows.
+        schwab.fill(schwab.add(elsewhere("OTHER", "SELL_SHORT")));
+        untilNotice("Shorted 5 OTHER at 50.25");
+        Thread.sleep(300);
+        assertEquals(2, chimes.get());
+    }
+
+    private static String elsewhere(String symbol, String instruction) {
+        return "{\"orderType\":\"LIMIT\",\"session\":\"NORMAL\",\"duration\":\"DAY\",\"price\":\"50.25\",\"orderLegCollection\":[{\"instruction\":\""
+                + instruction + "\",\"quantity\":5,\"instrument\":{\"symbol\":\"" + symbol + "\",\"assetType\":\"EQUITY\"}}]}";
+    }
+
+    @Test
+    void withoutAPriceForEveryShareNoneIsShown() {
+        String order = "[{\"orderId\":7,\"quantity\":300,\"filledQuantity\":200,\"orderLegCollection\":[{\"instruction\":\"SELL\",\"instrument\":{\"symbol\":\"TEST\"}}],"
+                + "\"orderActivityCollection\":[{\"executionLegs\":[{\"quantity\":100,\"price\":10.01}]}%s]}]";
+        assertNull(SchwabMessages.fills(Json.MAPPER.readTree(order.formatted(""))).get("7").price());
+        assertEquals(new BigDecimal("10.0150"), SchwabMessages.fills(Json.MAPPER.readTree(order.formatted(
+                ",{\"executionLegs\":[{\"quantity\":100,\"price\":10.02}]}"))).get("7").price());
     }
 }

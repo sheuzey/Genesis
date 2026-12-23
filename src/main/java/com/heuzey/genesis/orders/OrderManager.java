@@ -133,9 +133,10 @@ public final class OrderManager implements AutoCloseable {
         v.account.onSnapshot(s);
         pending.values().removeIf(p -> p.symbol().equals(s.symbol()) && listed(p, s));
         desk.tellRefusals(s.refused());
+        desk.tellFills(s, this);
         if (v.closing && s.position().shares().signum() == 0) {
             v.closing = false;
-            say(v.symbol + " is flat", Tone.GOOD);
+            sayFlat(v.symbol);
         }
         changes.incrementAndGet();
     }
@@ -165,6 +166,12 @@ public final class OrderManager implements AutoCloseable {
         }
         return pending.values().stream().filter(p -> p.sender() == this && p.accepted() == null).findFirst()
                 .map(p -> "Still waiting to hear about an order for " + p.symbol()).orElse(null);
+    }
+
+    /** The symbol it follows, or null. */
+    String symbol() {
+        View v = view;
+        return v == null ? null : v.symbol;
     }
 
     // What the screen shows
@@ -308,9 +315,9 @@ public final class OrderManager implements AutoCloseable {
             clickToSent = System.nanoTime() - clickedAt;
         }
         Result result = transmit(v, shown.request(), key, replaces);
-        if (result instanceof Accepted) {
+        if (result instanceof Accepted a) {
             long price = shown.request().price();
-            say((replaces == null ? "Sent: " : "Moved: ") + shown.label() + (price > 0 ? " at " + Px.format(price) : ""), Tone.INFO);
+            desk.tellSent(a.id(), (replaces == null ? "Sent: " : "Moved: ") + shown.label() + (price > 0 ? " at " + Px.format(price) : ""), this);
         }
         return result instanceof Accepted;
     }
@@ -538,7 +545,7 @@ public final class OrderManager implements AutoCloseable {
             }
         }
         v.closing = false;
-        say(v.symbol + " is flat", Tone.GOOD);
+        sayFlat(v.symbol);
         if (reverse) {
             return reopen(v, was);
         }
@@ -617,6 +624,15 @@ public final class OrderManager implements AutoCloseable {
         return result;
     }
 
+    /** Keeps the news of the fill that did it, with its price. */
+    private void sayFlat(String symbol) {
+        Notice n = notice;
+        String flat = symbol + " is flat";
+        if (!n.text().endsWith(flat)) {
+            say(n.tone() == Tone.GOOD ? n.text() + ". " + flat : flat, Tone.GOOD);
+        }
+    }
+
     void say(String text, Tone tone) {
         notice = new Notice(text, tone);
         changes.incrementAndGet();
@@ -626,5 +642,6 @@ public final class OrderManager implements AutoCloseable {
     @Override
     public void close() {
         unload();
+        desk.closed(this);
     }
 }

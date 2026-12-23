@@ -81,6 +81,15 @@ public final class AlpacaTradeFeed implements TradeFeed {
         connection.follow(symbol, route::on);
     }
 
+    /** How the connection is doing, or null before it was needed. */
+    public FeedEvent.State connection() {
+        return connection.overall();
+    }
+
+    public void connect(boolean evenIfConnected) {
+        connection.connect(evenIfConnected);
+    }
+
     @Override
     public synchronized void unsubscribe(TradeListener listener) {
         routes.forEach((symbol, route) -> {
@@ -177,7 +186,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
     /** Thrown by a connector when there is nothing to log in with. */
     public static final class MissingKeys extends java.io.IOException {
         public MissingKeys() {
-            super("No Alpaca keys stored. Run ./measure keys, then press Return in the symbol box");
+            super("No Alpaca keys stored");
         }
     }
 }

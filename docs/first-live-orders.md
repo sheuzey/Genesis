@@ -4,6 +4,8 @@ A checklist for trying real orders by hand, with 1 share. Keep thinkorswim open 
 
 ## Before the first order
 
+- [ ] Schwab and Alpaca are both green in the top bar
+- [ ] The Mac's sound is on: every fill should ring, with the same price as in thinkorswim
 - [ ] `./measure check` passes
 - [ ] `./gradlew run --args='--view-only'` shows the same position and orders as thinkorswim
 - [ ] Open a second window (Cmd+N) with another stock: both ladders and both tapes keep updating
