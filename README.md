@@ -60,6 +60,19 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17+)
 
 Type a symbol and press Return or Tab. Emptying the box clears the ladder and tape. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
 
+### Install it as a Mac app
+
+```bash
+./gradlew installApp
+```
+
+This puts `Genesis.app` in the Applications folder. Open it from there, Spotlight or the Dock, like any other app. It has its own Java inside, and it uses the same keys, login and saved windows as `./gradlew run`.
+
+- After changing the code, quit Genesis and run the command again to update the app.
+- It opens on the live feed. To pass an option, use the Terminal: `open -a Genesis --args --feed=replay`
+- `./gradlew installApp -Pto="$HOME/Applications"` picks another folder.
+- The app is not signed with an Apple developer certificate. That is fine on the Mac that built it, but another Mac would block it at first.
+
 In IntelliJ, use the `Genesis (replay)` or `Genesis (live IEX)` run configuration.
 
 ### Options

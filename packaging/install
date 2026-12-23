@@ -1,0 +1,25 @@
+#!/bin/bash
+# Copies Genesis.app into a folder: install APP FOLDER. "./gradlew installApp" runs it.
+set -euo pipefail
+app=$1
+target=$2/Genesis.app
+
+if [ -e "$target" ]; then
+    id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$target/Contents/Info.plist" 2>/dev/null || true)
+    if [ "$id" != com.heuzey.genesis ]; then
+        echo "$target is another app, so it was left alone." >&2
+        exit 1
+    fi
+    # Replacing a running app can crash it, perhaps with orders open.
+    if pgrep -f "^$target/Contents/MacOS/Genesis" >/dev/null; then
+        echo "Genesis is running. Quit it (Cmd+Q), then try again." >&2
+        exit 1
+    fi
+fi
+
+mkdir -p "$2"
+rm -rf "$target.new"
+ditto "$app" "$target.new"
+rm -rf "$target"
+mv "$target.new" "$target"
+echo "Installed $target"
