@@ -33,6 +33,9 @@ final class Look {
     /** Real orders. */
     static final String LIVE = "#da3633";
 
+    /** Around each line of order controls. */
+    static final Insets ROW_PADDING = new Insets(6, 14, 4, 14);
+
     static final String NO_SYMBOL = "Type a symbol, then press Return or Tab";
 
     private Look() {
@@ -49,6 +52,12 @@ final class Look {
             b.setFocusTraversable(false);
             b.setMinWidth(Region.USE_PREF_SIZE);
         }
+    }
+
+    static void fixHeight(Region r, double height) {
+        r.setMinHeight(height);
+        r.setPrefHeight(height);
+        r.setMaxHeight(height);
     }
 
     /** A rounded label. It takes no space until {@link #paint} gives it a text. */
