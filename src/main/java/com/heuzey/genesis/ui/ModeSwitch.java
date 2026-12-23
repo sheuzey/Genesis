@@ -1,12 +1,12 @@
 package com.heuzey.genesis.ui;
 
-import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.orders.OrderManager;
 import javafx.animation.PauseTransition;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
+import javafx.util.Duration;
 
 import java.util.function.Supplier;
 
@@ -21,7 +21,7 @@ public final class ModeSwitch extends HBox {
     private final Supplier<OrderManager> connect;
     private final Region window;
     private final Button button = new Button();
-    private final PauseTransition pause = new PauseTransition(javafx.util.Duration.seconds(1));
+    private final PauseTransition pause = new PauseTransition(Duration.seconds(1));
     /** Made the first time real orders are switched on, then kept. */
     private OrderManager real;
     private boolean live;
@@ -37,9 +37,7 @@ public final class ModeSwitch extends HBox {
         this.connect = connect;
         this.window = window;
         setAlignment(Pos.CENTER_RIGHT);
-        button.getStyleClass().add(Styles.SMALL);
-        button.setFocusTraversable(false);
-        button.setMinWidth(Region.USE_PREF_SIZE);
+        Look.small(button);
         // Going live appears where going back was clicked, so a double click there must not trade for real again.
         pause.setOnFinished(e -> button.setDisable(false));
         getChildren().add(button);
@@ -92,6 +90,6 @@ public final class ModeSwitch extends HBox {
 
     private void show() {
         button.setText(live ? "Back to simulated" : "Go live");
-        window.setStyle(live ? "-fx-border-color: #da3633; -fx-border-width: 4; -fx-background-color: #2d1517;" : "");
+        window.setStyle(live ? "-fx-border-color: " + Look.LIVE + "; -fx-border-width: 4; -fx-background-color: " + Look.BAD_SHADE + ";" : "");
     }
 }

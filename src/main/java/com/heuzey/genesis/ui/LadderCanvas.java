@@ -8,12 +8,11 @@ import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.ladder.Depth;
 import com.heuzey.genesis.ladder.LadderGrid;
 import com.heuzey.genesis.ladder.Profit;
+import com.heuzey.genesis.orders.Instruction;
 import com.heuzey.genesis.orders.OrderRules;
 import com.heuzey.genesis.orders.Session;
 import javafx.geometry.VPos;
-import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
-import javafx.scene.layout.Region;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
@@ -21,47 +20,36 @@ import javafx.scene.text.TextAlignment;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /** Draws the ladder: Buy Orders, Bid Size, Price, Ask Size, Sell Orders, P/L. */
-final class LadderCanvas extends Region {
+final class LadderCanvas extends RowCanvas {
 
-    static final double ROW = 21;
-    private static final double HEADER = 26;
     private static final double PAD = 10;
     /** Right edge of each column, as a share of the width. */
     private static final double[] EDGES = {0.22, 0.37, 0.52, 0.67, 0.88, 1};
 
-    private static final Color BACKGROUND = Color.web("#0d1117");
-    private static final Color LINE = Color.web("#21262d");
-    private static final Color GRID = Color.web("#161b22");
-    private static final Color MUTED = Color.web("#8b949e");
-    private static final Color TEXT = Color.web("#c9d1d9");
-    private static final Color BRIGHT = Color.web("#ffffff");
-    private static final Color PRICE = Color.web("#161b22");
+    private static final Color PANEL = Color.web(Look.PANEL);
     private static final Color MARKET = Color.web("#6e7681");
-    private static final Color HOVER = Color.web("#ffffff", 0.06);
+    private static final Color HOVER = Color.web(Look.BRIGHT, 0.06);
     private static final Color BID_CELL = Color.web("#0f1f17");
     private static final Color BID_BAR = Color.web("#1a4d2a");
-    private static final Color BID_BEST = Color.web("#176f2c");
     private static final Color ASK_CELL = Color.web("#231416");
     private static final Color ASK_BAR = Color.web("#5c1f22");
-    private static final Color ASK_BEST = Color.web("#a02020");
 
-    private static final Font NUMBERS = Font.font("Menlo", 13);
     private static final Font STRONG = Font.font("Menlo", FontWeight.BOLD, 13);
-    private static final Font LABELS = Font.font("System", FontWeight.SEMI_BOLD, 11);
     private static final Color AVERAGE = Color.web("#f2cc60");
     /** Faint, so the sizes and prices under it stay readable. */
     private static final Color AVERAGE_ROW = Color.web("#f2cc60", 0.22);
     private static final Font TAG = Font.font("System", FontWeight.BOLD, 9);
 
     private static final Color GHOST_BLOCKED = Color.web("#6e7681");
-    private static final Color MISFIT = Color.web("#f0883e");
-    private static final Color FLASH = Color.web("#f0883e", 0.35);
+    private static final Color MISFIT = Color.web(Look.WARNING);
+    private static final Color FLASH = Color.web(Look.WARNING, 0.35);
     /** Width of the x at the right end of an order bubble. */
     private static final double CLOSE = 24;
 
@@ -74,29 +62,8 @@ final class LadderCanvas extends Region {
     record Ghost(Side side, int row, String label, boolean blocked, long shares, long price) {
     }
 
-    private final Canvas canvas = new Canvas();
-    private boolean redraw = true;
-
     LadderCanvas() {
-        getChildren().add(canvas);
         setMinSize(360, 120);
-    }
-
-    @Override
-    protected void layoutChildren() {
-        canvas.setWidth(getWidth());
-        canvas.setHeight(getHeight());
-        redraw = true;
-    }
-
-    boolean takeRedraw() {
-        boolean r = redraw;
-        redraw = false;
-        return r;
-    }
-
-    int visibleRows() {
-        return Math.max(1, (int) ((getHeight() - HEADER) / ROW));
     }
 
     /** The row under a point, or -1. */
@@ -145,7 +112,7 @@ final class LadderCanvas extends Region {
      */
     void draw(LadderGrid grid, Depth depth, Top top, List<Order> orders, Position position, Session session, int hover,
               int flash, Ghost ghost, String dragged, String message) {
-        GraphicsContext g = canvas.getGraphicsContext2D();
+        GraphicsContext g = graphics();
         double w = getWidth();
         double h = getHeight();
         double buyEnd = Math.floor(w * EDGES[0]);
@@ -178,7 +145,7 @@ final class LadderCanvas extends Region {
             }
         }
         if (!message.isEmpty()) {
-            WrappedText.draw(g, message, MUTED, Color.web("#0d1117", 0.85), w, h);
+            WrappedText.draw(g, message, MUTED, Color.web(Look.BACKGROUND, 0.85), w, h);
             g.setTextBaseline(VPos.CENTER);
         }
 
@@ -213,10 +180,10 @@ final class LadderCanvas extends Region {
             }
             double y = HEADER + i * ROW;
             double mid = y + ROW / 2;
-            size(g, depth.bid(row), largest, row == bestBid, buyEnd, bidEnd, y, BID_CELL, BID_BAR, BID_BEST);
-            size(g, depth.ask(row), largest, row == bestAsk, priceEnd, askEnd, y, ASK_CELL, ASK_BAR, ASK_BEST);
+            size(g, depth.bid(row), largest, row == bestBid, buyEnd, bidEnd, y, BID_CELL, BID_BAR, BUY);
+            size(g, depth.ask(row), largest, row == bestAsk, priceEnd, askEnd, y, ASK_CELL, ASK_BAR, SELL);
 
-            g.setFill(row == market ? MARKET : PRICE);
+            g.setFill(row == market ? MARKET : PANEL);
             g.fillRect(bidEnd, y, priceEnd - bidEnd, ROW - 1);
             text(g, row == market ? STRONG : NUMBERS, row == market ? BRIGHT : TEXT, TextAlignment.CENTER,
                     Px.format(row * grid.increment()), (bidEnd + priceEnd) / 2, mid, priceEnd - bidEnd - 6);
@@ -224,7 +191,7 @@ final class LadderCanvas extends Region {
                 g.setFill(HOVER);
                 g.fillRect(0, y, w, ROW - 1);
             }
-            g.setStroke(GRID);
+            g.setStroke(PANEL);
             g.strokeLine(0, y + ROW - 0.5, buyEnd, y + ROW - 0.5);
             g.strokeLine(askEnd, y + ROW - 0.5, w, y + ROW - 0.5);
         }
@@ -240,7 +207,7 @@ final class LadderCanvas extends Region {
             BigDecimal value = ghost == null ? Profit.open(position, grid.priceAt(i))
                     : Profit.ifFilled(position, ghost.shares(), ghost.price(), grid.priceAt(i));
             if (value.signum() != 0) {
-                Color color = value.signum() > 0 ? BID_BEST : ASK_BEST;
+                Color color = value.signum() > 0 ? BUY : SELL;
                 g.setFill(ghost == null ? color : color.deriveColor(0, 1, 1, 0.6));
                 g.fillRect(from, HEADER + i * ROW, to - from, ROW - 1);
             }
@@ -293,7 +260,7 @@ final class LadderCanvas extends Region {
 
     private static void ghost(GraphicsContext g, Ghost ghost, double from, double to) {
         double y = HEADER + ghost.row() * ROW + 1.5;
-        Color color = ghost.blocked() ? GHOST_BLOCKED : ghost.side() == Side.BUY ? BID_BEST : ASK_BEST;
+        Color color = ghost.blocked() ? GHOST_BLOCKED : ghost.side() == Side.BUY ? BUY : SELL;
         g.setFill(BACKGROUND);
         g.fillRoundRect(from + 4, y, to - from - 8, ROW - 4, 14, 14);
         g.setFill(color.deriveColor(0, 1, 1, 0.45));
@@ -326,10 +293,10 @@ final class LadderCanvas extends Region {
             } else if (index >= grid.rows()) {
                 below++;
             } else {
-                byRow.computeIfAbsent(index, r -> new java.util.ArrayList<>()).add(o);
+                byRow.computeIfAbsent(index, r -> new ArrayList<>()).add(o);
             }
         }
-        Color color = side == Side.BUY ? BID_BEST : ASK_BEST;
+        Color color = side == Side.BUY ? BUY : SELL;
         byRow.forEach((index, here) -> {
             double y = HEADER + index * ROW + 1.5;
             g.setGlobalAlpha(here.stream().anyMatch(o -> o.id().equals(dragged) || o.id().startsWith("new-")) ? 0.45 : 1);
@@ -370,22 +337,12 @@ final class LadderCanvas extends Region {
             return orders.size() + " ORDERS " + shares;
         }
         Order o = orders.getFirst();
-        String verb = switch (o.instruction()) {
-            case "SELL_SHORT" -> "SHORT";
-            case "BUY_TO_COVER" -> "COVER";
-            default -> o.instruction().replace('_', ' ');
-        };
+        Instruction i = Instruction.parse(o.instruction());
+        String verb = i != null ? i.label() : o.instruction().replace('_', ' ');
         return verb + " " + shares + " " + o.type() + (o.extended() ? " EXT" : session != Session.REGULAR && !o.waiting() ? " WAITS FOR OPEN" : "");
     }
 
     private static void header(GraphicsContext g, String s, double from, double to) {
         text(g, LABELS, MUTED, TextAlignment.CENTER, s, (from + to) / 2, HEADER / 2, to - from - 4);
-    }
-
-    private static void text(GraphicsContext g, Font font, Color color, TextAlignment align, String s, double x, double y, double most) {
-        g.setFont(font);
-        g.setFill(color);
-        g.setTextAlign(align);
-        g.fillText(s, x, y, Math.max(1, most));
     }
 }

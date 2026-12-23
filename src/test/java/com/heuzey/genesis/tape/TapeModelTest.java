@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,7 +16,7 @@ class TapeModelTest {
     private final TapeModel model = new TapeModel();
 
     private void trade(long id, String price, int size) {
-        model.apply(new FeedEvent.Trade("X", id, "V", new BigDecimal(price), BigDecimal.valueOf(size), Set.of("@"), NOON, Arrival.now()));
+        model.apply(new FeedEvent.Trade("X", id, "V", new BigDecimal(price), BigDecimal.valueOf(size), NOON, Arrival.now()));
     }
 
     private void quote(String bid, String ask) {
@@ -25,7 +24,7 @@ class TapeModelTest {
     }
 
     private void correct(long id, long newId, String price, int size) {
-        model.apply(new FeedEvent.Correction("X", "V", id, newId, new BigDecimal(price), BigDecimal.valueOf(size), Set.of("@")));
+        model.apply(new FeedEvent.Correction("X", "V", id, newId, new BigDecimal(price), BigDecimal.valueOf(size)));
     }
 
     private void state(Status status, Instant at) {
@@ -58,7 +57,6 @@ class TapeModelTest {
         correct(1, 50, "10.00", 40);
         assertEquals(new BigDecimal("10.00"), model.row(0).price());
         assertEquals(TapeRow.Side.SELL, model.row(0).side());
-        assertTrue(model.row(0).corrected());
         model.apply(new FeedEvent.Cancel("X", "V", 50));
         assertTrue(model.row(0).cancelled());
         assertFalse(model.row(1).cancelled());
@@ -110,20 +108,8 @@ class TapeModelTest {
         assertEquals(1, model.size());
     }
 
-    @Test
-    void marksExtendedHours() {
-        assertFalse(TapeModel.isExtended(NOON, Set.of("@")));
-        assertTrue(TapeModel.isExtended(NOON, Set.of("U")));
-        assertTrue(TapeModel.isExtended(Instant.parse("2026-01-05T14:29:59.999Z"), Set.of()));
-        assertFalse(TapeModel.isExtended(Instant.parse("2026-01-05T14:30:00Z"), Set.of()));
-        assertTrue(TapeModel.isExtended(Instant.parse("2026-01-05T21:00:00Z"), Set.of("@")));
-        assertFalse(TapeModel.isExtended(Instant.parse("2026-01-05T21:00:02Z"), Set.of("6")));
-        // The same clock time in summer is an hour earlier in UTC.
-        assertFalse(TapeModel.isExtended(Instant.parse("2026-07-06T13:30:00Z"), Set.of()));
-    }
-
     private void tradeAt(long id, Instant received, int size) {
-        model.apply(new FeedEvent.Trade("X", id, "V", BigDecimal.TEN, BigDecimal.valueOf(size), Set.of(), received,
+        model.apply(new FeedEvent.Trade("X", id, "V", BigDecimal.TEN, BigDecimal.valueOf(size), received,
                 new Arrival(0, received)));
     }
 
@@ -157,7 +143,7 @@ class TapeModelTest {
         // Made fresh for each trade, as the feeds do.
         for (int i = 1; i <= 200_000; i++) {
             model.apply(new FeedEvent.Trade("X", i, new String("V"), new BigDecimal("100." + (10 + i % 80)), new BigDecimal(1 + i % 900),
-                    Set.of(), NOON, new Arrival(0, NOON)));
+                    NOON, new Arrival(0, NOON)));
         }
         assertSame(model.row(10).price(), model.row(90).price());
         long start = System.nanoTime();

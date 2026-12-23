@@ -6,6 +6,7 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
@@ -158,35 +159,13 @@ public final class AlpacaTradeFeed implements TradeFeed {
         }
 
         @Override
-        public void ping(AlpacaStream stream) {
-            stream.ping();
-        }
-
-        @Override
-        public Duration silence(AlpacaStream stream) {
-            return stream.silence();
-        }
-
-        @Override
-        public void close(AlpacaStream stream) {
-            stream.close();
-        }
-
-        @Override
         public boolean isPermanent(Exception e) {
-            return e instanceof MissingKeys || e instanceof AlpacaStream.Rejected r && r.permanent();
+            return e instanceof SecretStore.Missing || e instanceof AlpacaStream.Rejected r && r.permanent();
         }
 
         @Override
         public boolean isRefusal(Exception e) {
             return e instanceof AlpacaStream.Rejected r && r.permanent();
-        }
-    }
-
-    /** Thrown by a connector when there is nothing to log in with. */
-    public static final class MissingKeys extends java.io.IOException {
-        public MissingKeys() {
-            super("No Alpaca keys stored");
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.heuzey.genesis.orders;
 
-import java.util.concurrent.atomic.AtomicInteger;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -10,10 +9,11 @@ import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
-import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.orders.OrderRequest.Type;
+import com.heuzey.genesis.testing.TestClock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,16 +21,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
+import static com.heuzey.genesis.testing.Wait.until;
+import static com.heuzey.genesis.testing.Wait.untilNotice;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Everything here runs against the simulated broker. The market is 99.99 bid, 100.01 ask, 100.00 last. */
@@ -39,29 +40,6 @@ class OrdersTest {
     private static final LocalDate DAY = LocalDate.of(2026, 12, 22);
     private static final OrderManager.Timing FAST = new OrderManager.Timing(Duration.ofMillis(5), Duration.ofSeconds(3),
             Duration.ofMillis(400), Duration.ofSeconds(60), Duration.ofMillis(300));
-
-    private static final class TestClock extends Clock {
-        volatile Instant now;
-
-        void set(String time) {
-            now = DAY.atTime(LocalTime.parse(time)).atZone(FeedInfo.MARKET).toInstant();
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return FeedInfo.MARKET;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-    }
 
     private final TestClock time = new TestClock();
     private final MarketState market = new MarketState();
@@ -74,7 +52,7 @@ class OrdersTest {
 
     @BeforeEach
     void start() throws Exception {
-        time.set("10:00");
+        at("10:00");
         SessionClock clock = new SessionClock(time, d -> day);
         broker = new SimulatedGateway(clock, Duration.ZERO, 100);
         desk = new OrderDesk(broker, broker, new OrderRules(), clock, OrderLog.NONE, FAST, null);
@@ -109,6 +87,10 @@ class OrdersTest {
 
     // Helpers
 
+    private void at(String clock) {
+        time.now = DAY.atTime(LocalTime.parse(clock)).atZone(FeedInfo.MARKET).toInstant();
+    }
+
     private static long px(String price) {
         return Px.of(new BigDecimal(price));
     }
@@ -119,14 +101,6 @@ class OrdersTest {
 
     private void shorting(Borrow borrow, Boolean restricted) {
         feed.onShorting(new Shorting("TEST", borrow, null, restricted));
-    }
-
-    private static void until(String what, BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + 5_000_000_000L;
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < end, "timed out waiting for " + what);
-            Thread.sleep(2);
-        }
     }
 
     private Decision click(Side side, String price, long shares, Hours hours, boolean control) {
@@ -172,14 +146,6 @@ class OrdersTest {
         });
     }
 
-    private void untilNotice(String text) throws InterruptedException {
-        try {
-            until("notice", () -> orders.notice().text().contains(text));
-        } catch (AssertionError e) {
-            fail("wanted the notice '" + text + "' but have '" + orders.notice().text() + "'");
-        }
-    }
-
     // Clicks
 
     @Test
@@ -215,10 +181,10 @@ class OrdersTest {
         assertEquals("BUY +100 LMT", click(Side.BUY, "99.95", 100, Hours.REG, true).label());
         shorting(Borrow.EASY, true);
         assertTrue(click(Side.SELL, "99.95", 100, Hours.REG, true).blocked().contains("Short sale restriction"));
-        time.set("08:00");
+        at("08:00");
         assertNull(click(Side.BUY, "100.05", 100, Hours.EXT, true).blocked());
         assertTrue(click(Side.BUY, "100.05", 100, Hours.REG, true).blocked().contains("EXT"));
-        time.set("09:27");
+        at("09:27");
         assertTrue(click(Side.BUY, "100.05", 100, Hours.EXT, true).blocked().contains("gap"));
     }
 
@@ -228,7 +194,7 @@ class OrdersTest {
         assertEquals(Type.STOP, shown.request().type());
         quote("100.09", "100.11", "100.10");
         send(shown);
-        untilNotice("The market moved");
+        untilNotice(orders, "The market moved");
         assertTrue(orders.working().isEmpty());
         assertEquals(0, held());
     }
@@ -275,7 +241,7 @@ class OrdersTest {
         shorting(Borrow.EASY, true);
         assertTrue(atQuote(Side.SELL, Intent.Quote.BID, "99.99", Hours.REG).blocked().contains("restriction"));
         assertNull(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", Hours.REG).blocked());
-        time.set("08:00");
+        at("08:00");
         assertEquals("BUY +100 MKTBL LMT EXT", atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.EXT).label());
         assertTrue(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.REG).blocked().contains("EXT"));
     }
@@ -313,7 +279,7 @@ class OrdersTest {
 
     @Test
     void draggingAWaitingLimitThroughTheMarketKeepsItWaiting() throws Exception {
-        time.set("08:00");
+        at("08:00");
         Order limit = rest(click(Side.BUY, "99.95", 100));
         Decision moved = orders.decide(new Intent.Move(limit.id(), px("100.05")));
         assertNull(moved.blocked());
@@ -347,7 +313,7 @@ class OrdersTest {
     void aRejectionShowsTheBrokersWords() throws Exception {
         broker.rejectNext("Your account has a hold");
         send(click(Side.BUY, "99.95", 100));
-        untilNotice("Rejected: Your account has a hold");
+        untilNotice(orders, "Rejected: Your account has a hold");
         until("removal", () -> orders.working().isEmpty());
     }
 
@@ -355,7 +321,7 @@ class OrdersTest {
     void anUnansweredOrderIsFoundAndNeverSentAgain() throws Exception {
         broker.loseNext(true);
         send(click(Side.BUY, "99.95", 100));
-        untilNotice("The order did arrive");
+        untilNotice(orders, "The order did arrive");
         until("the order", () -> orders.working().size() == 1 && settled());
         assertNull(click(Side.BUY, "99.90", 100).blocked());
         assertEquals(1, broker.read("TEST").orders().size());
@@ -365,10 +331,10 @@ class OrdersTest {
     void anOrderThatCannotBeFoundBlocksTheSymbolUntilTheUserHasChecked() throws Exception {
         broker.loseNext(false);
         send(click(Side.BUY, "99.95", 100));
-        untilNotice("No answer");
+        untilNotice(orders, "No answer");
         assertTrue(click(Side.BUY, "99.90", 100).blocked().contains("accounted for"));
         orders.flatten();
-        untilNotice("Cannot close yet");
+        untilNotice(orders, "Cannot close yet");
         until("the question", orders::needsCheck);
         assertTrue(click(Side.BUY, "99.90", 100).blocked().contains("accounted for"));
         assertTrue(broker.read("TEST").orders().isEmpty());
@@ -382,7 +348,7 @@ class OrdersTest {
         Order o = rest(click(Side.BUY, "99.95", 100));
         broker.beforeNextCancel(() -> quote("99.93", "99.95", "99.94"));
         orders.cancel(List.of(o));
-        untilNotice("Not cancelled");
+        untilNotice(orders, "Not cancelled");
         until("the fill", () -> held() == 100 && orders.working().isEmpty());
     }
 
@@ -521,17 +487,17 @@ class OrdersTest {
         String[][] normal = {{"06:59", "CLOSED"}, {"07:00", "PRE"}, {"09:24", "PRE"}, {"09:25", "GAP"}, {"09:30", "REGULAR"},
                 {"15:59", "REGULAR"}, {"16:00", "GAP"}, {"16:05", "AFTER"}, {"19:59", "AFTER"}, {"20:00", "CLOSED"}};
         for (String[] c : normal) {
-            time.set(c[0]);
+            at(c[0]);
             assertEquals(Session.valueOf(c[1]), clock.session(), c[0]);
         }
         day = TradingDay.of(DAY, LocalTime.of(13, 0), LocalTime.of(17, 0));
         String[][] early = {{"12:59", "REGULAR"}, {"13:00", "GAP"}, {"13:05", "AFTER"}, {"17:00", "CLOSED"}};
         for (String[] c : early) {
-            time.set(c[0]);
+            at(c[0]);
             assertEquals(Session.valueOf(c[1]), clock.session(), c[0]);
         }
         day = TradingDay.HOLIDAY;
-        time.set("10:00");
+        at("10:00");
         assertEquals(Session.CLOSED, clock.session());
         day = null;
         assertEquals(Session.UNKNOWN, clock.session());
@@ -541,7 +507,7 @@ class OrdersTest {
     @Test
     void stopsAndMarketOrdersAreBlockedOutsideRegularHours() {
         for (String t : List.of("08:00", "09:27", "16:02", "17:00", "21:00")) {
-            time.set(t);
+            at(t);
             assertTrue(click(Side.BUY, "100.05", 100, Hours.EXT, false).blocked().contains("Stops only work"), t);
             assertTrue(orders.decide(new Intent.Market(Side.BUY, 100, Hours.REG)).blocked().contains("Market orders only"), t);
         }
@@ -550,7 +516,7 @@ class OrdersTest {
 
     @Test
     void marketOrdersNeedTheRegularSelector() {
-        time.set("10:00");
+        at("10:00");
         assertNull(orders.decide(new Intent.Market(Side.BUY, 100, Hours.REG)).blocked());
         for (Side side : Side.values()) {
             assertEquals("Choose REG for market orders", orders.decide(new Intent.Market(side, 100, Hours.EXT)).blocked());
@@ -559,11 +525,11 @@ class OrdersTest {
 
     @Test
     void nothingFillsInTheGapsOrBeforeAnOrdersOwnHours() throws Exception {
-        time.set("09:27");
+        at("09:27");
         rest(click(Side.BUY, "100.00", 100, Hours.EXT, false));
         quote("99.93", "99.95", "99.94");
         assertEquals(0, broker.read("TEST").position().shares().signum());
-        time.set("08:00");
+        at("08:00");
         quote("99.99", "100.01", "100.00");
         Decision waits = click(Side.BUY, "99.96", 100);
         assertEquals("BUY +100 LMT WAITS FOR OPEN", waits.label());
@@ -571,7 +537,7 @@ class OrdersTest {
         quote("99.93", "99.95", "99.94");
         until("the EXT order only", () -> held() == 100);
         assertEquals(1, orders.working().size());
-        time.set("09:30");
+        at("09:30");
         quote("99.93", "99.95", "99.94");
         until("the REG order", () -> held() == 200);
     }
@@ -580,11 +546,11 @@ class OrdersTest {
     void anOrderExpiresAtTheEndOfItsHours() throws Exception {
         rest(click(Side.BUY, "99.95", 100));
         rest(click(Side.BUY, "99.94", 100, Hours.EXT, false));
-        time.set("16:01");
+        at("16:01");
         quote("99.99", "100.01", "100.00");
         until("the REG order to expire", () -> orders.working().size() == 1);
         assertTrue(orders.working().getFirst().extended());
-        time.set("20:00");
+        at("20:00");
         quote("99.99", "100.01", "100.00");
         until("the EXT order to expire", () -> orders.working().isEmpty());
     }
@@ -594,9 +560,9 @@ class OrdersTest {
         hold(100);
         rest(click(Side.SELL, "99.90", 100));
         assertTrue(orders.warnings().isEmpty());
-        time.set("15:56");
+        at("15:56");
         assertEquals("STOP GOES INACTIVE AT THE CLOSE", orders.warnings().getFirst());
-        time.set("16:01");
+        at("16:01");
         assertEquals("STOP INACTIVE UNTIL REGULAR HOURS", orders.warnings().getFirst());
     }
 
@@ -642,7 +608,7 @@ class OrdersTest {
         shorting(Borrow.NONE, false);
         assertFalse(orders.reverseWouldOpen().allowed());
         orders.reverse();
-        untilNotice("Cannot reverse");
+        untilNotice(orders, "Cannot reverse");
         assertEquals(100, held());
         assertEquals(1, orders.working().size());
     }
@@ -651,7 +617,7 @@ class OrdersTest {
     @CsvSource({"100,99.50", "-100,100.51"})
     void outsideRegularHoursFlattenUsesALimitAndNeverClaimsToBeFlatEarly(long position, String price) throws Exception {
         hold(position);
-        time.set("17:00");
+        at("17:00");
         // The market is gone by the time the order arrives, so it cannot fill.
         String[] away = position > 0 ? new String[]{"99.00", "99.02", "99.01"} : new String[]{"101.00", "101.02", "101.01"};
         rest(position > 0 ? click(Side.SELL, "100.10", 100, Hours.EXT, false) : click(Side.BUY, "99.90", 100, Hours.EXT, false));
@@ -661,7 +627,7 @@ class OrdersTest {
         assertEquals(px(price), closing.price());
         broker.quote(new Top("TEST", px(away[0]), px(away[1]), px(away[2]), 0, Arrival.now()));
         orders.flatten();
-        untilNotice("NOT FLAT: 100 shares still open");
+        untilNotice(orders, "NOT FLAT: 100 shares still open");
         assertEquals(position, held());
         assertEquals(1, orders.working().size());
         fillUntil("flat", () -> orders.notice().text().endsWith("TEST is flat"));
@@ -673,10 +639,10 @@ class OrdersTest {
         hold(100);
         rest(click(Side.SELL, "100.10", 100, Hours.EXT, false));
         rest(click(Side.BUY, "99.80", 100, Hours.EXT, false));
-        time.set("16:02");
+        at("16:02");
         int before = orders.working().size();
         orders.flatten();
-        untilNotice("Nothing can fill now: session gap");
+        untilNotice(orders, "Nothing can fill now: session gap");
         assertEquals(before, orders.working().size());
         assertEquals(100, held());
     }
@@ -686,7 +652,7 @@ class OrdersTest {
         hold(100);
         feed.onState(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "lost", Instant.now()));
         orders.flatten();
-        untilNotice("TEST is flat");
+        untilNotice(orders, "TEST is flat");
         assertEquals(0, held());
     }
 
@@ -702,7 +668,7 @@ class OrdersTest {
         hold(100);
         assertRejected(new OrderRequest("TEST", Instruction.SELL_SHORT, Type.LIMIT, px("100.05"), 1, Hours.REG));
         assertRejected(new OrderRequest("TEST", Instruction.SELL, Type.LIMIT, px("100.05"), 101, Hours.REG));
-        time.set("08:00");
+        at("08:00");
         assertRejected(new OrderRequest("TEST", Instruction.BUY, Type.MARKET, 0, 1, Hours.REG));
     }
 
@@ -837,9 +803,9 @@ class OrdersTest {
             rest(click(Side.BUY, "99.95", 150));
             assertEquals(0, chimes.get());
             quote("99.93", "99.95", "99.94");
-            untilNotice("Bought 100 of 150 TEST at 99.95");
+            untilNotice(orders, "Bought 100 of 150 TEST at 99.95");
             quote("99.92", "99.94", "99.93");
-            untilNotice("Bought 150 TEST at 99.9467");
+            untilNotice(orders, "Bought 150 TEST at 99.9467");
             assertEquals(OrderManager.Tone.GOOD, orders.notice().tone());
             broker.refresh();
             Thread.sleep(50);
@@ -866,7 +832,7 @@ class OrdersTest {
     void flattenSaysWhatItGotAndThatItIsFlat() throws Exception {
         hold(100);
         orders.flatten();
-        untilNotice("Sold 100 TEST at 99.99. TEST is flat");
+        untilNotice(orders, "Sold 100 TEST at 99.99. TEST is flat");
     }
 
     @Test
@@ -874,7 +840,7 @@ class OrdersTest {
         AtomicInteger chimes = new AtomicInteger();
         desk.onFill(chimes::incrementAndGet);
         orders.cancel(List.of(rest(click(Side.BUY, "99.90", 100))));
-        untilNotice("Cancel accepted");
+        untilNotice(orders, "Cancel accepted");
         assertEquals(0, chimes.get());
     }
 
@@ -885,7 +851,7 @@ class OrdersTest {
         rest(click(Side.BUY, "99.95", 100));
         orders.load("OTHER", new MarketState());
         quote("99.93", "99.95", "99.94");
-        untilNotice("Bought 100 TEST at 99.95");
+        untilNotice(orders, "Bought 100 TEST at 99.95");
         assertEquals(1, chimes.get());
     }
 }

@@ -3,7 +3,6 @@ package com.heuzey.genesis.orders;
 import com.heuzey.genesis.feed.FeedInfo;
 
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -23,7 +22,7 @@ public final class SessionClock {
 
     /** Normal hours every weekday. It knows no holidays, so it is for simulated markets only. */
     public static SessionClock weekdays(Clock clock) {
-        return new SessionClock(clock, date -> date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY
+        return new SessionClock(clock, date -> FeedInfo.isWeekend(date)
                 ? TradingDay.HOLIDAY : TradingDay.standard(date));
     }
 

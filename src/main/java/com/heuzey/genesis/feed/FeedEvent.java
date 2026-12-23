@@ -4,13 +4,12 @@ import com.heuzey.genesis.net.Arrival;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Set;
 
 /** Anything a trade feed can report, in the order it happened. */
 public sealed interface FeedEvent {
 
     record Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size,
-                 Set<String> conditions, Instant time, Arrival arrival) implements FeedEvent {
+                 Instant time, Arrival arrival) implements FeedEvent {
     }
 
     /** The best bid and ask on the same feed as the trades. A side with no quote is null. */
@@ -19,7 +18,7 @@ public sealed interface FeedEvent {
 
     /** Replaces an earlier trade. The corrected trade has a new id. */
     record Correction(String symbol, String exchange, long originalId, long newId,
-                      BigDecimal price, BigDecimal size, Set<String> conditions) implements FeedEvent {
+                      BigDecimal price, BigDecimal size) implements FeedEvent {
     }
 
     record Cancel(String symbol, String exchange, long id) implements FeedEvent {

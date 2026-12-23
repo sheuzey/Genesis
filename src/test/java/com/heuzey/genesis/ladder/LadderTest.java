@@ -5,12 +5,14 @@ import com.heuzey.genesis.feed.DepthListener.Book;
 import com.heuzey.genesis.feed.DepthListener.Level;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -158,7 +160,7 @@ class LadderTest {
     @Test
     void zoomsOutToFiveDollars() {
         LadderGrid g = grid("100.00", 21);
-        List<String> steps = new java.util.ArrayList<>();
+        List<String> steps = new ArrayList<>();
         for (steps.add(Px.format(g.increment())); g.canZoom(1); steps.add(Px.format(g.increment()))) {
             g.zoom(1);
         }

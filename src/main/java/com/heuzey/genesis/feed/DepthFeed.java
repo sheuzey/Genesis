@@ -1,5 +1,7 @@
 package com.heuzey.genesis.feed;
 
+import java.time.Instant;
+
 /** A source of depth and top-of-book quotes. Neither call blocks. */
 public interface DepthFeed extends AutoCloseable {
 
@@ -17,7 +19,7 @@ public interface DepthFeed extends AutoCloseable {
         return new DepthFeed() {
             @Override
             public void subscribe(String symbol, DepthListener listener) {
-                listener.onState(new FeedEvent.State(FeedEvent.Status.FAILED, why, java.time.Instant.now()));
+                listener.onState(new FeedEvent.State(FeedEvent.Status.FAILED, why, Instant.now()));
             }
 
             @Override

@@ -1,15 +1,17 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
-import com.heuzey.genesis.login.Connections;
-import com.heuzey.genesis.login.Connections.Light;
-import com.heuzey.genesis.login.Connections.Line;
+import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.connections.Connections.Light;
+import com.heuzey.genesis.connections.Connections.Line;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.shape.Circle;
+
+import java.util.Objects;
 
 /** Shows in the top bar whether Schwab and Alpaca are connected, and what to do if not. Opens the Connections window. */
 final class ConnectionsButton extends Button {
@@ -30,7 +32,7 @@ final class ConnectionsButton extends Button {
         void show(Line line) {
             dot.setStyle("-fx-fill: " + color(line.light()) + ";");
             label.setText(line.brief().isEmpty() ? name : name + ": " + line.brief());
-            label.setStyle("-fx-text-fill: " + (line.light() == Light.ACTION ? color(line.light()) : "#c9d1d9") + ";");
+            label.setStyle(Look.textFill(textColor(line.light())));
         }
     }
 
@@ -50,18 +52,23 @@ final class ConnectionsButton extends Button {
 
     static String color(Light light) {
         return switch (light) {
-            case GOOD -> "#3fb950";
-            case BUSY -> "#d29922";
+            case GOOD -> Look.GOOD;
+            case BUSY -> Look.AMBER;
             case ACTION -> "#ffb86b";
-            case UNKNOWN -> "#8b949e";
+            case UNKNOWN -> Look.MUTED;
         };
+    }
+
+    /** Colored only when there is something to do. */
+    static String textColor(Light light) {
+        return light == Light.ACTION ? color(light) : Look.TEXT;
     }
 
     /** Cheap when nothing changed, so it can be called often. */
     void show(Connections c) {
         Line s = c.usesSchwab() ? c.schwab() : null;
         Line a = c.alpaca();
-        if (a.equals(lastAlpaca) && java.util.Objects.equals(s, lastSchwab)) {
+        if (a.equals(lastAlpaca) && Objects.equals(s, lastSchwab)) {
             return;
         }
         lastSchwab = s;

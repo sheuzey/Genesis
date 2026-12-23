@@ -43,14 +43,15 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ## Code layout
 
 - `net`: JSON mapper and a WebSocket that stamps arrival times
-- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed, and `SchwabGateway`, the only class that can send real orders
+- `secrets`: `SecretStore` and `KeychainSecretStore`, for both providers. The Keychain service and item names must stay as they are, or stored keys are lost.
+- `schwab`: login, GET-only REST client, stream, depth feed, account feed, and `SchwabGateway`, the only class that can send real orders
 - `alpaca`: trade and quote stream
-- `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
+- `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, the newest market and account state, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
-- `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, newest market and account state
+- `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, profit
 - `orders`: sessions, order rules, the simulated broker and `OrderManager`, with no UI code. Every order goes through `OrderRules`, then `OrderManager.transmit`, the only place that sends new ones. Each window has its own `OrderManager`; what they must share (request limit, orders on their way or without an answer) is in one `OrderDesk` per broker.
-- `ui`: views. `LadderWindows` holds every open `LadderWindow`, and its one `AnimationTimer` drives all drawing; feed threads never touch the UI. `SavedWindows` stores the set in `~/Library/Application Support/Genesis/windows.json`.
-- `login`: `Connections`, one for all windows: which keys and login are there, how both connections are doing, and reconnecting after a change. No UI code. `ConnectionsButton` and `ConnectionsWindow` in `ui` show it. The login itself is `SchwabLogin`. Never show or log a key, a token, the authorize address or a pasted address.
+- `ui`: views. `LadderWindows` holds every open `LadderWindow`, and its one `AnimationTimer` drives all drawing; feed threads never touch the UI. `SavedWindows` stores the set in `~/Library/Application Support/Genesis/windows.json`. Shared colors, badges and small buttons are in `Look`; the ladder and tape drawings share `RowCanvas`.
+- `connections`: `Connections`, one for all windows: which keys and login are there, how both connections are doing, and reconnecting after a change. No UI code. `ConnectionsButton` and `ConnectionsWindow` in `ui` show it. The login itself is `SchwabLogin`. Never show or log a key, a token, the authorize address or a pasted address.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
 Windows share one connection per provider and one account reader, because Schwab allows one stream per user. Never open a second one.
@@ -63,7 +64,7 @@ A fill rings `Chime` once and says what filled. `OrderDesk.tellFills` finds new 
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 
-Tests use fake servers and never contact Schwab or Alpaca. Keep it that way.
+Tests use fake servers and never contact Schwab or Alpaca. Keep it that way. Shared helpers (fake servers, a settable clock, waiting) are in the `testing` package.
 
 ## Git
 

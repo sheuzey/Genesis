@@ -3,20 +3,18 @@ package com.heuzey.genesis;
 import atlantafx.base.theme.PrimerDark;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
+import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.ReplayFeed;
 import com.heuzey.genesis.feed.TradeFeed;
-import com.heuzey.genesis.login.Connections;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderGateway;
 import com.heuzey.genesis.orders.OrderLog;
 import com.heuzey.genesis.orders.OrderManager;
-import com.heuzey.genesis.orders.OrderRequest;
 import com.heuzey.genesis.orders.OrderRules;
 import com.heuzey.genesis.orders.SessionClock;
 import com.heuzey.genesis.orders.SimulatedGateway;
-import com.heuzey.genesis.schwab.KeychainSecretStore;
 import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAccountFeed;
 import com.heuzey.genesis.schwab.SchwabAuth;
@@ -26,7 +24,8 @@ import com.heuzey.genesis.schwab.SchwabHours;
 import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
-import com.heuzey.genesis.schwab.SecretStore;
+import com.heuzey.genesis.secrets.KeychainSecretStore;
+import com.heuzey.genesis.secrets.SecretStore;
 import com.heuzey.genesis.ui.Chime;
 import com.heuzey.genesis.ui.LadderWindows;
 import com.heuzey.genesis.ui.SavedWindows;
@@ -34,20 +33,16 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.stage.Stage;
 
-import java.net.http.HttpClient;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
@@ -109,16 +104,14 @@ public class GenesisApp extends Application {
             }, debug, new CopyOnWriteArrayList<>());
         }
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        SecretStore secrets = new KeychainSecretStore("Genesis");
+        SecretStore secrets = new KeychainSecretStore();
         FeedInfo info = switch (choice) {
             case "iex" -> FeedInfo.IEX;
             case "sip" -> FeedInfo.SIP;
             case "test" -> FeedInfo.TEST;
             default -> throw new IllegalArgumentException("Unknown feed: " + choice);
         };
-        AlpacaTradeFeed trades = new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, choice,
-                secrets.read(AlpacaStream.KEY_ID).orElseThrow(AlpacaTradeFeed.MissingKeys::new),
-                secrets.read(AlpacaStream.SECRET).orElseThrow(AlpacaTradeFeed.MissingKeys::new), listener));
+        AlpacaTradeFeed trades = new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, choice, secrets, listener));
         Connections.Provider alpaca = new Connections.Provider(trades::connection, () -> trades.connect(true));
         if (!info.isReal()) {
             Connections connections = new Connections(secrets, null, null, null, alpaca, Clock.systemUTC(), ZoneId.systemDefault());
@@ -143,7 +136,7 @@ public class GenesisApp extends Application {
             hours.refresh();
         }), alpaca, Clock.systemUTC(), ZoneId.systemDefault());
         if (viewOnly) {
-            OrderDesk desk = new OrderDesk(new NoOrders(), account, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, "View only");
+            OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
             return new Setup(new LadderWindows.Services(trades, depth, desk, null, connections, hours::refresh, debug),
                     List.of(connections, trades, depth, desk, account, hours));
@@ -185,34 +178,11 @@ public class GenesisApp extends Application {
     /** A clock that reads this time in New York now, on a weekday, and runs at normal speed. */
     private static Clock startingAt(LocalTime time) {
         LocalDate date = LocalDate.now(FeedInfo.MARKET);
-        while (date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+        while (FeedInfo.isWeekend(date)) {
             date = date.plusDays(1);
         }
         Clock real = Clock.tick(Clock.system(ZoneOffset.UTC), Duration.ofMillis(1));
         return Clock.offset(real, Duration.between(real.instant(), date.atTime(time).atZone(FeedInfo.MARKET).toInstant()));
-    }
-
-    /** For view-only use, where nothing may be sent. */
-    private static final class NoOrders implements OrderGateway {
-        @Override
-        public Result place(OrderRequest request) {
-            return new Rejected("View only");
-        }
-
-        @Override
-        public Result replace(String id, OrderRequest request) {
-            return new Rejected("View only");
-        }
-
-        @Override
-        public Result cancel(String id) {
-            return new Rejected("View only");
-        }
-
-        @Override
-        public Optional<String> find(OrderRequest request, java.time.Instant sentAt, Set<String> known) {
-            return Optional.empty();
-        }
     }
 
     public static void main(String[] args) {

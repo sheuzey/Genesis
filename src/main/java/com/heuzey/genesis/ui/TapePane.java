@@ -36,7 +36,7 @@ public final class TapePane extends BorderPane {
     private final TradeFeed feed;
     private final TapeCanvas canvas = new TapeCanvas();
     private final TapeScroll scroll = new TapeScroll();
-    private final Label badge = new Label();
+    private final Label badge = Look.badge();
     private final Label status = new Label();
     private final Label count = new Label();
     private final Label debug = new Label();
@@ -62,7 +62,6 @@ public final class TapePane extends BorderPane {
 
         Label title = new Label("Time & Sales");
         title.getStyleClass().add(Styles.TEXT_BOLD);
-        badge.setPadding(new Insets(2, 8, 2, 8));
         status.getStyleClass().add(Styles.TEXT_MUTED);
         TextField minimum = new TextField();
         minimum.setPromptText("Any");
@@ -74,7 +73,7 @@ public final class TapePane extends BorderPane {
         HBox filter = new HBox(8, minimumLabel, minimum);
         filter.setAlignment(Pos.CENTER_LEFT);
         // When space runs short only the status text shrinks. The feed name must always be readable.
-        for (Region r : List.of(title, badge, count, minimumLabel, minimum)) {
+        for (Region r : List.of(title, count, minimumLabel, minimum)) {
             r.setMinWidth(Region.USE_PREF_SIZE);
         }
         status.setMinWidth(0);
@@ -91,7 +90,7 @@ public final class TapePane extends BorderPane {
         StackPane.setAlignment(live, Pos.TOP_CENTER);
         StackPane.setMargin(live, new Insets(34, 0, 0, 0));
         debug.setStyle("-fx-font-family: Menlo; -fx-font-size: 11; -fx-background-color: rgba(1,4,9,0.88);"
-                + "-fx-text-fill: #8b949e; -fx-padding: 8; -fx-background-radius: 6;");
+                + Look.textFill(Look.MUTED) + " -fx-padding: 8; -fx-background-radius: 6;");
         debug.setMouseTransparent(true);
         debug.setVisible(false);
         StackPane.setAlignment(debug, Pos.BOTTOM_RIGHT);
@@ -102,7 +101,7 @@ public final class TapePane extends BorderPane {
         canvas.setOnMousePressed(e -> canvas.requestFocus());
         canvas.setOnScroll(e -> {
             // Trackpads send many small steps, so add them up into whole rows.
-            wheel -= e.getDeltaY() / 21;
+            wheel -= e.getDeltaY() / RowCanvas.ROW;
             int rows = (int) wheel;
             wheel -= rows;
             scrollBy(rows);
@@ -223,10 +222,8 @@ public final class TapePane extends BorderPane {
         FeedEvent.State state = model.state();
         boolean isLive = symbol != null && state.status() == FeedEvent.Status.LIVE;
 
-        badge.setText(open ? info.label() : info.closed());
-        badge.setStyle("-fx-background-radius: 10; -fx-font-size: 11; -fx-font-weight: bold; "
-                + (open && isLive && info.isReal() ? "-fx-background-color: #12261e; -fx-text-fill: #3fb950;"
-                : "-fx-background-color: #2d2410; -fx-text-fill: #d29922;"));
+        boolean good = open && isLive && info.isReal();
+        Look.paint(badge, open ? info.label() : info.closed(), good ? Look.GOOD_SHADE : Look.AMBER_SHADE, good ? Look.GOOD : Look.AMBER);
         status.setText(symbol == null ? "" : switch (state.status()) {
             case CONNECTING -> "Connecting…";
             case LIVE -> scroll.live() ? "" : "Paused, still collecting";
@@ -235,7 +232,7 @@ public final class TapePane extends BorderPane {
         });
         count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades in %d min", model.kept(), HISTORY.toMinutes()));
 
-        String next = symbol == null ? "Type a symbol, then press Return or Tab"
+        String next = symbol == null ? Look.NO_SYMBOL
                 : state.status() == FeedEvent.Status.FAILED ? state.detail()
                 : !open ? info.closed() + ". This feed runs " + info.opens() + " to " + info.closes() + " ET on trading days"
                 : !isLive ? "Connecting…"

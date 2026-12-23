@@ -1,8 +1,8 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
-import com.heuzey.genesis.login.Connections;
-import com.heuzey.genesis.login.Connections.Line;
+import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.connections.Connections.Line;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -26,14 +26,14 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.function.Consumer;
 
 /** Logs in to Schwab and stores the keys. There is one for all ladders. Keys and logins never leave the Keychain for the screen. */
 final class ConnectionsWindow {
 
-    private static final String MUTED = "#8b949e";
     private static final String BAD = "#ff7b72";
-    private static final String GOOD = "#3fb950";
 
     /** Something that can fail and takes a while. */
     private interface Task {
@@ -43,8 +43,8 @@ final class ConnectionsWindow {
     /** One provider: how it is doing, what can be done, and its two keys. */
     private static final class Card extends VBox {
         private final Circle dot = new Circle(5);
-        private final Label full = text("", MUTED);
-        private final Label result = text("", MUTED);
+        private final Label full = text("", Look.MUTED);
+        private final Label result = text("", Look.MUTED);
         private final PasswordField first = new PasswordField();
         private final PasswordField second = new PasswordField();
         private final Button save = small("Save keys");
@@ -67,9 +67,9 @@ final class ConnectionsWindow {
             save.disableProperty().bind(first.textProperty().isEmpty().and(second.textProperty().isEmpty()));
             HBox saving = new HBox(12, save, result);
             saving.setAlignment(Pos.CENTER_LEFT);
-            getChildren().addAll(head, text(about, MUTED), full, keys, saving);
+            getChildren().addAll(head, text(about, Look.MUTED), full, keys, saving);
             setPadding(new Insets(16));
-            setStyle("-fx-background-color: #161b22; -fx-background-radius: 8; -fx-border-color: #30363d; -fx-border-radius: 8;");
+            setStyle("-fx-background-color: " + Look.PANEL + "; -fx-background-radius: 8; -fx-border-color: " + Look.BORDER + "; -fx-border-radius: 8;");
         }
 
         private static Label name(String text) {
@@ -81,7 +81,7 @@ final class ConnectionsWindow {
         void show(Line line, boolean stored) {
             dot.setStyle("-fx-fill: " + ConnectionsButton.color(line.light()) + ";");
             full.setText(line.full());
-            full.setStyle("-fx-text-fill: " + (line.light() == Connections.Light.ACTION ? ConnectionsButton.color(line.light()) : "#c9d1d9") + ";");
+            full.setStyle(Look.textFill(ConnectionsButton.textColor(line.light())));
             for (PasswordField f : new PasswordField[]{first, second}) {
                 f.setPromptText(stored ? "Stored. Type to replace it" : "Paste it here");
             }
@@ -93,7 +93,7 @@ final class ConnectionsWindow {
     private final Card schwab = new Card("Schwab", "Prices on the ladder, your position and your orders", "App key", "App secret");
     private final Card alpaca = new Card("Alpaca", "Trades in Time & Sales", "Key ID", "Secret key");
     private final Button logIn = new Button("Log in to Schwab");
-    private final Label loginResult = text("", MUTED);
+    private final Label loginResult = text("", Look.MUTED);
     private final PasswordField address = new PasswordField();
     private final VBox waiting = new VBox(10);
     private boolean loggingIn;
@@ -106,7 +106,7 @@ final class ConnectionsWindow {
             schwab();
             cards.getChildren().add(schwab);
         }
-        cards.getChildren().addAll(alpaca, text("Keys and logins are stored in the macOS Keychain on this Mac.", MUTED));
+        cards.getChildren().addAll(alpaca, text("Keys and logins are stored in the macOS Keychain on this Mac.", Look.MUTED));
         cards.setPadding(new Insets(16));
         cards.setPrefWidth(560);
         Scene scene = new Scene(cards);
@@ -138,7 +138,7 @@ final class ConnectionsWindow {
         use.setOnAction(e -> {
             try {
                 connections.paste(address.getText());
-                show(loginResult, "Finishing the login", MUTED);
+                show(loginResult, "Finishing the login", Look.MUTED);
             } catch (IOException x) {
                 show(loginResult, x.getMessage(), BAD);
             }
@@ -150,9 +150,9 @@ final class ConnectionsWindow {
         HBox paste = new HBox(8, address, use, cancel);
         paste.setAlignment(Pos.CENTER_LEFT);
         waiting.getChildren().addAll(
-                text("1.  Log in on Schwab's page in your browser and approve Genesis. Your password goes only to Schwab.", "#c9d1d9"),
-                text("2.  The browser then warns about the certificate of 127.0.0.1. That is Genesis on this Mac: choose to continue anyway.", "#c9d1d9"),
-                text("If that page does not load, copy its full address and paste it here:", MUTED), paste);
+                text("1.  Log in on Schwab's page in your browser and approve Genesis. Your password goes only to Schwab.", Look.TEXT),
+                text("2.  The browser then warns about the certificate of 127.0.0.1. That is Genesis on this Mac: choose to continue anyway.", Look.TEXT),
+                text("If that page does not load, copy its full address and paste it here:", Look.MUTED), paste);
         waiting.setPadding(new Insets(0, 0, 6, 0));
         waiting(false);
 
@@ -163,9 +163,9 @@ final class ConnectionsWindow {
             Clipboard.getSystemClipboard().setContent(c);
             copy.setText("Copied");
         });
-        HBox callback = new HBox(8, text("Callback URL to register with Schwab:  " + SchwabAuth.CALLBACK, MUTED), copy);
+        HBox callback = new HBox(8, text("Callback URL to register with Schwab:  " + SchwabAuth.CALLBACK, Look.MUTED), copy);
         callback.setAlignment(Pos.CENTER_LEFT);
-        schwab.getChildren().addAll(3, java.util.List.of(row, waiting));
+        schwab.getChildren().addAll(3, List.of(row, waiting));
         schwab.getChildren().add(callback);
     }
 
@@ -173,7 +173,7 @@ final class ConnectionsWindow {
         Label l = new Label(text);
         l.setWrapText(true);
         l.setMinHeight(Region.USE_PREF_SIZE);
-        l.setStyle("-fx-text-fill: " + color + ";");
+        l.setStyle(Look.textFill(color));
         return l;
     }
 
@@ -186,17 +186,17 @@ final class ConnectionsWindow {
 
     private static void show(Label label, String text, String color) {
         label.setText(text);
-        label.setStyle("-fx-text-fill: " + color + ";");
+        label.setStyle(Look.textFill(color));
     }
 
     private void logIn() {
         loggingIn = true;
         waiting(true);
-        show(loginResult, "Waiting for your browser", MUTED);
+        show(loginResult, "Waiting for your browser", Look.MUTED);
         run(connections::logIn, problem -> {
             loggingIn = false;
             waiting(false);
-            show(loginResult, problem == null ? "Logged in" : problem, problem == null ? GOOD : BAD);
+            show(loginResult, problem == null ? "Logged in" : problem, problem == null ? Look.GOOD : BAD);
         });
     }
 
@@ -209,9 +209,9 @@ final class ConnectionsWindow {
     }
 
     private void save(Card card, Task task) {
-        show(card.result, "Saving", MUTED);
+        show(card.result, "Saving", Look.MUTED);
         run(task, problem -> {
-            show(card.result, problem == null ? "Saved" : problem, problem == null ? GOOD : BAD);
+            show(card.result, problem == null ? "Saved" : problem, problem == null ? Look.GOOD : BAD);
             if (problem == null) {
                 card.first.clear();
                 card.second.clear();
@@ -221,7 +221,7 @@ final class ConnectionsWindow {
     }
 
     /** Runs off the UI thread, then reports back on it: null if it worked, else what went wrong. */
-    private static void run(Task task, java.util.function.Consumer<String> then) {
+    private static void run(Task task, Consumer<String> then) {
         Thread.ofVirtual().start(() -> {
             String problem = null;
             try {
@@ -242,9 +242,9 @@ final class ConnectionsWindow {
     void open(Window over) {
         update();
         if (!stage.isShowing()) {
-            show(loginResult, "", MUTED);
-            show(schwab.result, "", MUTED);
-            show(alpaca.result, "", MUTED);
+            show(loginResult, "", Look.MUTED);
+            show(schwab.result, "", Look.MUTED);
+            show(alpaca.result, "", Look.MUTED);
             stage.show();
             // A key field in focus hides that its key is stored.
             if (connections.usesSchwab() && connections.hasSchwabKeys()) {
@@ -276,5 +276,4 @@ final class ConnectionsWindow {
             }
         }
     }
-
 }

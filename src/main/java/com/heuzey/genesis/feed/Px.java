@@ -25,9 +25,13 @@ public final class Px {
         return price < DOLLAR ? 1 : 100;
     }
 
-    /** At least two decimals, and more only when needed. */
     public static String format(long units) {
-        BigDecimal d = toDecimal(units).stripTrailingZeros();
+        return format(toDecimal(units));
+    }
+
+    /** At least two decimals, and more only when needed. */
+    public static String format(BigDecimal price) {
+        BigDecimal d = price.stripTrailingZeros();
         return d.setScale(Math.max(2, d.scale())).toPlainString();
     }
 }

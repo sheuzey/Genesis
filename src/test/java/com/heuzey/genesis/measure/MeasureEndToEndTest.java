@@ -3,20 +3,18 @@ package com.heuzey.genesis.measure;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.FakeSchwab;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.MemorySecretStore;
-import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
+import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -38,7 +36,7 @@ class MeasureEndToEndTest {
     private final Set<String> services = ConcurrentHashMap.newKeySet();
     private volatile String refuse = "";
     private volatile boolean dropAfterBooks;
-    private HttpServer http;
+    private FakeHttp http;
     private FakeWebSocketServer schwab;
     private FakeWebSocketServer alpaca;
 
@@ -91,8 +89,7 @@ class MeasureEndToEndTest {
                         + "\"},{\"T\":\"q\",\"S\":\"TEST\",\"t\":\"" + Instant.now() + "\"}]");
             }
         });
-        http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        http.createContext("/", x -> {
+        http = new FakeHttp("/", x -> {
             httpMethods.add(x.getRequestMethod());
             String body = switch (x.getRequestURI().getPath()) {
                 case "/trader/v1/userPreference" -> "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + schwab.uri("/ws")
@@ -100,14 +97,9 @@ class MeasureEndToEndTest {
                 case "/marketdata/v1/markets" -> "{\"equity\":{\"EQ\":{\"sessionHours\":{\"preMarket\":[{\"start\":\"07:00\",\"end\":\"09:30\"}]}}}}";
                 default -> "[]";
             };
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(200, bytes.length);
-            x.getResponseBody().write(bytes);
-            x.close();
+            FakeHttp.answer(x, 200, body);
         });
-        http.start();
-        secrets.write("schwab-tokens", "{\"access\":\"ACCESSTOKEN\",\"refresh\":\"REFRESHTOKEN\",\"accessExpires\":"
-                + Instant.now().plusSeconds(1800).toEpochMilli() + ",\"loginAt\":" + Instant.now().toEpochMilli() + "}");
+        secrets.logInToSchwab("ACCESSTOKEN");
         secrets.write(SchwabAuth.APP_KEY, "APPKEY");
         secrets.write(SchwabAuth.APP_SECRET, "APPSECRET");
         secrets.write(AlpacaStream.KEY_ID, "ALPACAID");
@@ -116,13 +108,13 @@ class MeasureEndToEndTest {
 
     @AfterEach
     void stop() throws Exception {
-        http.stop(0);
+        http.close();
         schwab.close();
         alpaca.close();
     }
 
     private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
-        URI api = URI.create("http://127.0.0.1:" + http.getAddress().getPort());
+        URI api = http.uri();
         new MeasureCli(secrets, api, alpaca.uri("/v2/"), dir).measure("TEST", length, useSchwab, useAlpaca, "iex");
         return Files.readString(dir.resolve("docs/feed-measurements.md"));
     }
@@ -172,7 +164,7 @@ class MeasureEndToEndTest {
     @Test
     void wrongAlpacaKeysGiveAClearError() {
         secrets.write(AlpacaStream.SECRET, "WRONG");
-        Exception e = assertThrows(java.io.IOException.class, () -> measure(Duration.ofSeconds(5), false, true));
+        Exception e = assertThrows(IOException.class, () -> measure(Duration.ofSeconds(5), false, true));
         assertEquals("Alpaca login failed: code 402, auth failed", e.getMessage());
     }
 

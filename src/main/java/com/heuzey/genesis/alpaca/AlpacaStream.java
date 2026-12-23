@@ -1,8 +1,10 @@
 package com.heuzey.genesis.alpaca;
 
+import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.net.TextSocket;
+import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -15,9 +17,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 /** Alpaca's trade and quote stream. Most accounts may hold one connection at a time. */
-public final class AlpacaStream implements AutoCloseable {
+public final class AlpacaStream implements KeptConnection.Stream {
 
     public static final URI BASE = URI.create("wss://stream.data.alpaca.markets/v2/");
     public static final String KEY_ID = "alpaca-key-id";
@@ -64,8 +67,11 @@ public final class AlpacaStream implements AutoCloseable {
     }
 
     /** @param feed {@code iex}, {@code sip} or {@code test} */
-    public static AlpacaStream connect(HttpClient http, URI base, String feed, String keyId, String secret,
+    public static AlpacaStream connect(HttpClient http, URI base, String feed, SecretStore secrets,
                                        Listener listener) throws Exception {
+        Supplier<SecretStore.Missing> missing = () -> new SecretStore.Missing("No Alpaca keys stored");
+        String keyId = secrets.read(KEY_ID).orElseThrow(missing);
+        String secret = secrets.read(SECRET).orElseThrow(missing);
         AlpacaStream stream = new AlpacaStream(listener);
         stream.socket = TextSocket.connect("alpaca-stream", http, base.resolve(feed),
                 Map.of("APCA-API-KEY-ID", keyId, "APCA-API-SECRET-KEY", secret), stream.new Receiver());
@@ -101,10 +107,12 @@ public final class AlpacaStream implements AutoCloseable {
         return socket.longestSilence();
     }
 
+    @Override
     public Duration silence() {
         return socket.silence();
     }
 
+    @Override
     public void ping() {
         socket.ping();
     }

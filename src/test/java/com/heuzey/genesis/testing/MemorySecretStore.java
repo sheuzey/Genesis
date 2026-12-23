@@ -1,7 +1,8 @@
 package com.heuzey.genesis.testing;
 
-import com.heuzey.genesis.schwab.SecretStore;
+import com.heuzey.genesis.secrets.SecretStore;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,5 +24,12 @@ public final class MemorySecretStore implements SecretStore {
     @Override
     public void delete(String name) {
         values.remove(name);
+    }
+
+    /** As after a login just now. */
+    public void logInToSchwab(String access) {
+        Instant now = Instant.now();
+        write("schwab-tokens", "{\"access\":\"" + access + "\",\"refresh\":\"REFRESHTOKEN\",\"accessExpires\":"
+                + now.plusSeconds(1800).toEpochMilli() + ",\"loginAt\":" + now.toEpochMilli() + "}");
     }
 }

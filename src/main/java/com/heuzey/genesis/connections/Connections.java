@@ -1,10 +1,10 @@
-package com.heuzey.genesis.login;
+package com.heuzey.genesis.connections;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabLogin;
-import com.heuzey.genesis.schwab.SecretStore;
+import com.heuzey.genesis.secrets.SecretStore;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -188,7 +189,7 @@ public final class Connections implements AutoCloseable {
     /** Returns true if this replaced or added a value. */
     private boolean save(String name, String value) throws IOException {
         String v = value == null ? "" : value.strip();
-        if (v.isEmpty() || secrets.read(name).equals(java.util.Optional.of(v))) {
+        if (v.isEmpty() || secrets.read(name).equals(Optional.of(v))) {
             return false;
         }
         if (!v.matches("[!-~]+")) {
@@ -207,9 +208,9 @@ public final class Connections implements AutoCloseable {
     private void readKeys() {
         try {
             if (auth != null) {
-                schwabKeys = secrets.read(SchwabAuth.APP_KEY).isPresent() && secrets.read(SchwabAuth.APP_SECRET).isPresent();
+                schwabKeys = secrets.has(SchwabAuth.APP_KEY, SchwabAuth.APP_SECRET);
             }
-            alpacaKeys = secrets.read(AlpacaStream.KEY_ID).isPresent() && secrets.read(AlpacaStream.SECRET).isPresent();
+            alpacaKeys = secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET);
         } catch (IOException | RuntimeException e) {
             // Stays as it was, and unknown at first.
         }

@@ -1,6 +1,5 @@
-package com.heuzey.genesis.ladder;
+package com.heuzey.genesis.feed;
 
-import com.heuzey.genesis.feed.AccountFeed;
 
 /** The newest position and orders for one symbol. A feed thread writes and the UI thread reads. */
 public final class AccountState implements AccountFeed.Listener {

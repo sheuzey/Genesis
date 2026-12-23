@@ -1,7 +1,5 @@
-package com.heuzey.genesis.ladder;
+package com.heuzey.genesis.feed;
 
-import com.heuzey.genesis.feed.DepthListener;
-import com.heuzey.genesis.feed.FeedEvent;
 
 import java.time.Instant;
 import java.util.Collection;

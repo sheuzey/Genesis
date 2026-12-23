@@ -26,7 +26,7 @@ final class ResourceBadge extends HBox {
         SVGPath chip = new SVGPath();
         chip.setContent(CHIP);
         chip.setFillRule(FillRule.EVEN_ODD);
-        chip.setFill(Color.web("#8b949e"));
+        chip.setFill(Color.web(Look.MUTED));
         VBox lines = new VBox(cpu, memory);
         lines.setAlignment(Pos.CENTER_LEFT);
         // Wide enough for "1.25 GB" and "1400%", so nothing beside it moves when the numbers change.
@@ -41,7 +41,7 @@ final class ResourceBadge extends HBox {
 
     private static Label line() {
         Label l = new Label("–");
-        l.setStyle("-fx-font-family: Menlo; -fx-font-size: 10; -fx-text-fill: #8b949e;");
+        l.setStyle("-fx-font-family: Menlo; -fx-font-size: 10; " + Look.textFill(Look.MUTED));
         l.setMinWidth(Region.USE_PREF_SIZE);
         return l;
     }

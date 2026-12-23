@@ -7,6 +7,7 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -161,7 +162,7 @@ public final class SchwabDepthFeed implements DepthFeed {
             });
             try {
                 stream.subscribeAccountActivity();
-            } catch (java.io.IOException e) {
+            } catch (IOException e) {
                 // Orders are also re-read on a timer, so the ladder still works without this.
             }
             return stream;
@@ -181,21 +182,6 @@ public final class SchwabDepthFeed implements DepthFeed {
             for (String book : BOOKS) {
                 stream.unsubscribe(book, symbol);
             }
-        }
-
-        @Override
-        public void ping(SchwabStream stream) {
-            stream.ping();
-        }
-
-        @Override
-        public Duration silence(SchwabStream stream) {
-            return stream.silence();
-        }
-
-        @Override
-        public void close(SchwabStream stream) {
-            stream.close();
         }
 
         @Override

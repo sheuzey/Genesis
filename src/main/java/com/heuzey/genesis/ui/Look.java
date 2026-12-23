@@ -1,0 +1,70 @@
+package com.heuzey.genesis.ui;
+
+import atlantafx.base.theme.Styles;
+import javafx.geometry.Insets;
+import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Label;
+import javafx.scene.layout.Region;
+
+/** The colors and small pieces of styling that several views share. */
+final class Look {
+
+    static final String BACKGROUND = "#0d1117";
+    static final String PANEL = "#161b22";
+    static final String LINE = "#21262d";
+    static final String BORDER = "#30363d";
+    static final String MUTED = "#8b949e";
+    static final String TEXT = "#c9d1d9";
+    static final String BRIGHT = "#ffffff";
+
+    /** Behind white text: buying and gains, selling and losses. */
+    static final String BUY = "#176f2c";
+    static final String SELL = "#a02020";
+
+    /** Text on the dark background, and the shades that go behind it in a badge. */
+    static final String GOOD = "#3fb950";
+    static final String GOOD_SHADE = "#12261e";
+    static final String BAD = "#f85149";
+    static final String BAD_SHADE = "#2d1517";
+    static final String AMBER = "#d29922";
+    static final String AMBER_SHADE = "#2d2410";
+    static final String WARNING = "#f0883e";
+
+    /** Real orders. */
+    static final String LIVE = "#da3633";
+
+    static final String NO_SYMBOL = "Type a symbol, then press Return or Tab";
+
+    private Look() {
+    }
+
+    static String textFill(String color) {
+        return "-fx-text-fill: " + color + ";";
+    }
+
+    /** Small buttons that never shrink and never take the keyboard. */
+    static void small(ButtonBase... buttons) {
+        for (ButtonBase b : buttons) {
+            b.getStyleClass().add(Styles.SMALL);
+            b.setFocusTraversable(false);
+            b.setMinWidth(Region.USE_PREF_SIZE);
+        }
+    }
+
+    /** A rounded label. It takes no space until {@link #paint} gives it a text. */
+    static Label badge() {
+        Label badge = new Label();
+        badge.setPadding(new Insets(2, 8, 2, 8));
+        badge.setMinWidth(Region.USE_PREF_SIZE);
+        badge.managedProperty().bind(badge.visibleProperty());
+        badge.setVisible(false);
+        return badge;
+    }
+
+    static void paint(Label badge, String text, String background, String color) {
+        badge.setText(text);
+        badge.setStyle("-fx-background-radius: 10; -fx-font-size: 11; -fx-font-weight: bold;"
+                + "-fx-background-color: " + background + ";" + textFill(color));
+        badge.setVisible(!text.isEmpty());
+    }
+}
