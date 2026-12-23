@@ -5,11 +5,11 @@ import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.AccountFeed.Snapshot;
+import com.heuzey.genesis.feed.AccountState;
 import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
-import com.heuzey.genesis.ladder.AccountState;
-import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.orders.OrderDesk.Lost;
 import com.heuzey.genesis.orders.OrderDesk.Pending;
 import com.heuzey.genesis.orders.OrderGateway.Accepted;
@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -536,7 +537,7 @@ public final class OrderManager implements AutoCloseable {
                     return "Still open. The closing order was rejected: " + refused;
                 }
                 if (System.nanoTime() > deadline) {
-                    return "NOT FLAT: " + s.position().shares().abs().stripTrailingZeros().toPlainString() + " shares still open"
+                    return "NOT FLAT: " + OrderDesk.shares(s.position().shares().abs()) + " shares still open"
                             + (s.orders().isEmpty() ? "" : ", closing order still working")
                             + (reverse ? ". The other side was not opened" : "");
                 }
@@ -564,7 +565,7 @@ public final class OrderManager implements AutoCloseable {
     private String cannotClose(View v) {
         Session s = clock.session();
         return s.fills(Hours.EXT) ? "No quote to price the closing order with"
-                : "Nothing can fill now: " + s.label().toLowerCase(java.util.Locale.ROOT);
+                : "Nothing can fill now: " + s.label().toLowerCase(Locale.ROOT);
     }
 
     private Snapshot read(View v) throws Exception {

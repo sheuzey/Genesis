@@ -4,11 +4,11 @@ import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Snapshot;
+import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.orders.OrderManager.Timing;
 import com.heuzey.genesis.orders.OrderManager.Tone;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -167,17 +167,13 @@ public final class OrderDesk implements AutoCloseable {
     }
 
     static String describe(Fill f) {
-        String verb = switch (f.instruction()) {
-            case "SELL_SHORT" -> "Shorted ";
-            case "BUY_TO_COVER" -> "Covered ";
-            default -> f.instruction().startsWith("BUY") ? "Bought " : "Sold ";
-        };
-        String price = f.price() == null ? "" : " at " + (f.price().stripTrailingZeros().scale() <= 2
-                ? f.price().setScale(2, RoundingMode.HALF_UP) : f.price().stripTrailingZeros()).toPlainString();
-        return verb + shares(f.shares()) + (f.shares().compareTo(f.ordered()) < 0 ? " of " + shares(f.ordered()) : "") + " " + f.symbol() + price;
+        Instruction i = Instruction.parse(f.instruction());
+        String verb = i != null ? i.done() : f.instruction().startsWith("BUY") ? "Bought" : "Sold";
+        return verb + " " + shares(f.shares()) + (f.shares().compareTo(f.ordered()) < 0 ? " of " + shares(f.ordered()) : "") + " " + f.symbol()
+                + (f.price() == null ? "" : " at " + Px.format(f.price()));
     }
 
-    private static String shares(BigDecimal n) {
+    static String shares(BigDecimal n) {
         return n.stripTrailingZeros().toPlainString();
     }
 

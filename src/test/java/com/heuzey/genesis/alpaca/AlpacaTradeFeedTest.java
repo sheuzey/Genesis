@@ -1,6 +1,5 @@
 package com.heuzey.genesis.alpaca;
 
-import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.net.Json;
@@ -8,6 +7,8 @@ import com.heuzey.genesis.tape.TapeInbox;
 import com.heuzey.genesis.tape.TapeModel;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
+import com.heuzey.genesis.testing.MemorySecretStore;
+import com.heuzey.genesis.testing.Wait;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,8 +56,11 @@ class AlpacaTradeFeedTest {
             }
         });
         HttpClient http = HttpClient.newHttpClient();
+        MemorySecretStore secrets = new MemorySecretStore();
+        secrets.write(AlpacaStream.KEY_ID, "ID");
+        secrets.write(AlpacaStream.SECRET, "SECRET");
         feed = new AlpacaTradeFeed(FeedInfo.IEX,
-                l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", "ID", "SECRET", l), Duration.ofMillis(50));
+                l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", secrets, l), Duration.ofMillis(50));
     }
 
     @AfterEach
@@ -66,15 +70,10 @@ class AlpacaTradeFeedTest {
     }
 
     private void until(String what, BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + 10_000_000_000L;
-        while (true) {
+        Wait.until(what, () -> {
             inbox.drain(model::apply);
-            if (condition.getAsBoolean()) {
-                return;
-            }
-            assertTrue(System.nanoTime() < end, "timed out waiting for " + what);
-            Thread.sleep(5);
-        }
+            return condition.getAsBoolean();
+        });
     }
 
     private static String trade(String symbol, long id, String price) {
@@ -113,7 +112,7 @@ class AlpacaTradeFeedTest {
                 + "{\"T\":\"c\",\"S\":\"TEST\",\"x\":\"V\",\"oi\":1,\"ci\":9,\"cp\":10.0,\"cs\":7,\"cc\":[\"@\"]},"
                 + "{\"T\":\"x\",\"S\":\"TEST\",\"x\":\"V\",\"i\":2,\"a\":\"C\"}]");
         until("the cancel", () -> model.size() == 2 && model.row(1).cancelled());
-        assertTrue(model.row(0).corrected());
+        assertEquals(new BigDecimal("10.0"), model.row(0).price());
         assertEquals(new BigDecimal("7"), model.row(0).size());
         assertEquals(0, model.unmatched());
     }

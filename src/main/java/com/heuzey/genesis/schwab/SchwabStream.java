@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.net.TextSocket;
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Schwab's market data stream. Schwab allows one connection per user. */
-public final class SchwabStream implements AutoCloseable {
+public final class SchwabStream implements KeptConnection.Stream {
 
     public interface Listener {
         /** One symbol's update from one service. */
@@ -87,10 +88,12 @@ public final class SchwabStream implements AutoCloseable {
         request("ACCT_ACTIVITY", "SUBS", Map.of("keys", info.path("schwabClientCorrelId").asString(""), "fields", "0,1,2,3"));
     }
 
+    @Override
     public Duration silence() {
         return socket.silence();
     }
 
+    @Override
     public void ping() {
         socket.ping();
     }

@@ -1,25 +1,24 @@
 package com.heuzey.genesis.schwab;
 
-import java.util.concurrent.atomic.AtomicInteger;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthListener.Borrow;
 import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
-import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.Decision;
 import com.heuzey.genesis.orders.Hours;
 import com.heuzey.genesis.orders.Instruction;
 import com.heuzey.genesis.orders.Intent;
+import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderGateway.Accepted;
 import com.heuzey.genesis.orders.OrderGateway.Rejected;
 import com.heuzey.genesis.orders.OrderGateway.Result;
 import com.heuzey.genesis.orders.OrderGateway.Unknown;
-import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderLog;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.orders.OrderRequest;
@@ -49,8 +48,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.heuzey.genesis.testing.Wait.until;
+import static com.heuzey.genesis.testing.Wait.untilNotice;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Real order code against a pretend Schwab on this computer. Nothing here can reach the real one. */
@@ -72,7 +73,7 @@ class SchwabOrdersTest {
     @BeforeEach
     void start() throws Exception {
         schwab = new FakeSchwab();
-        logIn();
+        secrets.logInToSchwab("SECRETTOKEN");
         gateway = gateway(schwab.uri());
         trade(Duration.ofMinutes(30));
     }
@@ -86,11 +87,6 @@ class SchwabOrdersTest {
     }
 
     // Helpers
-
-    private void logIn() {
-        secrets.write("schwab-tokens", "{\"access\":\"SECRETTOKEN\",\"refresh\":\"R\",\"accessExpires\":"
-                + Instant.now().plusSeconds(1800).toEpochMilli() + ",\"loginAt\":" + Instant.now().toEpochMilli() + "}");
-    }
 
     private SchwabGateway gateway(URI api) {
         HttpClient http = HttpClient.newHttpClient();
@@ -124,22 +120,6 @@ class SchwabOrdersTest {
 
     private static long px(String price) {
         return Px.of(new BigDecimal(price));
-    }
-
-    private static void until(String what, BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + 5_000_000_000L;
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < end, "timed out waiting for " + what);
-            Thread.sleep(5);
-        }
-    }
-
-    private void untilNotice(String text) throws InterruptedException {
-        try {
-            until("notice", () -> orders.notice().text().contains(text));
-        } catch (AssertionError e) {
-            fail("wanted the notice '" + text + "' but have '" + orders.notice().text() + "'");
-        }
     }
 
     private Decision click(Side side, String price, Hours hours) {
@@ -281,7 +261,7 @@ class SchwabOrdersTest {
     void anOrderRejectedAfterItWasAcceptedIsReported() throws Exception {
         schwab.next = Fault.REJECTED_LATER;
         send(click(Side.BUY, "99.90", Hours.REG));
-        untilNotice("Rejected: Not enough buying power in (account)");
+        untilNotice(orders, "Rejected: Not enough buying power in (account)");
         until("no orders", () -> orders.working().isEmpty());
         assertEquals(OrderManager.Tone.BAD, orders.notice().tone());
     }
@@ -294,7 +274,7 @@ class SchwabOrdersTest {
         Thread.sleep(400);
         assertEquals(List.of(o), orders.working());
         orders.flatten();
-        untilNotice("TEST is flat");
+        untilNotice(orders, "TEST is flat");
         assertEquals("CANCELED", schwab.status(o.id()));
     }
 
@@ -304,7 +284,7 @@ class SchwabOrdersTest {
         Order before = only();
         schwab.next = Fault.DROPPED_AFTER;
         send(click(Side.BUY, "99.90", Hours.REG));
-        untilNotice("The order did arrive");
+        untilNotice(orders, "The order did arrive");
         until("both orders", () -> orders.working().size() == 2);
         assertTrue(orders.working().contains(before));
         assertEquals(2, schwab.writes.size());
@@ -332,7 +312,7 @@ class SchwabOrdersTest {
                 + "\"orderLegCollection\":[{\"instruction\":\"" + instruction + "\",\"quantity\":50,\"instrument\":{\"symbol\":\"TEST\"}}]}");
         until("the order", () -> orders.working().size() == 1);
         orders.flatten();
-        untilNotice("TEST is flat");
+        untilNotice(orders, "TEST is flat");
         assertEquals("CANCELED", schwab.status(working));
         assertEquals(0, schwab.position());
         assertEquals(2, schwab.writes.size());
@@ -345,12 +325,12 @@ class SchwabOrdersTest {
         schwab.hold(100, "100.00");
         until("the position", () -> orders.account().position().shares().intValue() == 100);
         orders.flatten();
-        untilNotice("NOT FLAT: 100 shares still open, closing order still working");
+        untilNotice(orders, "NOT FLAT: 100 shares still open, closing order still working");
         for (String part : List.of("\"session\":\"SEAMLESS\"", "\"orderType\":\"LIMIT\"", "\"price\":\"99.50\"", "\"SELL\"")) {
             assertTrue(schwab.writes.getFirst().contains(part), part);
         }
         schwab.fill(only().id());
-        untilNotice("TEST is flat");
+        untilNotice(orders, "TEST is flat");
         assertEquals(1, schwab.writes.size());
     }
 
@@ -360,10 +340,10 @@ class SchwabOrdersTest {
         until("the position", () -> orders.account().position().shares().intValue() == 100);
         schwab.next = Fault.REJECTED_LATER;
         orders.flatten();
-        untilNotice("Still open. The closing order was rejected: Not enough buying power");
+        untilNotice(orders, "Still open. The closing order was rejected: Not enough buying power");
         // Nothing less important may replace it.
         Thread.sleep(300);
-        untilNotice("Still open. The closing order was rejected: Not enough buying power");
+        untilNotice(orders, "Still open. The closing order was rejected: Not enough buying power");
         assertEquals(100, schwab.position());
     }
 
@@ -406,10 +386,10 @@ class SchwabOrdersTest {
         only();
         schwab.next = Fault.REFUSED;
         send(click(Side.BUY, "99.80", Hours.REG));
-        untilNotice("Rejected");
+        untilNotice(orders, "Rejected");
         schwab.next = Fault.REJECTED_LATER;
         send(click(Side.BUY, "99.70", Hours.REG));
-        untilNotice("buying power");
+        untilNotice(orders, "buying power");
         String log = log();
         assertEquals(3, log.lines().filter(l -> l.contains("PLACE ")).count());
         assertTrue(log.contains("Rejected") && log.contains("REFUSED LATER"));
@@ -433,11 +413,11 @@ class SchwabOrdersTest {
         desk.onFill(chimes::incrementAndGet);
         send(click(Side.BUY, "99.90", Hours.REG));
         schwab.fill(only().id());
-        untilNotice("Bought 100 TEST at 99.90");
+        untilNotice(orders, "Bought 100 TEST at 99.90");
         assertEquals(1, chimes.get());
         // From thinkorswim, in a stock no window shows.
         schwab.fill(schwab.add(elsewhere("OTHER", "SELL_SHORT")));
-        untilNotice("Shorted 5 OTHER at 50.25");
+        untilNotice(orders, "Shorted 5 OTHER at 50.25");
         Thread.sleep(300);
         assertEquals(2, chimes.get());
     }

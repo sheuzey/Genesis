@@ -26,7 +26,7 @@ public record TradingDay(Instant preOpen, Instant open, Instant close, Instant a
         return date.atTime(time).atZone(FeedInfo.MARKET).toInstant();
     }
 
-    Session at(Instant now) {
+    public Session at(Instant now) {
         if (equals(HOLIDAY) || now.isBefore(preOpen) || !now.isBefore(afterClose)) {
             return Session.CLOSED;
         }

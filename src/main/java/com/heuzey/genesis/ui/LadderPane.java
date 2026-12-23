@@ -9,11 +9,11 @@ import com.heuzey.genesis.feed.DepthListener.Borrow;
 import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.ladder.Depth;
 import com.heuzey.genesis.ladder.LadderGrid;
-import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.ladder.Profit;
 import com.heuzey.genesis.orders.Decision;
 import com.heuzey.genesis.orders.Hours;
@@ -50,12 +50,7 @@ import java.util.Map;
 /** The price ladder for the active symbol, and the controls that go with it. */
 public final class LadderPane extends BorderPane {
 
-    private static final String GAIN = "#3fb950";
-    private static final String LOSS = "#f85149";
     private static final String SHORT = "#d2a8ff";
-    private static final String PLAIN = "#c9d1d9";
-    private static final String MUTED = "#8b949e";
-    private static final String WARNING = "#f0883e";
     private static final Insets ROW_PADDING = new Insets(6, 14, 4, 14);
     private static final int QUANTITY_STEP = 200;
     /** The most the quantity box has room for. */
@@ -109,15 +104,15 @@ public final class LadderPane extends BorderPane {
     private final DepthFeed feed;
     private OrderManager orders;
     private boolean live;
-    private final Label mode = badge();
+    private final Label mode = Look.badge();
     private final LadderCanvas canvas = new LadderCanvas();
     private final LadderGrid grid = new LadderGrid();
     private final Depth depth = new Depth();
     private final Label status = new Label();
     private final Label step = new Label();
-    private final Label sessionBadge = badge();
-    private final Label borrowBadge = badge();
-    private final Label restrictedBadge = badge();
+    private final Label sessionBadge = Look.badge();
+    private final Label borrowBadge = Look.badge();
+    private final Label restrictedBadge = Look.badge();
     private final Button zoomIn = new Button("+");
     private final Button zoomOut = new Button("−");
     private final Button center = new Button("Center");
@@ -193,7 +188,7 @@ public final class LadderPane extends BorderPane {
         status.getStyleClass().add(Styles.TEXT_MUTED);
         step.getStyleClass().add(Styles.TEXT_MUTED);
         step.setMinWidth(Region.USE_PREF_SIZE);
-        small(zoomIn, zoomOut, center);
+        Look.small(zoomIn, zoomOut, center);
         zoomIn.setTooltip(new Tooltip("Zoom in: smaller price steps"));
         zoomOut.setTooltip(new Tooltip("Zoom out: larger price steps"));
         zoomIn.setOnAction(e -> zoom(-1));
@@ -207,11 +202,11 @@ public final class LadderPane extends BorderPane {
 
     private void mode() {
         if (live) {
-            paint(mode, "LIVE ORDERS", "#da3633", "#ffffff");
+            Look.paint(mode, "LIVE ORDERS", Look.LIVE, Look.BRIGHT);
         } else if (orders.canTrade()) {
-            paint(mode, "SIM ORDERS", "#2d2410", "#d29922");
+            Look.paint(mode, "SIM ORDERS", Look.AMBER_SHADE, Look.AMBER);
         } else {
-            paint(mode, "VIEW ONLY", "#21262d", MUTED);
+            Look.paint(mode, "VIEW ONLY", Look.LINE, Look.MUTED);
         }
     }
 
@@ -249,14 +244,14 @@ public final class LadderPane extends BorderPane {
         FlowBar bar = row().left(box);
         for (int preset : new int[]{100, 300, 500, 1_000, 2_000}) {
             Button b = new Button(preset < 1_000 ? String.valueOf(preset) : preset / 1_000 + "k");
-            small(b);
+            Look.small(b);
             b.setOnAction(e -> quantity.setText(String.valueOf(preset)));
             bar.left(b);
         }
         ToggleGroup hours = new ToggleGroup();
         for (ToggleButton b : List.of(regular, extended)) {
             b.setToggleGroup(hours);
-            small(b);
+            Look.small(b);
             b.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
                 // One of the two is always on.
                 if (b.isSelected()) {
@@ -278,14 +273,14 @@ public final class LadderPane extends BorderPane {
                 hint("Not sent: choose REG for market orders");
             }
         });
-        small(autoSend);
+        Look.small(autoSend);
         autoSend.setTooltip(new Tooltip("When off, every order asks first"));
         autoSend.selectedProperty().addListener((o, before, on) -> {
             autoSend.setText(on ? "Auto Send: ON" : "Auto Send: off");
             autoSend.setStyle(on ? "-fx-background-color: #9e6a03; -fx-text-fill: white;" : "");
         });
         bar.right(new HBox(regular, extended), autoSend);
-        bar.setStyle("-fx-border-color: #21262d transparent transparent transparent;");
+        bar.setStyle("-fx-border-color: " + Look.LINE + " transparent transparent transparent;");
         return bar;
     }
 
@@ -305,8 +300,8 @@ public final class LadderPane extends BorderPane {
     private EvenBar quickBar() {
         for (Quick q : Quick.values()) {
             Button b = new Button(q.text);
-            small(b);
-            b.setStyle("-fx-text-fill: white; -fx-background-color: " + (q.side == Side.BUY ? "#176f2c;" : "#a02020;"));
+            Look.small(b);
+            b.setStyle("-fx-text-fill: white; -fx-background-color: " + (q.side == Side.BUY ? Look.BUY : Look.SELL) + ";");
             b.setTooltip(new Tooltip(q.help));
             b.setMaxWidth(Double.MAX_VALUE);
             b.setOnAction(e -> trade(q));
@@ -326,7 +321,7 @@ public final class LadderPane extends BorderPane {
         Button cancelBuys = new Button("Cancel buys");
         Button cancelAll = new Button("Cancel all");
         Button cancelSells = new Button("Cancel sells");
-        small(flatten, reverse, cancelBuys, cancelAll, cancelSells);
+        Look.small(flatten, reverse, cancelBuys, cancelAll, cancelSells);
         flatten.setTooltip(new Tooltip("Cancel all orders, then close the position"));
         reverse.setTooltip(new Tooltip("Flatten, then open the same size on the other side"));
         flatten.setOnAction(e -> ask(new Question((live ? "LIVE: " : "") + "Cancel all orders and close the position?", null, orders::flatten), false));
@@ -343,7 +338,7 @@ public final class LadderPane extends BorderPane {
         message.setMaxWidth(Double.MAX_VALUE);
         message.setWrapText(true);
         HBox.setHgrow(message, Priority.ALWAYS);
-        small(send, dismiss, checked);
+        Look.small(send, dismiss, checked);
         send.getStyleClass().add(Styles.ACCENT);
         send.setOnAction(e -> answer(true));
         dismiss.setOnAction(e -> answer(false));
@@ -365,7 +360,7 @@ public final class LadderPane extends BorderPane {
         fix(note, 42);
         FlowBar strip = new FlowBar(12, new Insets(8, 14, 8, 14)).left(cell("POSITION", shares), cell("AVG PRICE", average),
                 cell("OPEN P/L", open), cell("DAY P/L", day)).stretch(note);
-        strip.setStyle("-fx-border-color: #21262d transparent transparent transparent;");
+        strip.setStyle("-fx-border-color: " + Look.LINE + " transparent transparent transparent;");
         return strip;
     }
 
@@ -379,33 +374,9 @@ public final class LadderPane extends BorderPane {
         r.setMaxHeight(height);
     }
 
-    private static void small(javafx.scene.control.ButtonBase... buttons) {
-        for (javafx.scene.control.ButtonBase b : buttons) {
-            b.getStyleClass().add(Styles.SMALL);
-            b.setFocusTraversable(false);
-            b.setMinWidth(Region.USE_PREF_SIZE);
-        }
-    }
-
-    private static Label badge() {
-        Label badge = new Label();
-        badge.setPadding(new Insets(2, 8, 2, 8));
-        badge.setMinWidth(Region.USE_PREF_SIZE);
-        badge.managedProperty().bind(badge.visibleProperty());
-        badge.setVisible(false);
-        return badge;
-    }
-
-    private static void paint(Label badge, String text, String background, String color) {
-        badge.setText(text);
-        badge.setStyle("-fx-background-radius: 10; -fx-font-size: 11; -fx-font-weight: bold;"
-                + "-fx-background-color: " + background + "; -fx-text-fill: " + color + ";");
-        badge.setVisible(!text.isEmpty());
-    }
-
     private static VBox cell(String name, Label value) {
         Label label = new Label(name);
-        label.setStyle("-fx-font-size: 10; -fx-font-weight: bold; -fx-text-fill: #8b949e;");
+        label.setStyle("-fx-font-size: 10; -fx-font-weight: bold; " + Look.textFill(Look.MUTED));
         value.setStyle("-fx-font-family: Menlo; -fx-font-size: 13;");
         VBox box = new VBox(2, label, value);
         box.setMinWidth(104);
@@ -832,7 +803,7 @@ public final class LadderPane extends BorderPane {
 
     private String message() {
         if (symbol == null) {
-            return "Type a symbol, then press Return or Tab";
+            return Look.NO_SYMBOL;
         }
         FeedEvent.State state = market.state();
         return switch (state.status()) {
@@ -862,19 +833,19 @@ public final class LadderPane extends BorderPane {
 
     private void badges() {
         boolean fills = session == Session.REGULAR;
-        paint(sessionBadge, session.label(), fills ? "#12261e" : "#21262d", fills ? GAIN : session.fills(Hours.EXT) ? "#58a6ff" : WARNING);
+        Look.paint(sessionBadge, session.label(), fills ? Look.GOOD_SHADE : Look.LINE, fills ? Look.GOOD : session.fills(Hours.EXT) ? "#58a6ff" : Look.WARNING);
         Shorting s = market.shorting();
         if (symbol == null || s == null || s.borrow() == Borrow.UNKNOWN) {
-            paint(borrowBadge, symbol == null ? "" : "BORROW ?", "#21262d", MUTED);
+            Look.paint(borrowBadge, symbol == null ? "" : "BORROW ?", Look.LINE, Look.MUTED);
         } else if (s.borrow() == Borrow.EASY) {
-            paint(borrowBadge, "SHORTABLE", "#21262d", MUTED);
+            Look.paint(borrowBadge, "SHORTABLE", Look.LINE, Look.MUTED);
         } else if (s.borrow() == Borrow.HARD) {
-            paint(borrowBadge, "HARD TO BORROW" + (s.rate() == null ? "" : " " + s.rate().toPlainString() + "%"), "#2d2410", "#d29922");
+            Look.paint(borrowBadge, "HARD TO BORROW" + (s.rate() == null ? "" : " " + s.rate().toPlainString() + "%"), Look.AMBER_SHADE, Look.AMBER);
         } else {
-            paint(borrowBadge, "NO SHORTING", "#2d1517", LOSS);
+            Look.paint(borrowBadge, "NO SHORTING", Look.BAD_SHADE, Look.BAD);
         }
-        paint(restrictedBadge, s != null && Boolean.TRUE.equals(s.restricted()) ? "SSR" : "", "#2d1517", LOSS);
-        String glow = System.nanoTime() < selectorFlashUntil ? "-fx-border-color: #d29922; -fx-border-width: 2;" : "";
+        Look.paint(restrictedBadge, s != null && Boolean.TRUE.equals(s.restricted()) ? "SSR" : "", Look.BAD_SHADE, Look.BAD);
+        String glow = System.nanoTime() < selectorFlashUntil ? "-fx-border-color: " + Look.AMBER + "; -fx-border-width: 2;" : "";
         regular.setStyle(glow);
         extended.setStyle(glow);
         marketButtons();
@@ -902,24 +873,24 @@ public final class LadderPane extends BorderPane {
         checked.setVisible(check);
         checked.setManaged(check);
         String text;
-        String color = PLAIN;
+        String color = Look.TEXT;
         if (asking) {
             text = question.text;
-            color = "#ffffff";
+            color = Look.BRIGHT;
         } else if (!hint.isEmpty()) {
             text = hint;
-            color = WARNING;
+            color = Look.WARNING;
         } else {
             OrderManager.Notice n = orders.notice();
             text = n.text();
             color = switch (n.tone()) {
-                case INFO -> PLAIN;
-                case GOOD -> GAIN;
-                case BAD -> LOSS;
+                case INFO -> Look.TEXT;
+                case GOOD -> Look.GOOD;
+                case BAD -> Look.BAD;
             };
         }
         message.setText(text);
-        message.setStyle("-fx-text-fill: " + color + ";" + "-fx-font-size: 12;" + (asking ? "-fx-font-weight: bold;" : ""));
+        message.setStyle(Look.textFill(color) + "-fx-font-size: 12;" + (asking ? "-fx-font-weight: bold;" : ""));
     }
 
     private void strip(Top top) {
@@ -927,38 +898,38 @@ public final class LadderPane extends BorderPane {
         AccountFeed.Snapshot snapshot = orders.account();
         if (symbol == null || snapshot == null) {
             for (Label l : List.of(shares, average, open, day)) {
-                show(l, "–", PLAIN);
+                show(l, "–", Look.TEXT);
             }
-            note(symbol == null ? "" : "Position unknown: " + orders.accountUnknown(), MUTED);
+            note(symbol == null ? "" : "Position unknown: " + orders.accountUnknown(), Look.MUTED);
             return;
         }
         AccountFeed.Position p = snapshot.position();
         int side = p.shares().signum();
-        show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + number(p.shares()), side < 0 ? SHORT : PLAIN);
-        show(average, side == 0 ? "–" : Px.format(Px.of(p.averagePrice())), PLAIN);
+        show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + number(p.shares()), side < 0 ? SHORT : Look.TEXT);
+        show(average, side == 0 ? "–" : Px.format(Px.of(p.averagePrice())), Look.TEXT);
         money(open, side == 0 || top == null || top.last() == 0 ? null : Profit.open(p, top.last()));
         money(day, p.dayGain());
         List<String> warnings = orders.warnings();
         long unpriced = snapshot.orders().stream().filter(o -> o.price() <= 0).count();
         if (!warnings.isEmpty()) {
-            note(String.join("\n", warnings), WARNING);
+            note(String.join("\n", warnings), Look.WARNING);
         } else {
-            note(unpriced == 0 ? "" : unpriced + " working without a price", MUTED);
+            note(unpriced == 0 ? "" : unpriced + " working without a price", Look.MUTED);
         }
     }
 
     private void note(String text, String color) {
         note.setText(text);
-        note.setStyle("-fx-text-fill: " + color + ";" + "-fx-font-size: 11;" + (color.equals(WARNING) ? "-fx-font-weight: bold;" : ""));
+        note.setStyle(Look.textFill(color) + "-fx-font-size: 11;" + (color.equals(Look.WARNING) ? "-fx-font-weight: bold;" : ""));
     }
 
     private static void money(Label label, BigDecimal value) {
         if (value == null) {
-            show(label, "–", PLAIN);
+            show(label, "–", Look.TEXT);
             return;
         }
         BigDecimal cents = value.setScale(2, RoundingMode.HALF_UP);
-        show(label, String.format(Locale.US, "%+,.2f", cents), cents.signum() > 0 ? GAIN : cents.signum() < 0 ? LOSS : PLAIN);
+        show(label, String.format(Locale.US, "%+,.2f", cents), cents.signum() > 0 ? Look.GOOD : cents.signum() < 0 ? Look.BAD : Look.TEXT);
     }
 
     private static String number(BigDecimal n) {
@@ -968,7 +939,7 @@ public final class LadderPane extends BorderPane {
 
     private static void show(Label label, String text, String color) {
         label.setText(text);
-        label.setStyle("-fx-font-family: Menlo; -fx-font-size: 13; -fx-text-fill: " + color + ";");
+        label.setStyle("-fx-font-family: Menlo; -fx-font-size: 13; " + Look.textFill(color));
     }
 
     /** Extra lines for the timing box. */

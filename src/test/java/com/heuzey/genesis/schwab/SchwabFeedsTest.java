@@ -3,34 +3,30 @@ package com.heuzey.genesis.schwab;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
+import com.heuzey.genesis.feed.AccountState;
 import com.heuzey.genesis.feed.FeedEvent.Status;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
-import com.heuzey.genesis.ladder.AccountState;
-import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
 import com.heuzey.genesis.testing.MemorySecretStore;
-import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 
+import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SchwabFeedsTest {
@@ -56,7 +52,7 @@ class SchwabFeedsTest {
     private volatile int orderStatus = 200;
     private volatile Connection connection;
     private FakeWebSocketServer server;
-    private HttpServer rest;
+    private FakeHttp rest;
     private SchwabDepthFeed depth;
     private SchwabAccountFeed account;
 
@@ -77,25 +73,20 @@ class SchwabFeedsTest {
                 c.send("{\"response\":[{\"requestid\":\"" + r.path("requestid").asString() + "\",\"content\":{\"code\":" + code + "}}]}");
             }
         });
-        rest = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        rest.createContext("/", x -> {
+        rest = new FakeHttp("/", x -> {
             String path = x.getRequestURI().getPath();
             http.add(x.getRequestMethod() + " " + path);
             int status = path.endsWith("/orders") ? orderStatus : 200;
-            byte[] body = (path.endsWith("/userPreference")
+            FakeHttp.answer(x, status, path.endsWith("/userPreference")
                     ? "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + server.uri("/ws") + "\",\"schwabClientCorrelId\":\"CORREL\"}]}"
                     : path.endsWith("/accountNumbers") ? accounts
                     : path.endsWith("/orders") ? ORDERS
                     : "{\"securitiesAccount\":{\"positions\":[{\"shortQuantity\":50,\"longQuantity\":0,\"averagePrice\":10.10,"
-                    + "\"currentDayProfitLoss\":-3.5,\"instrument\":{\"symbol\":\"TEST\"}}]}}").getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(status, body.length);
-            x.getResponseBody().write(body);
-            x.close();
+                    + "\"currentDayProfitLoss\":-3.5,\"instrument\":{\"symbol\":\"TEST\"}}]}}");
         });
-        rest.start();
-        logIn();
+        secrets.logInToSchwab("A");
         HttpClient client = HttpClient.newHttpClient();
-        URI api = URI.create("http://127.0.0.1:" + rest.getAddress().getPort());
+        URI api = rest.uri();
         SchwabAuth auth = new SchwabAuth(client, api, secrets, Clock.systemUTC());
         SchwabRest reader = new SchwabRest(client, api, auth);
         account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
@@ -103,25 +94,12 @@ class SchwabFeedsTest {
                 activity::incrementAndGet, Duration.ofMillis(50));
     }
 
-    private void logIn() {
-        secrets.write("schwab-tokens", "{\"access\":\"A\",\"refresh\":\"R\",\"accessExpires\":"
-                + Instant.now().plusSeconds(1800).toEpochMilli() + ",\"loginAt\":" + Instant.now().toEpochMilli() + "}");
-    }
-
     @AfterEach
     void stop() throws Exception {
         depth.close();
         account.close();
-        rest.stop(0);
+        rest.close();
         server.close();
-    }
-
-    private static void until(String what, BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + 10_000_000_000L;
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < end, "timed out waiting for " + what);
-            Thread.sleep(5);
-        }
     }
 
     private static String data(String service, String content) {
@@ -169,7 +147,7 @@ class SchwabFeedsTest {
         depth.subscribe("TEST", m);
         until("failure", () -> m.state().status() == Status.FAILED);
         assertTrue(m.state().detail().contains("Not logged in"));
-        logIn();
+        secrets.logInToSchwab("A");
         depth.subscribe("TEST", m);
         until("live", () -> m.state().status() == Status.LIVE);
     }

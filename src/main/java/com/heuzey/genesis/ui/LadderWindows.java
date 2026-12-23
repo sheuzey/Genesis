@@ -1,8 +1,8 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.TradeFeed;
-import com.heuzey.genesis.login.Connections;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.animation.AnimationTimer;

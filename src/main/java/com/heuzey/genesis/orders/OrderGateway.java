@@ -34,4 +34,29 @@ public interface OrderGateway {
      * @param known orders that are already accounted for
      */
     Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) throws Exception;
+
+    /** For view-only use, where nothing may be sent. */
+    static OrderGateway none(String why) {
+        return new OrderGateway() {
+            @Override
+            public Result place(OrderRequest request) {
+                return new Rejected(why);
+            }
+
+            @Override
+            public Result replace(String id, OrderRequest request) {
+                return new Rejected(why);
+            }
+
+            @Override
+            public Result cancel(String id) {
+                return new Rejected(why);
+            }
+
+            @Override
+            public Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) {
+                return Optional.empty();
+            }
+        };
+    }
 }

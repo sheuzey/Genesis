@@ -1,26 +1,24 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.connections.Connections.Light;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
-import com.heuzey.genesis.login.Connections;
-import com.heuzey.genesis.login.Connections.Light;
+import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.MemorySecretStore;
-import com.sun.net.httpserver.HttpServer;
+import com.heuzey.genesis.testing.TestClock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -29,31 +27,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 
+import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The whole login and the Connections logic, against a pretend Schwab login service on this computer. */
 class SchwabLoginTest {
-
-    private static final class TestClock extends Clock {
-        volatile Instant now = Instant.parse("2026-01-05T14:00:00Z");
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-    }
 
     private final TestClock clock = new TestClock();
     private final MemorySecretStore secrets = new MemorySecretStore();
@@ -65,26 +44,21 @@ class SchwabLoginTest {
     private volatile FeedEvent.State alpacaState;
     private volatile int status = 200;
     private int port;
-    private HttpServer server;
+    private FakeHttp server;
     private SchwabAuth auth;
     private SchwabLogin login;
     private Connections connections;
 
     @BeforeEach
     void start() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/v1/oauth/token", x -> {
+        server = new FakeHttp("/v1/oauth/token", x -> {
             exchanged.add(new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] body = "{\"access_token\":\"A\",\"refresh_token\":\"R\",\"expires_in\":1800}".getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(status, body.length);
-            x.getResponseBody().write(body);
-            x.close();
+            FakeHttp.answer(x, status, "{\"access_token\":\"A\",\"refresh_token\":\"R\",\"expires_in\":1800}");
         });
-        server.start();
         try (ServerSocket free = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             port = free.getLocalPort();
         }
-        auth = new SchwabAuth(HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + server.getAddress().getPort()), secrets, clock);
+        auth = new SchwabAuth(HttpClient.newHttpClient(), server.uri(), secrets, clock);
         login = new SchwabLogin(auth, port, pages::add);
     }
 
@@ -93,7 +67,7 @@ class SchwabLoginTest {
         if (connections != null) {
             connections.close();
         }
-        server.stop(0);
+        server.close();
     }
 
     private void storeKeys() {
@@ -106,14 +80,6 @@ class SchwabLoginTest {
                 new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet), clock, ZoneOffset.UTC);
         until("the first look", () -> connections.schwab().light() != Light.UNKNOWN && connections.alpaca().light() != Light.UNKNOWN);
         return connections;
-    }
-
-    private static void until(String what, BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + 20_000_000_000L;
-        while (!condition.getAsBoolean()) {
-            assertTrue(System.nanoTime() < end, "timed out waiting for " + what);
-            Thread.sleep(5);
-        }
     }
 
     private interface Step {
@@ -286,17 +252,14 @@ class SchwabLoginTest {
     @Test
     void aNewLoginAsksForTheAccountAgainButStillHidesTheOldOne() throws Exception {
         AtomicInteger asked = new AtomicInteger();
-        server.createContext("/trader/v1/accounts/accountNumbers", x -> {
+        server.also("/trader/v1/accounts/accountNumbers", x -> {
             int n = asked.incrementAndGet();
-            byte[] body = ("[{\"accountNumber\":\"1000" + n + "\",\"hashValue\":\"HASH" + n + "\"}]").getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(200, body.length);
-            x.getResponseBody().write(body);
-            x.close();
+            FakeHttp.answer(x, 200, "[{\"accountNumber\":\"1000" + n + "\",\"hashValue\":\"HASH" + n + "\"}]");
         });
         storeKeys();
         auth.exchange("C");
         SchwabAccount account = new SchwabAccount(new SchwabRest(HttpClient.newHttpClient(),
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort()), auth));
+                server.uri(), auth));
         assertEquals("HASH1", account.hash());
         assertEquals("HASH1", account.hash());
         account.forget();

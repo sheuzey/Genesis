@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -163,11 +162,11 @@ public final class ReplayFeed implements TradeFeed {
                 lastCents = cents + random.nextInt(3) - 1;
                 volume += size.longValue();
                 send(new FeedEvent.Trade(symbol, ++id, exchange, price(lastCents), size,
-                        Set.of("@"), Instant.now(), Arrival.now()));
+                        Instant.now(), Arrival.now()));
                 if (id % 97 == 0) {
                     send(new FeedEvent.Cancel(symbol, exchange, id));
                 } else if (id % 61 == 0) {
-                    send(new FeedEvent.Correction(symbol, exchange, id, id + 1_000_000_000L, price(cents), size, Set.of("@")));
+                    send(new FeedEvent.Correction(symbol, exchange, id, id + 1_000_000_000L, price(cents), size));
                 }
             }
         }

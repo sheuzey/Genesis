@@ -75,7 +75,7 @@ public final class OrderRules {
             return Decision.blocked(i, "That order is no longer working");
         }
         Type type = o.type().equals("LMT") ? Type.LIMIT : o.type().equals("STP") ? Type.STOP : null;
-        Instruction instruction = instruction(o);
+        Instruction instruction = Instruction.parse(o.instruction());
         if (type == null || instruction == null || o.waiting() || o.remaining().stripTrailingZeros().scale() > 0) {
             return Decision.blocked(i, "Move this order in thinkorswim");
         }
@@ -159,7 +159,7 @@ public final class OrderRules {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (!r.instruction().opens()) {
             BigDecimal left = held.subtract(sameSide).max(BigDecimal.ZERO);
-            return BigDecimal.valueOf(r.shares()).compareTo(left) <= 0 ? null : "Only " + left.stripTrailingZeros().toPlainString() + " more can be "
+            return BigDecimal.valueOf(r.shares()).compareTo(left) <= 0 ? null : "Only " + OrderDesk.shares(left) + " more can be "
                     + (r.instruction() == Instruction.SELL ? "sold" : "covered") + ". Use Reverse to go the other way";
         }
         if (held.signum() == 0 && others.stream().anyMatch(o -> o.side() != r.instruction().side() && !o.waiting())) {
@@ -206,17 +206,9 @@ public final class OrderRules {
         return price - Math.floorMod(price, Px.tick(Math.max(1, price)));
     }
 
-    static Instruction instruction(Order o) {
-        try {
-            return Instruction.valueOf(o.instruction());
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
     /** False when a change of position has left an order with the wrong instruction, or with too many shares to close. */
     public static boolean fits(Order o, Position p) {
-        Instruction i = instruction(o);
+        Instruction i = Instruction.parse(o.instruction());
         if (i == null || o.waiting()) {
             return true;
         }

@@ -1,6 +1,7 @@
 package com.heuzey.genesis.schwab;
 
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
@@ -61,7 +62,7 @@ public final class SchwabAuth {
 
     /** Contains the app key, so open it in the browser but do not print it. */
     public URI authorizeUrl(String state) throws IOException {
-        return URI.create(api + "/v1/oauth/authorize?response_type=code&client_id=" + encode(secret(APP_KEY))
+        return URI.create(api + "/v1/oauth/authorize?response_type=code&client_id=" + encode(secrets.require(APP_KEY))
                 + "&redirect_uri=" + encode(CALLBACK) + "&state=" + encode(state));
     }
 
@@ -154,7 +155,7 @@ public final class SchwabAuth {
         StringBuilder body = new StringBuilder();
         form.forEach((k, v) -> body.append(body.isEmpty() ? "" : "&").append(k).append('=').append(encode(v)));
         String basic = Base64.getEncoder().encodeToString(
-                (secret(APP_KEY) + ":" + secret(APP_SECRET)).getBytes(StandardCharsets.UTF_8));
+                (secrets.require(APP_KEY) + ":" + secrets.require(APP_SECRET)).getBytes(StandardCharsets.UTF_8));
         HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(api + "/v1/oauth/token"))
                 .timeout(Duration.ofSeconds(20))
                 .header("Authorization", "Basic " + basic)
@@ -170,10 +171,6 @@ public final class SchwabAuth {
             throw new IOException("Schwab's login service answered HTTP " + r.statusCode());
         }
         return Json.MAPPER.readTree(r.body());
-    }
-
-    private String secret(String name) throws IOException {
-        return secrets.read(name).orElseThrow(() -> new IOException("No '" + name + "' stored"));
     }
 
     private static String encode(String s) {

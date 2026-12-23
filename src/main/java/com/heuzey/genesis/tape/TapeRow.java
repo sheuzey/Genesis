@@ -29,8 +29,6 @@ public final class TapeRow {
     BigDecimal price;
     BigDecimal size;
     Side side;
-    boolean extended;
-    boolean corrected;
     boolean cancelled;
 
     TapeRow(Instant time, Instant received, String exchange, long id, BigDecimal price, BigDecimal size,
@@ -92,14 +90,6 @@ public final class TapeRow {
 
     public Side side() {
         return side;
-    }
-
-    public boolean extended() {
-        return extended;
-    }
-
-    public boolean corrected() {
-        return corrected;
     }
 
     public boolean cancelled() {

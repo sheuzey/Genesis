@@ -1,7 +1,11 @@
 package com.heuzey.genesis.measure;
 
+import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.orders.Session;
+import com.heuzey.genesis.orders.TradingDay;
+
+import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -10,14 +14,13 @@ import java.util.Map;
 /** Writes a measurement as a Markdown section. */
 final class Report {
 
-    static final ZoneId MARKET = ZoneId.of("America/New_York");
     private static final DateTimeFormatter TITLE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US);
 
     private Report() {
     }
 
     static String markdown(Measurement m) {
-        ZonedDateTime start = m.started.atZone(MARKET);
+        ZonedDateTime start = m.started.atZone(FeedInfo.MARKET);
         double seconds = m.elapsed.toNanos() / 1e9;
         StringBuilder b = new StringBuilder();
         b.append("\n### ").append(m.symbol).append(", ").append(sessionAt(start.toLocalTime())).append(", ")
@@ -68,21 +71,11 @@ final class Report {
         return b.toString();
     }
 
-    /** By the clock only, using PLAN.md section 5. Holidays and early closes are not considered. */
+    /** By the clock only. Holidays and early closes are not considered. */
     static String sessionAt(LocalTime t) {
-        if (t.isBefore(LocalTime.of(7, 0)) || !t.isBefore(LocalTime.of(20, 0))) {
-            return "closed";
-        }
-        if (t.isBefore(LocalTime.of(9, 25))) {
-            return "pre-market";
-        }
-        if (t.isBefore(LocalTime.of(9, 30))) {
-            return "session gap";
-        }
-        if (t.isBefore(LocalTime.of(16, 0))) {
-            return "regular hours";
-        }
-        return t.isBefore(LocalTime.of(16, 5)) ? "session gap" : "after-hours";
+        LocalDate anyDay = LocalDate.EPOCH;
+        Session s = TradingDay.standard(anyDay).at(anyDay.atTime(t).atZone(FeedInfo.MARKET).toInstant());
+        return s == Session.REGULAR ? "regular hours" : s.label().toLowerCase(Locale.ROOT);
     }
 
     private static void columns(StringBuilder b, Distribution d) {

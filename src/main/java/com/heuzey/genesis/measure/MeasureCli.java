@@ -1,25 +1,27 @@
 package com.heuzey.genesis.measure;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.Hours;
 import com.heuzey.genesis.orders.Instruction;
 import com.heuzey.genesis.orders.OrderRequest;
-import com.heuzey.genesis.schwab.KeychainSecretStore;
 import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
-import com.heuzey.genesis.schwab.SecretStore;
+import com.heuzey.genesis.secrets.KeychainSecretStore;
+import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
 import java.io.BufferedWriter;
 import java.io.Console;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +31,9 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -73,14 +77,15 @@ public final class MeasureCli {
     }
 
     public static void main(String[] args) {
-        MeasureCli cli = new MeasureCli(new KeychainSecretStore("Genesis"), SchwabAuth.API, AlpacaStream.BASE, Path.of(""));
+        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, Path.of(""));
         int exit;
         try {
             exit = cli.dispatch(args);
         } catch (Exception e) {
             System.err.println("Error: " + (e instanceof IOException || e instanceof IllegalArgumentException
                     ? e.getMessage() : e.getClass().getSimpleName())
-                    + (e instanceof SchwabAuth.LoginRequired ? ". Run: ./measure login" : ""));
+                    + (e instanceof SchwabAuth.LoginRequired ? ". Run: ./measure login"
+                    : e instanceof SecretStore.Missing ? ". Run: ./measure keys" : ""));
             exit = 1;
         }
         System.exit(exit);
@@ -107,13 +112,13 @@ public final class MeasureCli {
 
     private void keys() throws IOException {
         System.out.println("Typing stays hidden. Press Return to keep a stored value.");
-        Map<String, String> names = new java.util.LinkedHashMap<>();
+        Map<String, String> names = new LinkedHashMap<>();
         names.put(SchwabAuth.APP_KEY, "Schwab app key");
         names.put(SchwabAuth.APP_SECRET, "Schwab app secret");
         names.put(AlpacaStream.KEY_ID, "Alpaca key ID");
         names.put(AlpacaStream.SECRET, "Alpaca secret key");
         for (Map.Entry<String, String> e : names.entrySet()) {
-            boolean stored = secrets.read(e.getKey()).isPresent();
+            boolean stored = secrets.has(e.getKey());
             char[] typed = console().readPassword("%s%s: ", e.getValue(), stored ? " (stored)" : "");
             String value = typed == null ? "" : new String(typed).strip();
             if (!value.isEmpty()) {
@@ -159,8 +164,8 @@ public final class MeasureCli {
         readHours(rest.equityHours(), hours);
         System.out.println("Session times: " + (hours.sessionHours.isEmpty() ? "none returned, market may be closed today"
                 : String.join("; ", hours.sessionHours)));
-        System.out.println("Alpaca keys: " + (secrets.read(AlpacaStream.KEY_ID).isPresent()
-                && secrets.read(AlpacaStream.SECRET).isPresent() ? "stored (tested when you run a measurement)" : "MISSING"));
+        System.out.println("Alpaca keys: " + (secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
+                ? "stored (tested when you run a measurement)" : "MISSING"));
     }
 
     /** Uses only Schwab's preview call, which checks an order without placing it. */
@@ -168,8 +173,8 @@ public final class MeasureCli {
         if (args.length != 3 || !args[2].matches("\\d+(\\.\\d{1,4})?")) {
             throw new IllegalArgumentException("Check the options.\n" + USAGE);
         }
-        String symbol = args[1].toUpperCase(java.util.Locale.ROOT);
-        long price = Px.of(new java.math.BigDecimal(args[2]));
+        String symbol = args[1].toUpperCase(Locale.ROOT);
+        long price = Px.of(new BigDecimal(args[2]));
         SchwabGateway schwab = new SchwabGateway(http, api, auth, rest, new SchwabAccount(rest));
         System.out.println("Preview only: nothing is ordered. Without a matching position, SELL and BUY_TO_COVER may be refused.");
         for (Hours hours : Hours.values()) {
@@ -214,7 +219,7 @@ public final class MeasureCli {
     void measure(String symbol, Duration length, boolean useSchwab, boolean useAlpaca, String feed) throws Exception {
         Instant started = Instant.now();
         Measurement m = new Measurement(symbol, started);
-        String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(Report.MARKET).format(started);
+        String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET).format(started);
         Path capture = root.resolve("local/captures/" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + stamp + ".jsonl");
         Files.createDirectories(capture.getParent());
         CountDownLatch stop = new CountDownLatch(1);
@@ -254,8 +259,7 @@ public final class MeasureCli {
             }
             if (useAlpaca) {
                 m.expectAlpaca(feed);
-                alpacaStream = AlpacaStream.connect(http, alpaca, feed, stored(AlpacaStream.KEY_ID),
-                        stored(AlpacaStream.SECRET), new AlpacaStream.Listener() {
+                alpacaStream = AlpacaStream.connect(http, alpaca, feed, secrets, new AlpacaStream.Listener() {
                             @Override
                             public void onData(String type, JsonNode message, Arrival at) {
                                 m.alpaca(type, message, at);
@@ -371,10 +375,6 @@ public final class MeasureCli {
         return "Clock check failed, so delays may include an unknown clock error.";
     }
 
-    private String stored(String name) throws IOException {
-        return secrets.read(name).orElseThrow(() -> new IOException("No '" + name + "' stored. Run: ./measure keys"));
-    }
-
     private static Console console() throws IOException {
         Console console = System.console();
         if (console == null) {
@@ -384,6 +384,6 @@ public final class MeasureCli {
     }
 
     private static String local(Instant t) {
-        return DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.US).withZone(java.time.ZoneId.systemDefault()).format(t);
+        return DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.US).withZone(ZoneId.systemDefault()).format(t);
     }
 }

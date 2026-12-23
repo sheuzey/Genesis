@@ -1,8 +1,8 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
+import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.SymbolContext;
-import com.heuzey.genesis.login.Connections;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.beans.binding.Bindings;
@@ -83,17 +83,14 @@ final class LadderWindow {
         Label name = new Label("Genesis");
         name.getStyleClass().add(Styles.TITLE_4);
         Button another = new Button();
-        another.getStyleClass().add(Styles.SMALL);
-        another.setFocusTraversable(false);
+        Look.small(another);
         another.setTooltip(new Tooltip("Open another ladder (Cmd+N)"));
         another.setOnAction(e -> windows.openBeside(this));
-        for (Region r : new Region[]{name, another}) {
-            r.setMinWidth(Region.USE_PREF_SIZE);
-        }
+        name.setMinWidth(Region.USE_PREF_SIZE);
         HBox top = new HBox(14, name, symbol, another);
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(10, 14, 10, 14));
-        top.setStyle("-fx-border-color: transparent transparent #21262d transparent;");
+        top.setStyle("-fx-border-color: transparent transparent " + Look.LINE + " transparent;");
 
         views = new SplitPane(ladder, tape);
         divider = place == null ? 0.6 : place.divider();

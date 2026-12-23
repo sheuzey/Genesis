@@ -72,30 +72,4 @@ public interface AccountFeed extends AutoCloseable {
 
     @Override
     void close();
-
-    static AccountFeed none(String why) {
-        return new AccountFeed() {
-            @Override
-            public void follow(String symbol, Listener listener) {
-                listener.onUnknown(why);
-            }
-
-            @Override
-            public void unfollow(Listener listener) {
-            }
-
-            @Override
-            public Snapshot read(String symbol) throws java.io.IOException {
-                throw new java.io.IOException(why);
-            }
-
-            @Override
-            public void refresh() {
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-    }
 }

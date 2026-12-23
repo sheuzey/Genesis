@@ -2,6 +2,7 @@ package com.heuzey.genesis.feed;
 
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -27,13 +28,16 @@ public record FeedInfo(String label, String closed, LocalTime opens, LocalTime c
         return opens != null;
     }
 
+    public static boolean isWeekend(LocalDate date) {
+        return date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY;
+    }
+
     /** Weekends and hours only. Holidays and early closes need Schwab's market hours call. */
     public boolean isOpen(Instant now) {
         if (opens == null) {
             return true;
         }
         ZonedDateTime t = now.atZone(MARKET);
-        boolean weekend = t.getDayOfWeek() == DayOfWeek.SATURDAY || t.getDayOfWeek() == DayOfWeek.SUNDAY;
-        return !weekend && !t.toLocalTime().isBefore(opens) && t.toLocalTime().isBefore(closes);
+        return !isWeekend(t.toLocalDate()) && !t.toLocalTime().isBefore(opens) && t.toLocalTime().isBefore(closes);
     }
 }

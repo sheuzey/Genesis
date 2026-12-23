@@ -1,20 +1,17 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.MemorySecretStore;
-import com.sun.net.httpserver.HttpServer;
+import com.heuzey.genesis.testing.TestClock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.URI;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,44 +19,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SchwabAuthTest {
 
-    static final class TestClock extends Clock {
-        Instant now = Instant.parse("2026-01-05T14:00:00Z");
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneId.of("UTC");
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-    }
-
     private final TestClock clock = new TestClock();
     private final MemorySecretStore secrets = new MemorySecretStore();
     private final List<String> requests = new ArrayList<>();
     private int status = 200;
-    private HttpServer server;
+    private FakeHttp server;
     private SchwabAuth auth;
 
     @BeforeEach
     void start() throws Exception {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/v1/oauth/token", x -> {
+        server = new FakeHttp("/v1/oauth/token", x -> {
             requests.add(new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] body = ("{\"access_token\":\"ACCESS" + requests.size() + "\",\"refresh_token\":\"REFRESH\",\"expires_in\":1800}")
-                    .getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(status, body.length);
-            x.getResponseBody().write(body);
-            x.close();
+            FakeHttp.answer(x, status, "{\"access_token\":\"ACCESS" + requests.size() + "\",\"refresh_token\":\"REFRESH\",\"expires_in\":1800}");
         });
-        server.start();
         secrets.write(SchwabAuth.APP_KEY, "KEY");
         secrets.write(SchwabAuth.APP_SECRET, "SECRET");
         auth = newAuth();
@@ -67,12 +39,12 @@ class SchwabAuthTest {
 
     private SchwabAuth newAuth() {
         return new SchwabAuth(HttpClient.newHttpClient(),
-                URI.create("http://127.0.0.1:" + server.getAddress().getPort()), secrets, clock);
+                server.uri(), secrets, clock);
     }
 
     @AfterEach
     void stop() {
-        server.stop(0);
+        server.close();
     }
 
     @Test
@@ -111,9 +83,9 @@ class SchwabAuthTest {
     @Test
     void readsTheCodeOnlyFromAnAnswerToThisLogin() throws Exception {
         assertEquals("C0.x@", SchwabAuth.codeFrom("https://127.0.0.1:8182/?code=C0.x%40&session=s&state=abc", "abc"));
-        assertThrows(java.io.IOException.class, () -> SchwabAuth.codeFrom("https://127.0.0.1:8182/?code=C0&state=other", "abc"));
-        assertThrows(java.io.IOException.class, () -> SchwabAuth.codeFrom("https://127.0.0.1:8182/?code=C0", "abc"));
-        assertThrows(java.io.IOException.class, () -> SchwabAuth.codeFrom("nonsense", "abc"));
+        assertThrows(IOException.class, () -> SchwabAuth.codeFrom("https://127.0.0.1:8182/?code=C0&state=other", "abc"));
+        assertThrows(IOException.class, () -> SchwabAuth.codeFrom("https://127.0.0.1:8182/?code=C0", "abc"));
+        assertThrows(IOException.class, () -> SchwabAuth.codeFrom("nonsense", "abc"));
     }
 
     @Test

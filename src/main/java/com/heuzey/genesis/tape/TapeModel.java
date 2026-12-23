@@ -1,15 +1,12 @@
 package com.heuzey.genesis.tape;
 
 import com.heuzey.genesis.feed.FeedEvent;
-import com.heuzey.genesis.feed.FeedInfo;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Recent trades for one symbol, in arrival order. Each stays until {@link #forgetBefore} passes it,
@@ -19,11 +16,6 @@ public final class TapeModel {
 
     /** Prices and sizes repeat a lot. This many different ones are shared between trades. */
     private static final int SHARED = 4096;
-
-    private static final LocalTime REGULAR_OPEN = LocalTime.of(9, 30);
-    private static final LocalTime REGULAR_CLOSE = LocalTime.of(16, 0);
-    /** Official and corrected closing prints. They arrive just after 4:00 PM but belong to regular hours. */
-    private static final Set<String> CLOSING_PRINTS = Set.of("6", "9", "M");
 
     private final RowRing rows = new RowRing();
     private final Map<BigDecimal, BigDecimal> shared = new HashMap<>();
@@ -88,7 +80,6 @@ public final class TapeModel {
         TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange() == null ? null : t.exchange().intern(), t.id(),
                 share(t.price()), share(t.size()), bid, ask);
         row.side = side(row);
-        row.extended = isExtended(t.time(), t.conditions());
         trades++;
         append(row);
     }
@@ -104,8 +95,6 @@ public final class TapeModel {
         row.price = share(c.price());
         row.size = share(c.size());
         row.side = side(row);
-        row.extended = isExtended(row.time(), c.conditions());
-        row.corrected = true;
         if (filtering() && before != passes(row)) {
             refilter();
         }
@@ -136,18 +125,6 @@ public final class TapeModel {
             return TapeRow.Side.SELL;
         }
         return TapeRow.Side.NEUTRAL;
-    }
-
-    /** Conditions T and U mean extended hours. The clock covers feeds that leave them out. */
-    static boolean isExtended(Instant time, Set<String> conditions) {
-        if (conditions.contains("T") || conditions.contains("U")) {
-            return true;
-        }
-        if (conditions.stream().anyMatch(CLOSING_PRINTS::contains)) {
-            return false;
-        }
-        LocalTime t = time.atZone(FeedInfo.MARKET).toLocalTime();
-        return t.isBefore(REGULAR_OPEN) || !t.isBefore(REGULAR_CLOSE);
     }
 
     private void append(TapeRow row) {

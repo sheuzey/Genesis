@@ -1,8 +1,9 @@
-package com.heuzey.genesis.schwab;
+package com.heuzey.genesis.secrets;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -14,19 +15,14 @@ import java.util.concurrent.TimeUnit;
  */
 public final class KeychainSecretStore implements SecretStore {
 
+    private static final String SERVICE = "Genesis";
     private static final int NOT_FOUND = 44;
     /** {@code security -i} reads lines into a fixed buffer, and hex doubles the length. */
     private static final int MAX_BYTES = 1800;
 
-    private final String service;
-
-    public KeychainSecretStore(String service) {
-        this.service = service;
-    }
-
     @Override
     public Optional<String> read(String name) throws IOException {
-        Result r = run(List.of("find-generic-password", "-s", service, "-a", name, "-w"), null);
+        Result r = run(List.of("find-generic-password", "-s", SERVICE, "-a", name, "-w"), null);
         if (r.exit == NOT_FOUND) {
             return Optional.empty();
         }
@@ -42,7 +38,7 @@ public final class KeychainSecretStore implements SecretStore {
         if (bytes.length > MAX_BYTES) {
             throw new IOException("'" + name + "' is too long to store in the Keychain");
         }
-        run(List.of("-i"), "add-generic-password -U -s " + service + " -a " + name
+        run(List.of("-i"), "add-generic-password -U -s " + SERVICE + " -a " + name
                 + " -X " + HexFormat.of().formatHex(bytes) + "\n");
         // Interactive mode does not report failures reliably, so check the result.
         if (!read(name).equals(Optional.of(value))) {
@@ -52,7 +48,7 @@ public final class KeychainSecretStore implements SecretStore {
 
     @Override
     public void delete(String name) throws IOException {
-        Result r = run(List.of("delete-generic-password", "-s", service, "-a", name), null);
+        Result r = run(List.of("delete-generic-password", "-s", SERVICE, "-a", name), null);
         if (r.exit != 0 && r.exit != NOT_FOUND) {
             throw new IOException("Could not delete '" + name + "' from the Keychain (code " + r.exit + ")");
         }
@@ -62,7 +58,7 @@ public final class KeychainSecretStore implements SecretStore {
     }
 
     private static Result run(List<String> args, String input) throws IOException {
-        List<String> command = new java.util.ArrayList<>(List.of("/usr/bin/security"));
+        List<String> command = new ArrayList<>(List.of("/usr/bin/security"));
         command.addAll(args);
         Process p = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try (OutputStream in = p.getOutputStream()) {

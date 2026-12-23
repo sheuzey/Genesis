@@ -146,10 +146,11 @@ Built with Java 25, JavaFX 25 and AtlantaFX. It runs on the ZGC garbage collecto
 | `ui` | The windows, with their ladder and tape views |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
-| `feed` | Feed interfaces, reconnecting, the simulated market |
+| `feed` | Feed interfaces, the newest market and account state, reconnecting, the simulated market |
 | `schwab`, `alpaca` | Connections to the two providers. Only `SchwabGateway` can send real orders. |
 | `net` | JSON and WebSocket helpers |
-| `login` | What is connected, and what is missing. No UI code |
+| `connections` | What is connected, and what is missing. No UI code |
+| `secrets` | Keys and logins in the macOS Keychain |
 | `measure` | The `./measure` tool |
 
 Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.
