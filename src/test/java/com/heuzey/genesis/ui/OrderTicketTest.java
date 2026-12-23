@@ -129,7 +129,7 @@ class OrderTicketTest {
         assertTrue(orders.working().isEmpty());
         ticket.answer(true);
         assertNull(ticket.question());
-        until("the order", () -> !orders.working().isEmpty());
+        until("the order", () -> orders.working().size() == 1 && !orders.working().getFirst().id().startsWith("new-"));
         Order o = orders.working().getFirst();
         assertEquals(px("99.95"), o.price());
         assertEquals(1, orders.working().size());

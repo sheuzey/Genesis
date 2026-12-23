@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -27,6 +28,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -362,6 +365,160 @@ class OrdersTest {
         assertEquals(Side.SELL, orders.working().getFirst().side());
         orders.cancelAll(null);
         until("everything to go", () -> orders.working().isEmpty());
+    }
+
+    // Cancels that come before the broker has answered
+
+    /** Counted down when the held order has left. */
+    private CountDownLatch reached;
+
+    /** Holds the next order at the broker's door. Counting down lets it in. */
+    private CountDownLatch holdNextOrder() {
+        CountDownLatch go = new CountDownLatch(1);
+        reached = new CountDownLatch(1);
+        broker.beforeNextOrder(() -> {
+            reached.countDown();
+            await(go);
+        });
+        return go;
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void nothingWorks() throws Exception {
+        until("everything to go", () -> orders.working().isEmpty());
+        assertTrue(broker.read("TEST").orders().isEmpty());
+    }
+
+    @Test
+    void anOrderOnItsWayIsCancelledOnceItArrives() throws Exception {
+        CountDownLatch go = holdNextOrder();
+        send(click(Side.BUY, "99.90", 100));
+        await(reached);
+        orders.cancelAll(null);
+        untilNotice(orders, "Cancelling as soon as the broker has the order");
+        go.countDown();
+        untilNotice(orders, "Cancel accepted");
+        nothingWorks();
+    }
+
+    @Test
+    void anOrderStillInTheQueueIsNeverSent() throws Exception {
+        CountDownLatch go = holdNextOrder();
+        send(click(Side.BUY, "99.90", 100));
+        send(click(Side.BUY, "99.80", 100));
+        await(reached);
+        orders.cancelAll(Side.BUY);
+        go.countDown();
+        nothingWorks();
+        // The broker numbers its orders, so the second one never got there.
+        assertEquals("SIM-2", rest(click(Side.BUY, "99.90", 100)).id());
+    }
+
+    @Test
+    void cancellingOneSideLeavesTheOtherOnItsWay() throws Exception {
+        hold(100);
+        CountDownLatch go = holdNextOrder();
+        send(click(Side.SELL, "100.10", 100));
+        await(reached);
+        orders.cancelAll(Side.BUY);
+        go.countDown();
+        until("the sell", () -> orders.working().size() == 1 && settled());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aDraggedOrderIsCancelledWhetherOrNotTheMoveWorks(boolean works) throws Exception {
+        Order o = rest(click(Side.BUY, "99.90", 100));
+        if (!works) {
+            broker.rejectNext("Not now");
+        }
+        CountDownLatch go = holdNextOrder();
+        send(orders.decide(new Intent.Move(o.id(), px("99.80"))));
+        await(reached);
+        orders.cancelAll(null);
+        go.countDown();
+        nothingWorks();
+    }
+
+    @Test
+    void anUnansweredOrderIsCancelledWhenItIsFound() throws Exception {
+        broker.loseNext(true);
+        send(click(Side.BUY, "99.90", 100));
+        untilNotice(orders, "No answer");
+        orders.cancelAll(null);
+        untilNotice(orders, "Cancel accepted");
+        nothingWorks();
+        assertNull(click(Side.BUY, "99.90", 100).blocked());
+    }
+
+    @Test
+    void aMoveThatNeverArrivedStillCancelsTheOldOrder() throws Exception {
+        Order o = rest(click(Side.BUY, "99.90", 100));
+        broker.loseNext(false);
+        send(orders.decide(new Intent.Move(o.id(), px("99.80"))));
+        untilNotice(orders, "No answer");
+        orders.cancelAll(null);
+        until("the question", orders::needsCheck);
+        assertEquals(1, broker.read("TEST").orders().size());
+        orders.confirmMissing();
+        nothingWorks();
+    }
+
+    @Test
+    void theXWorksOnAnOrderConfirmedWhileTheButtonWasDown() throws Exception {
+        CountDownLatch go = holdNextOrder();
+        send(click(Side.BUY, "99.90", 100));
+        List<Order> pressed = orders.working();
+        assertTrue(pressed.getFirst().id().startsWith("new-"));
+        go.countDown();
+        until("the order", this::settled);
+        orders.cancel(pressed);
+        untilNotice(orders, "Cancel accepted");
+        nothingWorks();
+    }
+
+    @Test
+    void askingTwiceDoesNotSayThatTheCancelFailed() throws Exception {
+        Order o = rest(click(Side.BUY, "99.90", 100));
+        orders.cancel(List.of(o));
+        untilNotice(orders, "Cancel accepted");
+        orders.cancel(List.of(o));
+        Thread.sleep(100);
+        untilNotice(orders, "Cancel accepted");
+    }
+
+    @Test
+    void anotherWindowCanCancelAnOrderOnItsWay() throws Exception {
+        try (OrderManager second = desk.manager()) {
+            second.load("TEST", market);
+            until("the account", () -> second.account() != null);
+            CountDownLatch go = holdNextOrder();
+            send(click(Side.BUY, "99.90", 100));
+            await(reached);
+            second.cancelAll(null);
+            go.countDown();
+            untilNotice(second, "Cancel accepted");
+            nothingWorks();
+        }
+    }
+
+    @Test
+    void cancelAllDoesNotStopFlattenFromClosing() throws Exception {
+        hold(100);
+        CountDownLatch go = holdNextOrder();
+        orders.flatten();
+        await(reached);
+        orders.cancelAll(null);
+        go.countDown();
+        fillUntil("flat", () -> held() == 0);
+        untilNotice(orders, "TEST is flat");
     }
 
     // Feed and symbol

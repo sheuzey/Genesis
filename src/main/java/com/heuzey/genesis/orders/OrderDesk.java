@@ -34,8 +34,9 @@ public final class OrderDesk implements AutoCloseable {
      *
      * @param accepted when it was accepted, or null before that
      * @param sender   the window it came from
+     * @param closes   true for the order with which Flatten closes the position
      */
-    record Pending(Order order, String symbol, String replaces, Long accepted, OrderManager sender) {
+    record Pending(Order order, String symbol, String replaces, Long accepted, OrderManager sender, boolean closes) {
     }
 
     /** @param before orders that were there when it was sent, so none of them can be it */
@@ -63,6 +64,14 @@ public final class OrderDesk implements AutoCloseable {
     final AtomicLong changes = new AtomicLong();
     /** Every order accepted here, with the window that sent it. */
     private final Map<String, OrderManager> senders = new ConcurrentHashMap<>();
+    private final Object arrivals = new Object();
+    /** The broker's number for each order sent from here, by the key it had before. Guarded by {@link #arrivals}. */
+    private final Map<String, String> numbers = new HashMap<>();
+    /** Orders to cancel once the broker has answered, with the window that asked. Guarded by {@link #arrivals}. */
+    private final Map<String, OrderManager> unwanted = new HashMap<>();
+    /** When the broker agreed to cancel an order. */
+    private final Map<String, Long> cancelled = new ConcurrentHashMap<>();
+    private final Set<String> cancelledOnArrival = ConcurrentHashMap.newKeySet();
     private final Set<String> refusalsTold = ConcurrentHashMap.newKeySet();
     private final Set<OrderManager> managers = ConcurrentHashMap.newKeySet();
     /** Shares filled per order, as already told. Null until the account was read once: older fills are no news. */
@@ -110,8 +119,71 @@ public final class OrderDesk implements AutoCloseable {
 
     void accept(String key, String id, OrderRequest r, String replaces, OrderManager sender) {
         senders.put(id, sender);
-        pending.put(key, new Pending(OrderManager.order(id, r), r.symbol(), replaces, System.nanoTime(), sender));
+        OrderManager asker;
+        synchronized (arrivals) {
+            numbers.put(key, id);
+            pending.put(key, new Pending(OrderManager.order(id, r), r.symbol(), replaces, System.nanoTime(), sender, false));
+            asker = unwanted.remove(key);
+        }
         changes.incrementAndGet();
+        if (asker != null) {
+            cancelledOnArrival.add(id);
+            asker.cancelNow(id);
+        }
+    }
+
+    /** Forgets an order that does not exist: it was not sent, was turned down, or never arrived. */
+    void drop(String key) {
+        Pending p;
+        OrderManager asker;
+        synchronized (arrivals) {
+            p = pending.remove(key);
+            asker = unwanted.remove(key);
+        }
+        changes.incrementAndGet();
+        // A move that did not happen leaves the old order working.
+        if (asker != null && p != null && p.replaces() != null) {
+            asker.cancelNow(p.replaces());
+        }
+    }
+
+    /**
+     * Cancels an order that had no number yet when it was picked. If the broker still has not answered, this happens
+     * as soon as it does. Only Flatten's closing order is left alone: stopping it would keep the position open.
+     */
+    void cancelOnArrival(String key, OrderManager asker) {
+        String id;
+        synchronized (arrivals) {
+            id = numbers.get(key);
+            if (id == null) {
+                Pending p = pending.get(key);
+                if (p == null || p.closes()) {
+                    return;
+                }
+                unwanted.put(key, asker);
+                // Said before the broker's answer can be handled, so it never replaces the news of the cancel.
+                asker.say("Cancelling as soon as the broker has the order", Tone.INFO);
+                return;
+            }
+        }
+        asker.cancelNow(id);
+    }
+
+    void cancelled(String id) {
+        cancelled.put(id, System.nanoTime());
+    }
+
+    /** True if a second cancel was bound to fail, because the first has only just worked. */
+    boolean justCancelled(String id) {
+        Long at = cancelled.get(id);
+        return at != null && System.nanoTime() - at < 2_000_000_000L;
+    }
+
+    /** True if an order should not be sent any more. */
+    boolean isUnwanted(String key) {
+        synchronized (arrivals) {
+            return unwanted.containsKey(key);
+        }
     }
 
     /**
@@ -177,9 +249,9 @@ public final class OrderDesk implements AutoCloseable {
         return n.stripTrailingZeros().toPlainString();
     }
 
-    /** Says that an order went out, unless the news that it filled was faster. */
+    /** Says that an order went out, unless the news that it filled was faster, or it is being cancelled already. */
     synchronized void tellSent(String id, String text, OrderManager sender) {
-        if (filled == null || !filled.containsKey(id)) {
+        if (!cancelledOnArrival.contains(id) && (filled == null || !filled.containsKey(id))) {
             sender.say(text, Tone.INFO);
         }
     }
@@ -196,7 +268,9 @@ public final class OrderDesk implements AutoCloseable {
                     accept(l.key, id, l.request, l.replaces, l.sender);
                     lost.remove(symbol, l);
                     notFound.remove(symbol);
-                    l.sender.say("The order did arrive", Tone.INFO);
+                    if (!cancelledOnArrival.contains(id)) {
+                        l.sender.say("The order did arrive", Tone.INFO);
+                    }
                     account.refresh();
                 } else if (System.nanoTime() - l.since > timing.giveUpFinding().toNanos() && notFound.add(symbol)) {
                     l.sender.say(symbol + ": the last order cannot be found. Check in thinkorswim that it does not exist", Tone.BAD);

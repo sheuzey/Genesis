@@ -222,7 +222,7 @@ public final class OrderManager implements AutoCloseable {
         if (v != null && desk.notFound.remove(v.symbol)) {
             Lost l = lost.remove(v.symbol);
             if (l != null) {
-                pending.remove(l.key());
+                desk.drop(l.key());
                 log.write("USER CONFIRMED MISSING " + l.request());
             }
             say("", Tone.INFO);
@@ -287,7 +287,7 @@ public final class OrderManager implements AutoCloseable {
     private String expect(View v, Decision d) {
         String key = "new-" + desk.keys.incrementAndGet();
         String replaces = d.intent() instanceof Intent.Move m ? m.orderId() : null;
-        pending.put(key, new Pending(order(key, d.request()), v.symbol, replaces, null, this));
+        pending.put(key, new Pending(order(key, d.request()), v.symbol, replaces, null, this, false));
         changes.incrementAndGet();
         return key;
     }
@@ -299,6 +299,11 @@ public final class OrderManager implements AutoCloseable {
 
     /** Runs on the sender thread, or in Reverse. Returns true if the order was accepted. */
     private boolean send(View v, Decision shown, String key, long clickedAt, boolean reversing) {
+        if (desk.isUnwanted(key)) {
+            desk.drop(key);
+            say("Cancelled before it was sent", Tone.INFO);
+            return false;
+        }
         Decision now = v != view ? Decision.blocked(shown.intent(), "The symbol changed")
                 : rules.decide(shown.intent(), context(v, key, reversing));
         String problem = now.blocked() != null ? now.blocked()
@@ -307,7 +312,7 @@ public final class OrderManager implements AutoCloseable {
             problem = "Too many orders this minute";
         }
         if (problem != null) {
-            drop(key);
+            desk.drop(key);
             say("Not sent: " + problem, Tone.BAD);
             return false;
         }
@@ -340,7 +345,7 @@ public final class OrderManager implements AutoCloseable {
         switch (result) {
             case Accepted a -> desk.accept(key, a.id(), r, replaces, this);
             case Rejected j -> {
-                drop(key);
+                desk.drop(key);
                 say("Rejected: " + j.reason(), Tone.BAD);
             }
             case Unknown u -> {
@@ -352,25 +357,31 @@ public final class OrderManager implements AutoCloseable {
         return result;
     }
 
-    private void drop(String key) {
-        pending.remove(key);
-        changes.incrementAndGet();
-    }
-
     // Cancels
 
+    /** Orders still on their way are cancelled as soon as the broker has them. */
     public void cancel(List<Order> orders) {
         for (Order o : orders) {
-            if (!o.id().startsWith("new-")) {
-                urgent.execute(() -> {
-                    switch (cancelOne(o.id())) {
-                        case Accepted a -> say("Cancel accepted", Tone.INFO);
-                        case Rejected j -> say("Not cancelled: " + j.reason(), Tone.BAD);
-                        case Unknown u -> say("No answer about the cancel. Check the ladder, then try again", Tone.BAD);
-                    }
-                });
+            if (o.id().startsWith("new-")) {
+                desk.cancelOnArrival(o.id(), this);
+            } else {
+                cancelNow(o.id());
             }
         }
+    }
+
+    void cancelNow(String id) {
+        urgent.execute(() -> {
+            switch (cancelOne(id)) {
+                case Accepted a -> say("Cancel accepted", Tone.INFO);
+                case Rejected j -> {
+                    if (!desk.justCancelled(id)) {
+                        say("Not cancelled: " + j.reason(), Tone.BAD);
+                    }
+                }
+                case Unknown u -> say("No answer about the cancel. Check the ladder, then try again", Tone.BAD);
+            }
+        });
     }
 
     /** @param side null for both */
@@ -393,6 +404,9 @@ public final class OrderManager implements AutoCloseable {
             result = new Unknown(e.getClass().getSimpleName());
         }
         log.write("ANSWER " + result);
+        if (result instanceof Accepted) {
+            desk.cancelled(id);
+        }
         account.refresh();
         return result;
     }
@@ -521,7 +535,7 @@ public final class OrderManager implements AutoCloseable {
             }
             say("Closing " + r.shares() + " shares", Tone.INFO);
             String key = "new-" + desk.keys.incrementAndGet();
-            pending.put(key, new Pending(order(key, r), v.symbol, null, null, this));
+            pending.put(key, new Pending(order(key, r), v.symbol, null, null, this, true));
             v.closing = true;
             Result result = transmit(v, r, key, null);
             if (!(result instanceof Accepted accepted)) {

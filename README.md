@@ -92,6 +92,7 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 | Join Bid / Join Ask | Buy limit at the bid / sell limit at the ask |
 | Buy Ask / Sell Bid | Buy limit at the ask / sell limit at the bid |
 | Buy MKT / Sell MKT | Market order. Only in regular hours with `REG` selected. |
+| Cancel buys / Cancel all / Cancel sells | Cancels those orders. One the broker has not confirmed yet is cancelled as soon as it is, or never sent if it was still waiting its turn. |
 | Flatten | Cancels all orders in the symbol, then closes the position |
 | Reverse | Flattens, then opens the same size on the other side |
 

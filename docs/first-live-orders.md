@@ -19,6 +19,7 @@ Start with `./gradlew run`, load a liquid stock priced over $1, set the quantity
 - [ ] Buy limit far below the market: it appears in thinkorswim
 - [ ] Drag it one level: the price changes in thinkorswim, and there is still only one order
 - [ ] Cancel it with the ×
+- [ ] Buy limit far below the market with Auto Send on, and Cancel all right after: nothing stays open in thinkorswim. Then turn Auto Send off again
 - [ ] Buy stop above the market, then cancel it
 - [ ] Buy Ask: it fills, and the position and average price match
 - [ ] Join Ask, then Flatten: the order is cancelled and the position closed
