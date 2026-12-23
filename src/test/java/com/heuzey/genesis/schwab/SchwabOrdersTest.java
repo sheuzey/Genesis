@@ -292,6 +292,20 @@ class SchwabOrdersTest {
     }
 
     @Test
+    void anOrderWithoutAnAnswerIsCancelledWhenItIsFound() throws Exception {
+        schwab.next = Fault.DROPPED_AFTER;
+        send(click(Side.BUY, "99.90", Hours.REG));
+        untilNotice(orders, "No answer");
+        orders.cancelAll(null);
+        untilNotice(orders, "Cancel accepted");
+        until("no orders", () -> orders.working().isEmpty());
+        // Sent once. The cancel may go out twice, if the order was listed just before it was recognized.
+        List<String> methods = schwab.writes.stream().map(w -> w.split(" ")[0]).toList();
+        assertEquals("POST", methods.getFirst(), methods.toString());
+        assertEquals(Set.of("DELETE"), Set.copyOf(methods.subList(1, methods.size())), methods.toString());
+    }
+
+    @Test
     void anOrderThatNeverArrivedBlocksUntilTheUserHasChecked() throws Exception {
         schwab.next = Fault.DROPPED_BEFORE;
         send(click(Side.BUY, "99.90", Hours.REG));

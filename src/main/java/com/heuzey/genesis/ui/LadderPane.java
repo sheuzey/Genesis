@@ -1,60 +1,36 @@
 package com.heuzey.genesis.ui;
 
-import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
-import com.heuzey.genesis.feed.DepthListener.Borrow;
-import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.MarketState;
-import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.ladder.Depth;
 import com.heuzey.genesis.ladder.LadderGrid;
-import com.heuzey.genesis.ladder.Profit;
 import com.heuzey.genesis.orders.Decision;
 import com.heuzey.genesis.orders.Hours;
 import com.heuzey.genesis.orders.Intent;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.orders.OrderRequest;
 import com.heuzey.genesis.orders.Session;
-import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.control.Button;
-import javafx.scene.control.Label;
-import javafx.scene.control.TextField;
-import javafx.scene.control.TextFormatter;
-import javafx.scene.control.ToggleButton;
-import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /** The price ladder for the active symbol, and the controls that go with it. */
 public final class LadderPane extends BorderPane {
 
-    private static final String SHORT = "#d2a8ff";
-    private static final Insets ROW_PADDING = new Insets(6, 14, 4, 14);
-    private static final int QUANTITY_STEP = 200;
-    /** The most the quantity box has room for. */
-    private static final long MOST_SHARES = 999_999;
     private static final long FLASH = 450_000_000L;
 
     /** What the mouse button went down on. */
@@ -70,70 +46,16 @@ public final class LadderPane extends BorderPane {
     private record DragPress(Order order, int row) implements Press {
     }
 
-    /** Something waiting for Send. {@code decision} is null for Flatten and Reverse. */
-    private record Question(String text, Decision decision, Runnable action) {
-    }
-
-    /** The buttons that trade at the current quote, in screen order. A null quote means a market order. */
-    private enum Quick {
-        JOIN_BID("Join Bid", Side.BUY, Intent.Quote.BID, "Buy limit at the bid"),
-        BUY_ASK("Buy Ask", Side.BUY, Intent.Quote.ASK, "Buy limit at the ask"),
-        BUY_MARKET("Buy MKT", Side.BUY, null, "Buy at market, REG only"),
-        SELL_MARKET("Sell MKT", Side.SELL, null, "Sell at market, REG only"),
-        SELL_BID("Sell Bid", Side.SELL, Intent.Quote.BID, "Sell limit at the bid"),
-        JOIN_ASK("Join Ask", Side.SELL, Intent.Quote.ASK, "Sell limit at the ask");
-
-        final String text;
-        final Side side;
-        final Intent.Quote quote;
-        final String help;
-
-        Quick(String text, Side side, Intent.Quote quote, String help) {
-            this.text = text;
-            this.side = side;
-            this.quote = quote;
-            this.help = help;
-        }
-
-        /** Where the order would trade or rest: a market order takes the other side's quote. */
-        boolean atBid() {
-            return quote == null ? side == Side.SELL : quote == Intent.Quote.BID;
-        }
-    }
-
     private final DepthFeed feed;
-    private OrderManager orders;
-    private boolean live;
-    private final Label mode = Look.badge();
+    private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
+    private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::hoursChosen);
+    private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
+    private final OrderTicket ticket;
+    private final MessageBar messageBar;
+    private final PositionStrip positionStrip = new PositionStrip();
     private final LadderCanvas canvas = new LadderCanvas();
     private final LadderGrid grid = new LadderGrid();
     private final Depth depth = new Depth();
-    private final Label status = new Label();
-    private final Label step = new Label();
-    private final Label sessionBadge = Look.badge();
-    private final Label borrowBadge = Look.badge();
-    private final Label restrictedBadge = Look.badge();
-    private final Button zoomIn = new Button("+");
-    private final Button zoomOut = new Button("−");
-    private final Button center = new Button("Center");
-
-    private final TextField quantity = new TextField("100");
-    private final ToggleButton regular = new ToggleButton("REG");
-    private final ToggleButton extended = new ToggleButton("EXT");
-    private final ToggleButton autoSend = new ToggleButton("Auto Send: off");
-    private final Map<Quick, Button> quick = new EnumMap<>(Quick.class);
-    private final Button flatten = new Button("Flatten");
-    private final Button reverse = new Button("Reverse");
-    private final Label message = new Label();
-    private final Button send = new Button("Send");
-    private final Button dismiss = new Button("Don't send");
-    private final Button checked = new Button("It does not exist");
-
-    private final Label shares = new Label();
-    private final Label average = new Label();
-    private final Label open = new Label();
-    private final Label day = new Label();
-    private final Label note = new Label();
     private final LatencyWindow drawTimes = new LatencyWindow(1_000);
 
     private String symbol;
@@ -141,248 +63,82 @@ public final class LadderPane extends BorderPane {
     private long drawnMarket = -1;
     private long drawnOrders = -1;
     private Session session;
-    private long nextStrip;
+    /** When the parts around the ladder are due again. */
+    private long nextRefresh;
     private double wheel;
     private boolean dirty = true;
 
     private int hoverRow = -1;
     private double hoverX = -1;
     private boolean control;
-    /** The order button under the mouse, or null. */
-    private Quick hovered;
     private Press press;
-    private Question question;
-    /** Why the last click did nothing. Shown for a few seconds, or until there is newer news. */
-    private String hint = "";
-    private long hintUntil;
-    private OrderManager.Notice seen;
     private int flashRow = -1;
     private long flashUntil;
-    private long selectorFlashUntil;
+    private long glowUntil;
 
     public LadderPane(SymbolContext context, DepthFeed feed, OrderManager orders) {
         this.feed = feed;
-        this.orders = orders;
-        VBox top = new VBox(titleBar());
+        ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
+        messageBar = new MessageBar(ticket);
+        VBox top = new VBox(titleBar.view());
         if (orders.canTrade()) {
-            top.getChildren().addAll(orderBar(), quickBar(), actionBar(), messageBar());
+            top.getChildren().addAll(orderBar.view(), quickBar.view(), actionBar(), messageBar.view());
         }
         setTop(top);
         setCenter(canvas);
-        setBottom(positionStrip());
-        zoomButtons();
+        setBottom(positionStrip.view());
+        titleBar.mode(orders, false);
+        titleBar.zoom(grid);
         mouse();
+        if (orders.canTrade()) {
+            orderMouse();
+        }
         context.onChange(this::load);
     }
 
-    // Layout
-
-    private FlowBar titleBar() {
-        Label title = new Label("Ladder");
-        title.getStyleClass().add(Styles.TEXT_BOLD);
-        title.setMinWidth(Region.USE_PREF_SIZE);
-        mode();
-        // Always takes up its space, because the ladder must not move when it appears.
-        status.setText("Scrolled");
-        status.setVisible(false);
-        status.getStyleClass().add(Styles.TEXT_MUTED);
-        step.getStyleClass().add(Styles.TEXT_MUTED);
-        step.setMinWidth(Region.USE_PREF_SIZE);
-        Look.small(zoomIn, zoomOut, center);
-        zoomIn.setTooltip(new Tooltip("Zoom in: smaller price steps"));
-        zoomOut.setTooltip(new Tooltip("Zoom out: larger price steps"));
-        zoomIn.setOnAction(e -> zoom(-1));
-        zoomOut.setOnAction(e -> zoom(1));
-        center.setOnAction(e -> center());
-        center.setTooltip(new Tooltip("Center the market price and go back to one-cent rows"));
-        HBox view = new HBox(8, step, zoomOut, zoomIn, center);
-        view.setAlignment(Pos.CENTER_LEFT);
-        return new FlowBar(7, new Insets(8, 14, 8, 14)).left(title, mode, sessionBadge, borrowBadge, restrictedBadge, status).right(view);
-    }
-
-    private void mode() {
-        if (live) {
-            Look.paint(mode, "LIVE ORDERS", Look.LIVE, Look.BRIGHT);
-        } else if (orders.canTrade()) {
-            Look.paint(mode, "SIM ORDERS", Look.AMBER_SHADE, Look.AMBER);
-        } else {
-            Look.paint(mode, "VIEW ONLY", Look.LINE, Look.MUTED);
-        }
-    }
-
-    /** Switches between simulated and real orders. Nothing half done carries over, and Auto Send goes off. */
-    void trade(OrderManager next, boolean real) {
-        orders.unload();
-        orders = next;
-        live = real;
-        autoSend.setSelected(false);
-        press = null;
-        question = null;
-        hint = "";
-        drawnOrders = -1;
-        nextStrip = 0;
-        dirty = true;
-        mode();
-        if (symbol != null) {
-            orders.load(symbol, market);
-        }
-    }
-
-    private FlowBar orderBar() {
-        quantity.setPrefColumnCount(5);
-        quantity.getStyleClass().add(Styles.SMALL);
-        quantity.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().matches("\\d{0,6}") ? c : null));
-        Button up = arrow("▲", QUANTITY_STEP);
-        Button down = arrow("▼", -QUANTITY_STEP);
-        quantity.textProperty().addListener((o, before, now) -> {
-            up.setDisable(quantity() + QUANTITY_STEP > MOST_SHARES);
-            down.setDisable(quantity() == 0);
-            dirty = true;
-        });
-        HBox box = new HBox(2, new Label("Qty "), quantity, new VBox(1, up, down));
-        box.setAlignment(Pos.CENTER_LEFT);
-        FlowBar bar = row().left(box);
-        for (int preset : new int[]{100, 300, 500, 1_000, 2_000}) {
-            Button b = new Button(preset < 1_000 ? String.valueOf(preset) : preset / 1_000 + "k");
-            Look.small(b);
-            b.setOnAction(e -> quantity.setText(String.valueOf(preset)));
-            bar.left(b);
-        }
-        ToggleGroup hours = new ToggleGroup();
-        for (ToggleButton b : List.of(regular, extended)) {
-            b.setToggleGroup(hours);
-            Look.small(b);
-            b.addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
-                // One of the two is always on.
-                if (b.isSelected()) {
-                    e.consume();
-                }
-            });
-        }
-        regular.getStyleClass().add(Styles.LEFT_PILL);
-        extended.getStyleClass().add(Styles.RIGHT_PILL);
-        regular.setTooltip(new Tooltip("Regular hours only"));
-        extended.setTooltip(new Tooltip("Pre-market, regular and after-hours, today"));
-        regular.setSelected(true);
-        hours.selectedToggleProperty().addListener((o, before, now) -> {
-            dirty = true;
-            marketButtons();
-            if (now == extended && question != null && question.decision != null
-                    && question.decision.request().type() == OrderRequest.Type.MARKET) {
-                question = null;
-                hint("Not sent: choose REG for market orders");
-            }
-        });
-        Look.small(autoSend);
-        autoSend.setTooltip(new Tooltip("When off, every order asks first"));
-        autoSend.selectedProperty().addListener((o, before, on) -> {
-            autoSend.setText(on ? "Auto Send: ON" : "Auto Send: off");
-            autoSend.setStyle(on ? "-fx-background-color: #9e6a03; -fx-text-fill: white;" : "");
-        });
-        bar.right(new HBox(regular, extended), autoSend);
-        bar.setStyle("-fx-border-color: " + Look.LINE + " transparent transparent transparent;");
-        return bar;
-    }
-
-    /** One of the two small buttons beside the quantity. It stops at zero, where nothing can be sent. */
-    private Button arrow(String text, int by) {
-        Button b = new Button(text);
-        b.setFocusTraversable(false);
-        b.setStyle("-fx-font-size: 7; -fx-padding: 0; -fx-background-radius: 3; -fx-border-radius: 3;");
-        b.setMinSize(20, 13);
-        b.setPrefSize(20, 13);
-        b.setMaxSize(20, 13);
-        b.setTooltip(new Tooltip((by > 0 ? "Add " : "Take off ") + Math.abs(by) + " shares"));
-        b.setOnAction(e -> quantity.setText(String.valueOf(Math.max(0, quantity() + by))));
-        return b;
-    }
-
-    private EvenBar quickBar() {
-        for (Quick q : Quick.values()) {
-            Button b = new Button(q.text);
-            Look.small(b);
-            b.setStyle("-fx-text-fill: white; -fx-background-color: " + (q.side == Side.BUY ? Look.BUY : Look.SELL) + ";");
-            b.setTooltip(new Tooltip(q.help));
-            b.setMaxWidth(Double.MAX_VALUE);
-            b.setOnAction(e -> trade(q));
-            b.setOnMouseEntered(e -> hover(q));
-            b.setOnMouseExited(e -> hover(null));
-            quick.put(q, b);
-        }
-        return new EvenBar(ROW_PADDING, List.copyOf(quick.values()));
-    }
-
-    private void hover(Quick q) {
-        hovered = q;
-        dirty = true;
-    }
-
     private FlowBar actionBar() {
+        Button flatten = new Button("Flatten");
+        Button reverse = new Button("Reverse");
         Button cancelBuys = new Button("Cancel buys");
         Button cancelAll = new Button("Cancel all");
         Button cancelSells = new Button("Cancel sells");
         Look.small(flatten, reverse, cancelBuys, cancelAll, cancelSells);
         flatten.setTooltip(new Tooltip("Cancel all orders, then close the position"));
         reverse.setTooltip(new Tooltip("Flatten, then open the same size on the other side"));
-        flatten.setOnAction(e -> ask(new Question((live ? "LIVE: " : "") + "Cancel all orders and close the position?", null, orders::flatten), false));
-        reverse.setOnAction(e -> reverse());
-        cancelBuys.setOnAction(e -> orders.cancelAll(Side.BUY));
-        cancelAll.setOnAction(e -> orders.cancelAll(null));
-        cancelSells.setOnAction(e -> orders.cancelAll(Side.SELL));
-        return row().left(flatten, reverse).right(cancelBuys, cancelAll, cancelSells);
+        flatten.setOnAction(e -> ticket.flatten());
+        reverse.setOnAction(e -> ticket.reverse());
+        cancelBuys.setOnAction(e -> orders().cancelAll(Side.BUY));
+        cancelAll.setOnAction(e -> orders().cancelAll(null));
+        cancelSells.setOnAction(e -> orders().cancelAll(Side.SELL));
+        return new FlowBar(6, Look.ROW_PADDING).left(flatten, reverse).right(cancelBuys, cancelAll, cancelSells);
     }
 
-    /** Always there and always the same height, because the ladder must not move when a message appears. */
-    private HBox messageBar() {
-        message.setMinWidth(0);
-        message.setMaxWidth(Double.MAX_VALUE);
-        message.setWrapText(true);
-        HBox.setHgrow(message, Priority.ALWAYS);
-        Look.small(send, dismiss, checked);
-        send.getStyleClass().add(Styles.ACCENT);
-        send.setOnAction(e -> answer(true));
-        dismiss.setOnAction(e -> answer(false));
-        checked.setOnAction(e -> orders.confirmMissing());
-        HBox bar = new HBox(6, message, checked, send, dismiss);
-        bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(ROW_PADDING);
-        // Room for two lines, so a question keeps its price in a narrow ladder.
-        fix(bar, 46);
-        return bar;
+    /** Whoever this ladder trades with now, simulated or real. */
+    private OrderManager orders() {
+        return ticket.orders();
     }
 
-    /** Every part has a fixed size, so its height depends on the width alone and not on what it says. */
-    private FlowBar positionStrip() {
-        note.setWrapText(true);
-        note.setMinWidth(0);
-        note.setPrefWidth(225);
-        note.setMaxWidth(Double.MAX_VALUE);
-        fix(note, 42);
-        FlowBar strip = new FlowBar(12, new Insets(8, 14, 8, 14)).left(cell("POSITION", shares), cell("AVG PRICE", average),
-                cell("OPEN P/L", open), cell("DAY P/L", day)).stretch(note);
-        strip.setStyle("-fx-border-color: " + Look.LINE + " transparent transparent transparent;");
-        return strip;
+    /** Draws everything again in the next frame. */
+    private void refresh() {
+        nextRefresh = 0;
+        dirty = true;
     }
 
-    private static FlowBar row() {
-        return new FlowBar(6, ROW_PADDING);
+    /** Switches between simulated and real orders. Nothing half done carries over, and Auto Send goes off. */
+    void trade(OrderManager next, boolean real) {
+        orders().unload();
+        orderBar.autoSendOff();
+        press = null;
+        drawnOrders = -1;
+        ticket.use(next, real);
+        titleBar.mode(next, real);
+        if (symbol != null) {
+            next.load(symbol, market);
+        }
     }
 
-    private static void fix(Region r, double height) {
-        r.setMinHeight(height);
-        r.setPrefHeight(height);
-        r.setMaxHeight(height);
-    }
-
-    private static VBox cell(String name, Label value) {
-        Label label = new Label(name);
-        label.setStyle("-fx-font-size: 10; -fx-font-weight: bold; " + Look.textFill(Look.MUTED));
-        value.setStyle("-fx-font-family: Menlo; -fx-font-size: 13;");
-        VBox box = new VBox(2, label, value);
-        box.setMinWidth(104);
-        box.setPrefWidth(104);
-        box.setMaxWidth(104);
-        return box;
+    void hint(String text) {
+        ticket.hint(text);
     }
 
     // Symbol and view
@@ -395,14 +151,12 @@ public final class LadderPane extends BorderPane {
         market = new MarketState();
         grid.reset();
         press = null;
-        question = null;
-        nextStrip = 0;
-        dirty = true;
+        ticket.forgetQuestion();
         if (newSymbol == null) {
-            hint = "";
-            orders.unload();
+            ticket.clearHint();
+            orders().unload();
         } else {
-            orders.load(newSymbol, market);
+            orders().load(newSymbol, market);
             feed.subscribe(newSymbol, market);
         }
         // The old one last, so loading the same symbol again keeps its subscription.
@@ -412,24 +166,18 @@ public final class LadderPane extends BorderPane {
     /** For when the window closes. */
     void close() {
         feed.unsubscribe(market);
-        orders.close();
+        orders().close();
     }
 
     String busy() {
-        return orders.busy();
+        return orders().busy();
     }
 
     private void zoom(int by) {
         grid.zoom(by);
         press = null;
-        zoomButtons();
+        titleBar.zoom(grid);
         dirty = true;
-    }
-
-    private void zoomButtons() {
-        zoomIn.setDisable(!grid.canZoom(-1));
-        zoomOut.setDisable(!grid.canZoom(1));
-        step.setText("$" + Px.format(grid.increment()));
     }
 
     /** The Center button. Unlike the automatic centering, it also resets the zoom. */
@@ -439,7 +187,7 @@ public final class LadderPane extends BorderPane {
             press = null;
             grid.resetZoom();
             grid.center(price);
-            zoomButtons();
+            titleBar.zoom(grid);
             dirty = true;
         }
     }
@@ -475,9 +223,9 @@ public final class LadderPane extends BorderPane {
                 dirty = true;
             }
         });
-        if (!orders.canTrade()) {
-            return;
-        }
+    }
+
+    private void orderMouse() {
         canvas.setOnMousePressed(e -> {
             track(e);
             press = isClick(e) ? pressed() : null;
@@ -501,7 +249,7 @@ public final class LadderPane extends BorderPane {
                         dirty = true;
                     } else if (e.getCode() == KeyCode.ESCAPE && e.getEventType() == KeyEvent.KEY_PRESSED) {
                         press = null;
-                        answer(false);
+                        ticket.answer(false);
                     }
                 });
             }
@@ -529,7 +277,7 @@ public final class LadderPane extends BorderPane {
         }
         Side column = canvas.orderColumn(hoverX);
         if (column != null) {
-            List<Order> here = canvas.ordersAt(grid, orders.working(), column, hoverRow);
+            List<Order> here = canvas.ordersAt(grid, orders().working(), column, hoverRow);
             if (here.isEmpty()) {
                 return null;
             }
@@ -537,7 +285,7 @@ public final class LadderPane extends BorderPane {
                 return new ClosePress(column, hoverRow, here);
             }
             if (here.size() > 1) {
-                hint("Several orders share this row. Press x to cancel them all");
+                ticket.hint("Several orders share this row. Press x to cancel them all");
                 return null;
             }
             return new DragPress(here.getFirst(), hoverRow);
@@ -547,7 +295,7 @@ public final class LadderPane extends BorderPane {
             return null;
         }
         long price = grid.priceAt(hoverRow);
-        return new CellPress(side, hoverRow, price, control, orders.decide(click(side, price, control)));
+        return new CellPress(side, hoverRow, price, control, orders().decide(click(side, price, control)));
     }
 
     private void released(Press p) {
@@ -558,7 +306,7 @@ public final class LadderPane extends BorderPane {
                     return;
                 }
                 if (!c.shown.allowed()) {
-                    hint(c.shown.blocked());
+                    ticket.hint(c.shown.blocked());
                     flash(c.row);
                     return;
                 }
@@ -567,41 +315,22 @@ public final class LadderPane extends BorderPane {
             }
             case ClosePress x -> {
                 if (hoverRow == x.row && canvas.orderColumn(hoverX) == x.side && canvas.onClose(hoverX)) {
-                    orders.cancel(x.orders);
+                    orders().cancel(x.orders);
                 }
             }
             case DragPress d -> {
                 if (hoverRow < 0 || hoverRow == d.row) {
                     return;
                 }
-                Decision move = orders.decide(new Intent.Move(d.order.id(), grid.priceAt(hoverRow)));
+                Decision move = orders().decide(new Intent.Move(d.order.id(), grid.priceAt(hoverRow)));
                 if (move.allowed()) {
                     place(move, hoverRow, now);
                 } else {
-                    hint(move.blocked());
+                    ticket.hint(move.blocked());
                     flash(hoverRow);
                 }
             }
         }
-    }
-
-    private Intent click(Side side, long price, boolean marketable) {
-        return new Intent.Click(side, price, quantity(), hours(), marketable);
-    }
-
-    private Hours hours() {
-        return extended.isSelected() ? Hours.EXT : Hours.REG;
-    }
-
-    private long quantity() {
-        return quantity.getText().isEmpty() ? 0 : Long.parseLong(quantity.getText());
-    }
-
-    void hint(String text) {
-        hint = text;
-        hintUntil = System.nanoTime() + 6_000_000_000L;
-        seen = orders.notice();
-        nextStrip = 0;
     }
 
     private void flash(int row) {
@@ -610,37 +339,31 @@ public final class LadderPane extends BorderPane {
         dirty = true;
     }
 
-    // Sending
+    // Orders
 
     private void place(Decision shown, int row, long clickedAt) {
-        Decision now = orders.decide(shown.intent());
-        if (!shown.request().equals(now.request()) || !now.allowed()) {
-            hint(now.allowed() ? "Not sent: the market moved" : "Not sent: " + now.blocked());
+        if (!ticket.place(shown, market.shorting(), clickedAt)) {
             flash(row);
-            return;
-        }
-        String price = shown.request().price() > 0 ? " at " + Px.format(shown.request().price()) : "";
-        String rate = "";
-        if (now.mustConfirm()) {
-            Shorting s = market.shorting();
-            rate = "  Hard to borrow" + (s == null || s.rate() == null ? "" : ", " + s.rate().toPlainString() + "% a year");
-        }
-        Question q = new Question((live ? "LIVE: " : "") + (shown.intent() instanceof Intent.Move ? "Move " : "Send ") + shown.label() + price + "?" + rate, shown, null);
-        if (autoSend.isSelected() && !now.mustConfirm()) {
-            question = null;
-            hint = "";
-            orders.submit(shown, clickedAt);
-        } else {
-            ask(q, true);
         }
     }
 
-    /** What an order button would send at this moment. */
-    private Intent intent(Quick q) {
-        if (q.quote == null) {
-            return new Intent.Market(q.side, quantity(), hours());
+    private void trade(QuickOrder q) {
+        Decision d = orders().decide(intent(q));
+        if (d.allowed()) {
+            ticket.place(d, market.shorting(), System.nanoTime());
+        } else {
+            ticket.hint(d.blocked());
         }
-        return new Intent.AtQuote(q.side, q.quote, quote(q.atBid()), quantity(), hours());
+    }
+
+    private Intent click(Side side, long price, boolean marketable) {
+        return new Intent.Click(side, price, orderBar.quantity(), orderBar.hours(), marketable);
+    }
+
+    /** What an order button would send at this moment. */
+    private Intent intent(QuickOrder q) {
+        return q.quote == null ? new Intent.Market(q.side, orderBar.quantity(), orderBar.hours())
+                : new Intent.AtQuote(q.side, q.quote, quote(q.atBid()), orderBar.quantity(), orderBar.hours());
     }
 
     /** The best bid or ask now, or 0. */
@@ -649,54 +372,17 @@ public final class LadderPane extends BorderPane {
         return top == null ? 0 : bid ? top.bid() : top.ask();
     }
 
-    private void trade(Quick q) {
-        Decision d = orders.decide(intent(q));
-        if (d.allowed()) {
-            place(d, -1, System.nanoTime());
-        } else {
-            hint(d.blocked());
-        }
-    }
-
-    private void reverse() {
-        Decision d = orders.reverseWouldOpen();
-        if (d.allowed()) {
-            ask(new Question((live ? "LIVE: " : "") + "Close the position, then " + d.label() + "?" + (d.mustConfirm() ? "  Hard to borrow" : ""), null, orders::reverse),
-                    d.mustConfirm());
-        } else {
-            hint("Cannot reverse: " + d.blocked());
-        }
-    }
-
-    /** Asks first unless Auto Send is on. */
-    private void ask(Question q, boolean always) {
-        hint = "";
-        if (autoSend.isSelected() && !always) {
-            q.action.run();
-        } else {
-            question = q;
-        }
-        nextStrip = 0;
-    }
-
-    private void answer(boolean yes) {
-        Question q = question;
-        question = null;
-        nextStrip = 0;
+    private void hoursChosen() {
         dirty = true;
-        if (q == null || !yes) {
-            return;
+        allowMarketOrders();
+        if (orderBar.hours() == Hours.EXT) {
+            ticket.extendedHours();
         }
-        if (q.decision == null) {
-            q.action.run();
-            return;
-        }
-        Decision now = orders.decide(q.decision.intent());
-        if (now.allowed() && q.decision.request().equals(now.request())) {
-            orders.submit(q.decision, System.nanoTime());
-        } else {
-            hint("Not sent: " + (now.allowed() ? "the market moved" : now.blocked()));
-        }
+    }
+
+    /** Market orders need regular hours and REG. */
+    private void allowMarketOrders() {
+        quickBar.allowMarketOrders(session == Session.REGULAR && orderBar.hours() == Hours.REG);
     }
 
     // Drawing
@@ -705,7 +391,7 @@ public final class LadderPane extends BorderPane {
     public void frame(long now) {
         // Read the versions first: a change that lands during this frame is then drawn in the next one.
         long marketVersion = market.version();
-        long ordersVersion = orders.version();
+        long ordersVersion = orders().version();
         Top top = market.top();
         boolean fresh = marketVersion != drawnMarket;
 
@@ -713,10 +399,10 @@ public final class LadderPane extends BorderPane {
             grid.resize(canvas.visibleRows());
             dirty = true;
         }
-        session(orders.session());
+        session(orders().session());
         long price = marketPrice(top);
         if (price > 0 && grid.follow(price, canvas.isHover() || press != null, now)) {
-            zoomButtons();
+            titleBar.zoom(grid);
             dirty = true;
         }
         if (flashRow >= 0 && System.nanoTime() > flashUntil) {
@@ -725,11 +411,11 @@ public final class LadderPane extends BorderPane {
         }
         if (dirty || fresh || ordersVersion != drawnOrders) {
             depth.rebuild(market.books(), grid);
-            AccountFeed.Snapshot account = orders.account();
-            canvas.draw(grid, depth, top, orders.working(), account == null ? null : account.position(), session, hoverRow, flashRow,
+            AccountFeed.Snapshot account = orders().account();
+            canvas.draw(grid, depth, top, orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
                     ghost(), press instanceof DragPress d ? d.order.id() : null, message());
             if (ordersVersion != drawnOrders) {
-                nextStrip = 0;
+                nextRefresh = 0;
             }
             drawnMarket = marketVersion;
             drawnOrders = ordersVersion;
@@ -738,11 +424,9 @@ public final class LadderPane extends BorderPane {
                 drawTimes.add(System.nanoTime() - top.arrival().nanos());
             }
         }
-        if (now >= nextStrip) {
-            nextStrip = now + 100_000_000L;
-            badges();
-            strip(top);
-            messages();
+        if (now >= nextRefresh) {
+            nextRefresh = now + 100_000_000L;
+            surroundings(top);
         }
     }
 
@@ -751,27 +435,28 @@ public final class LadderPane extends BorderPane {
      * An order waiting for Send stays on the ladder while the mouse is elsewhere.
      */
     private LadderCanvas.Ghost ghost() {
-        if (!orders.canTrade() || !grid.placed()) {
+        if (!orders().canTrade() || !grid.placed()) {
             return null;
         }
-        if (hovered != null && !quick.get(hovered).isDisabled()) {
-            return ghost(orders.decide(intent(hovered)), quoteRow(hovered.atBid()), quote(hovered.atBid()));
+        QuickOrder hovered = quickBar.hovered();
+        if (hovered != null) {
+            return ghost(orders().decide(intent(hovered)), quoteRow(hovered.atBid()), quote(hovered.atBid()));
         }
         if (hoverRow >= 0) {
             long price = grid.priceAt(hoverRow);
-            if (press instanceof DragPress d) {
-                return ghost(orders.decide(new Intent.Move(d.order.id(), price)), hoverRow, price);
+            if (press instanceof DragPress drag) {
+                return ghost(orders().decide(new Intent.Move(drag.order.id(), price)), hoverRow, price);
             }
             if (press instanceof CellPress c) {
                 return ghost(c.shown, c.row, c.price);
             }
             Side side = canvas.sizeColumn(hoverX);
             if (side != null) {
-                return ghost(orders.decide(click(side, price, control)), hoverRow, price);
+                return ghost(orders().decide(click(side, price, control)), hoverRow, price);
             }
         }
-        if (question != null && question.decision != null) {
-            Decision d = question.decision;
+        Decision d = ticket.waiting();
+        if (d != null) {
             boolean buy = d.request().instruction().side() == Side.BUY;
             long price = d.request().price();
             if (price == 0) {
@@ -822,130 +507,34 @@ public final class LadderPane extends BorderPane {
         boolean wasRegular = session == Session.REGULAR;
         session = now;
         dirty = true;
-        nextStrip = 0;
+        nextRefresh = 0;
         if (first || wasRegular != (now == Session.REGULAR)) {
-            (now == Session.REGULAR ? regular : extended).setSelected(true);
+            orderBar.choose(now == Session.REGULAR ? Hours.REG : Hours.EXT);
             if (!first) {
-                selectorFlashUntil = System.nanoTime() + 3 * FLASH;
+                glowUntil = System.nanoTime() + 3 * FLASH;
             }
         }
     }
 
-    private void badges() {
-        boolean fills = session == Session.REGULAR;
-        Look.paint(sessionBadge, session.label(), fills ? Look.GOOD_SHADE : Look.LINE, fills ? Look.GOOD : session.fills(Hours.EXT) ? "#58a6ff" : Look.WARNING);
-        Shorting s = market.shorting();
-        if (symbol == null || s == null || s.borrow() == Borrow.UNKNOWN) {
-            Look.paint(borrowBadge, symbol == null ? "" : "BORROW ?", Look.LINE, Look.MUTED);
-        } else if (s.borrow() == Borrow.EASY) {
-            Look.paint(borrowBadge, "SHORTABLE", Look.LINE, Look.MUTED);
-        } else if (s.borrow() == Borrow.HARD) {
-            Look.paint(borrowBadge, "HARD TO BORROW" + (s.rate() == null ? "" : " " + s.rate().toPlainString() + "%"), Look.AMBER_SHADE, Look.AMBER);
+    /** Everything around the ladder. */
+    private void surroundings(Top top) {
+        titleBar.session(session);
+        titleBar.shorting(symbol != null, market.shorting());
+        titleBar.scrolled(symbol != null && grid.placed() && !grid.following());
+        orderBar.glow(System.nanoTime() < glowUntil);
+        allowMarketOrders();
+        if (symbol == null) {
+            positionStrip.clear();
         } else {
-            Look.paint(borrowBadge, "NO SHORTING", Look.BAD_SHADE, Look.BAD);
+            positionStrip.show(orders(), top);
         }
-        Look.paint(restrictedBadge, s != null && Boolean.TRUE.equals(s.restricted()) ? "SSR" : "", Look.BAD_SHADE, Look.BAD);
-        String glow = System.nanoTime() < selectorFlashUntil ? "-fx-border-color: " + Look.AMBER + "; -fx-border-width: 2;" : "";
-        regular.setStyle(glow);
-        extended.setStyle(glow);
-        marketButtons();
-    }
-
-    /** Market orders need regular hours and REG. */
-    private void marketButtons() {
-        if (!quick.isEmpty()) {
-            boolean off = session != Session.REGULAR || hours() != Hours.REG;
-            quick.get(Quick.BUY_MARKET).setDisable(off);
-            quick.get(Quick.SELL_MARKET).setDisable(off);
-        }
-    }
-
-    private void messages() {
-        if (System.nanoTime() > hintUntil || orders.notice() != seen) {
-            hint = "";
-        }
-        boolean asking = question != null;
-        for (Button b : List.of(send, dismiss)) {
-            b.setVisible(asking);
-            b.setManaged(asking);
-        }
-        boolean check = !asking && orders.needsCheck();
-        checked.setVisible(check);
-        checked.setManaged(check);
-        String text;
-        String color = Look.TEXT;
-        if (asking) {
-            text = question.text;
-            color = Look.BRIGHT;
-        } else if (!hint.isEmpty()) {
-            text = hint;
-            color = Look.WARNING;
-        } else {
-            OrderManager.Notice n = orders.notice();
-            text = n.text();
-            color = switch (n.tone()) {
-                case INFO -> Look.TEXT;
-                case GOOD -> Look.GOOD;
-                case BAD -> Look.BAD;
-            };
-        }
-        message.setText(text);
-        message.setStyle(Look.textFill(color) + "-fx-font-size: 12;" + (asking ? "-fx-font-weight: bold;" : ""));
-    }
-
-    private void strip(Top top) {
-        status.setVisible(symbol != null && grid.placed() && !grid.following());
-        AccountFeed.Snapshot snapshot = orders.account();
-        if (symbol == null || snapshot == null) {
-            for (Label l : List.of(shares, average, open, day)) {
-                show(l, "–", Look.TEXT);
-            }
-            note(symbol == null ? "" : "Position unknown: " + orders.accountUnknown(), Look.MUTED);
-            return;
-        }
-        AccountFeed.Position p = snapshot.position();
-        int side = p.shares().signum();
-        show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + number(p.shares()), side < 0 ? SHORT : Look.TEXT);
-        show(average, side == 0 ? "–" : Px.format(Px.of(p.averagePrice())), Look.TEXT);
-        money(open, side == 0 || top == null || top.last() == 0 ? null : Profit.open(p, top.last()));
-        money(day, p.dayGain());
-        List<String> warnings = orders.warnings();
-        long unpriced = snapshot.orders().stream().filter(o -> o.price() <= 0).count();
-        if (!warnings.isEmpty()) {
-            note(String.join("\n", warnings), Look.WARNING);
-        } else {
-            note(unpriced == 0 ? "" : unpriced + " working without a price", Look.MUTED);
-        }
-    }
-
-    private void note(String text, String color) {
-        note.setText(text);
-        note.setStyle(Look.textFill(color) + "-fx-font-size: 11;" + (color.equals(Look.WARNING) ? "-fx-font-weight: bold;" : ""));
-    }
-
-    private static void money(Label label, BigDecimal value) {
-        if (value == null) {
-            show(label, "–", Look.TEXT);
-            return;
-        }
-        BigDecimal cents = value.setScale(2, RoundingMode.HALF_UP);
-        show(label, String.format(Locale.US, "%+,.2f", cents), cents.signum() > 0 ? Look.GOOD : cents.signum() < 0 ? Look.BAD : Look.TEXT);
-    }
-
-    private static String number(BigDecimal n) {
-        BigDecimal s = n.stripTrailingZeros();
-        return String.format(Locale.US, "%,." + Math.max(0, s.scale()) + "f", s);
-    }
-
-    private static void show(Label label, String text, String color) {
-        label.setText(text);
-        label.setStyle("-fx-font-family: Menlo; -fx-font-size: 13; " + Look.textFill(color));
+        messageBar.refresh();
     }
 
     /** Extra lines for the timing box. */
     public String timings() {
         String text = String.format(Locale.US, "%nladder drawn        p50 %5.1f  p99 %5.1f ms", drawTimes.percentile(50), drawTimes.percentile(99));
-        return orders.clickToSent() < 0 ? text : text + String.format(Locale.US, "%nlast order  click to sent %.2f  answer %.0f ms",
-                orders.clickToSent() / 1e6, orders.roundTrip() / 1e6);
+        return orders().clickToSent() < 0 ? text : text + String.format(Locale.US, "%nlast order  click to sent %.2f  answer %.0f ms",
+                orders().clickToSent() / 1e6, orders().roundTrip() / 1e6);
     }
 }

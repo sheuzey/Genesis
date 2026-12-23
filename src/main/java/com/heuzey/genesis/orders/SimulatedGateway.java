@@ -76,6 +76,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private Boolean loseNext;
     private String rejectNext;
     private Runnable beforeNextCancel;
+    private Runnable beforeNextOrder;
 
     /**
      * @param delay        how long each request takes
@@ -157,6 +158,10 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         beforeNextCancel = action;
     }
 
+    synchronized void beforeNextOrder(Runnable action) {
+        beforeNextOrder = action;
+    }
+
     @Override
     public Result place(OrderRequest request) {
         return take(null, request);
@@ -169,6 +174,14 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
 
     private Result take(String replaced, OrderRequest r) {
         pause();
+        Runnable before;
+        synchronized (this) {
+            before = beforeNextOrder;
+            beforeNextOrder = null;
+        }
+        if (before != null) {
+            before.run();
+        }
         Result result;
         synchronized (this) {
             if (loseNext != null && !loseNext) {
