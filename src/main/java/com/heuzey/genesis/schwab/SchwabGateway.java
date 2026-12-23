@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 
 /**
  * Sends real orders to Schwab. This is the only class that can. The app makes one only after the user
- * has typed LIVE in the running window.
+ * has clicked Go live in the running window.
  *
  * <p>Each call sends one request, once. Without a clear answer the result is {@link Unknown}, never a second try.
  */

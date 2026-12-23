@@ -23,7 +23,7 @@ public final class LadderWindows {
      * What the windows share.
      *
      * @param orders       simulated orders, or none for view-only use
-     * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after LIVE was typed
+     * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
      * @param loginExpires when the Schwab login ends, or null like connect
      * @param onLoad       runs whenever a window loads a symbol
      */

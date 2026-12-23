@@ -12,7 +12,7 @@ A checklist for trying real orders by hand, with 1 share. Keep thinkorswim open 
 
 ## Regular hours
 
-Start with `./gradlew run`, load a liquid stock priced over $1, set the quantity to 1, choose **Go live…** and type `LIVE`. Leave Auto Send off.
+Start with `./gradlew run`, load a liquid stock priced over $1, set the quantity to 1, and click **Go live**, which switches at once. Leave Auto Send off.
 
 - [ ] Buy limit far below the market: it appears in thinkorswim
 - [ ] Drag it one level: the price changes in thinkorswim, and there is still only one order
