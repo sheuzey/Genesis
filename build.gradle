@@ -31,7 +31,11 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
 }
 
-def jvmFlags = ['--enable-native-access=javafx.graphics,com.heuzey.genesis']
+// ZGC never stops the ladder for a noticeable time. By itself it lets memory fill up before it cleans, so it gets
+// a size to aim for. It goes past that on a busy day, up to the high limit. Too small a target costs processor time.
+def jvmFlags = ['--enable-native-access=javafx.graphics,com.heuzey.genesis',
+                '-XX:+UseZGC', '-Xms32m', '-XX:SoftMaxHeapSize=256m', '-Xmx2g', '-XX:ZUncommitDelay=30',
+                '-XX:+UseCompactObjectHeaders']
 
 application {
     mainModule = 'com.heuzey.genesis'

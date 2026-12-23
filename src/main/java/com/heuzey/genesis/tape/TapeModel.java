@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -16,8 +17,8 @@ import java.util.Set;
  */
 public final class TapeModel {
 
-    private record Key(String exchange, long id) {
-    }
+    /** Prices and sizes repeat a lot. This many different ones are shared between trades. */
+    private static final int SHARED = 4096;
 
     private static final LocalTime REGULAR_OPEN = LocalTime.of(9, 30);
     private static final LocalTime REGULAR_CLOSE = LocalTime.of(16, 0);
@@ -25,7 +26,7 @@ public final class TapeModel {
     private static final Set<String> CLOSING_PRINTS = Set.of("6", "9", "M");
 
     private final RowRing rows = new RowRing();
-    private final Map<Key, TapeRow> byId = new HashMap<>();
+    private final Map<BigDecimal, BigDecimal> shared = new HashMap<>();
     /** The rows that pass the filter. Empty while there is no filter. */
     private final RowRing shown = new RowRing();
     private BigDecimal minimumSize = BigDecimal.ZERO;
@@ -41,13 +42,13 @@ public final class TapeModel {
     public void apply(FeedEvent event) {
         switch (event) {
             case FeedEvent.Quote q -> {
-                bid = q.bid();
-                ask = q.ask();
+                bid = share(q.bid());
+                ask = share(q.ask());
             }
             case FeedEvent.Trade t -> trade(t);
             case FeedEvent.Correction c -> correct(c);
             case FeedEvent.Cancel c -> {
-                TapeRow row = byId.get(new Key(c.exchange(), c.id()));
+                TapeRow row = find(c.exchange(), c.id());
                 if (row == null) {
                     unmatched++;
                 } else {
@@ -58,26 +59,50 @@ public final class TapeModel {
         }
     }
 
+    private BigDecimal share(BigDecimal n) {
+        if (n == null) {
+            return null;
+        }
+        if (shared.size() >= SHARED) {
+            shared.clear();
+        }
+        BigDecimal known = shared.putIfAbsent(n, n);
+        return known == null ? n : known;
+    }
+
+    /**
+     * The newest trade with this id, or null. It looks through them all, which takes about a millisecond.
+     * Corrections and cancels are rare, and an index of every id would take as much memory as the trades.
+     */
+    private TapeRow find(String exchange, long id) {
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            TapeRow row = rows.get(i);
+            if (row.id == id && !row.isGap() && Objects.equals(row.exchange, exchange)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
     private void trade(FeedEvent.Trade t) {
-        TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange(), t.id(), t.price(), t.size(), bid, ask);
+        TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange() == null ? null : t.exchange().intern(), t.id(),
+                share(t.price()), share(t.size()), bid, ask);
         row.side = side(row);
         row.extended = isExtended(t.time(), t.conditions());
-        byId.put(new Key(t.exchange(), t.id()), row);
         trades++;
         append(row);
     }
 
     private void correct(FeedEvent.Correction c) {
-        TapeRow row = byId.remove(new Key(c.exchange(), c.originalId()));
+        TapeRow row = find(c.exchange(), c.originalId());
         if (row == null) {
             unmatched++;
             return;
         }
-        byId.put(new Key(c.exchange(), c.newId()), row);
         boolean before = passes(row);
         row.id = c.newId();
-        row.price = c.price();
-        row.size = c.size();
+        row.price = share(c.price());
+        row.size = share(c.size());
         row.side = side(row);
         row.extended = isExtended(row.time(), c.conditions());
         row.corrected = true;
@@ -162,13 +187,13 @@ public final class TapeModel {
      */
     public int forgetBefore(Instant cutoff) {
         int before = size();
-        while (rows.size() > 0 && rows.get(0).received.isBefore(cutoff)) {
+        long limit = TapeRow.nanos(cutoff);
+        while (rows.size() > 0 && rows.get(0).receivedBefore(limit)) {
             TapeRow row = rows.removeOldest();
             if (shown.size() > 0 && shown.get(0) == row) {
                 shown.removeOldest();
             }
             if (!row.isGap()) {
-                byId.remove(new Key(row.exchange(), row.id), row);
                 forgotten++;
             }
         }
@@ -192,10 +217,6 @@ public final class TapeModel {
     /** Trades still in memory, filtered or not. */
     public long kept() {
         return trades - forgotten;
-    }
-
-    int trackedIds() {
-        return byId.size();
     }
 
     /** Corrections and cancels for trades that are not in memory: forgotten, or from before this symbol was loaded. */
