@@ -54,7 +54,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 
 Windows share one connection per provider and one account reader, because Schwab allows one stream per user. Never open a second one.
 
-Orders are simulated at every launch and in every new window, and `windows.json` never stores which windows were live. Real ones start only when Steve types LIVE in the window (`ModeSwitch`), on the iex and sip feeds. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
+Orders are simulated at every launch and in every new window, and `windows.json` never stores which windows were live. Real ones start only when Steve clicks Go live in the window (`ModeSwitch`), on the iex and sip feeds. One click is enough and it asks nothing further, as he wants it. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 

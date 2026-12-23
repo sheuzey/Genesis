@@ -52,7 +52,7 @@ import java.util.function.Supplier;
  * test for Alpaca's test stream, or replay for a made-up market. {@code --debug} opens the timing box,
  * which Cmd+D also toggles. It never shows on the real feeds.
  *
- * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones by typing LIVE in
+ * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones with the Go live button in
  * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry. {@code --time=08:30} sets the replay's
  * starting time in New York, to try the other sessions.
  */

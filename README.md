@@ -26,7 +26,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Your average price highlighted in yellow, and your profit or loss at every price
 - A preview of each order before you send it, with the profit or loss if it fills
 
-**Orders** (simulated, or real after typing `LIVE`)
+**Orders** (simulated, or real after clicking **Go live**)
 - Click the ladder to place limits and stops, drag an order to move it, click its × to cancel it
 - One-click buttons for the bid, the ask and market orders
 - Flatten and Reverse
@@ -115,7 +115,7 @@ Keys and logins are kept only in the macOS Keychain, never in this repository. T
 
 ### Real orders
 
-Choose **Go live…** at the top right, type `LIVE` and press Return. That window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on the live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
+Click **Go live** at the top right. There is no further question: that window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on the live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
 
 - An order that gets no clear answer is never sent again. Genesis looks for it, and blocks new orders in that symbol until it is found or you confirm that it does not exist.
 - Orders placed in thinkorswim appear on the ladder too. Good-till-cancelled and linked orders can be cancelled but not dragged, because Genesis would turn them into plain day orders.
