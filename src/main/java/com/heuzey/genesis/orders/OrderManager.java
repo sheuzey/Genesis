@@ -10,6 +10,8 @@ import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.ladder.AccountState;
 import com.heuzey.genesis.ladder.MarketState;
+import com.heuzey.genesis.orders.OrderDesk.Lost;
+import com.heuzey.genesis.orders.OrderDesk.Pending;
 import com.heuzey.genesis.orders.OrderGateway.Accepted;
 import com.heuzey.genesis.orders.OrderGateway.Rejected;
 import com.heuzey.genesis.orders.OrderGateway.Result;
@@ -24,16 +26,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Sends orders and keeps track of them. Every new order passes {@link OrderRules} twice: when it is
+ * Sends the orders of one window and follows its symbol. What windows must share is in {@link OrderDesk}. Every new order passes {@link OrderRules} twice: when it is
  * shown, and again just before it is sent. Public methods return at once and may be used on the UI thread.
  */
 public final class OrderManager implements AutoCloseable {
@@ -63,6 +61,7 @@ public final class OrderManager implements AutoCloseable {
         final String symbol;
         final MarketState market;
         final AccountState account = new AccountState();
+        AccountFeed.Listener listener;
         /** A closing order is out, and flat has not been confirmed. */
         volatile boolean closing;
 
@@ -72,17 +71,7 @@ public final class OrderManager implements AutoCloseable {
         }
     }
 
-    /**
-     * An order the account list may not show yet.
-     *
-     * @param accepted when it was accepted, or null before that
-     */
-    private record Pending(Order order, String symbol, String replaces, Long accepted) {
-    }
-
-    private record Lost(String key, OrderRequest request, Instant sentAt, long since, String replaces, Set<String> before) {
-    }
-
+    private final OrderDesk desk;
     private final OrderGateway gateway;
     private final AccountFeed account;
     private final OrderRules rules;
@@ -90,45 +79,37 @@ public final class OrderManager implements AutoCloseable {
     private final OrderLog log;
     private final Timing timing;
     private final String disabled;
-    private final RateLimiter limiter = new RateLimiter(120, 20);
-    private final ExecutorService sender = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("orders").factory());
-    /** For cancels and Flatten, so they never wait behind a slow order. */
-    private final ExecutorService urgent = Executors.newVirtualThreadPerTaskExecutor();
-    private final ScheduledExecutorService finder = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("order-finder").factory());
-    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
-    private final Map<String, Lost> lost = new ConcurrentHashMap<>();
-    private final Set<String> notFound = ConcurrentHashMap.newKeySet();
-    private final Set<String> knownIds = ConcurrentHashMap.newKeySet();
-    private final Set<String> refusalsTold = ConcurrentHashMap.newKeySet();
-    private final AtomicLong keys = new AtomicLong();
-    private final AtomicBoolean closingOut = new AtomicBoolean();
-    private final AtomicLong changes = new AtomicLong();
+    private final RateLimiter limiter;
+    private final ExecutorService urgent;
+    private final Map<String, Pending> pending;
+    private final Map<String, Lost> lost;
+    private final AtomicLong changes;
     private volatile View view;
     private volatile Notice notice = new Notice("", Tone.INFO);
     private volatile long clickToSent = -1;
     private volatile long roundTrip = -1;
 
-    /** @param disabled why this session cannot trade at all, or null if it can */
-    public OrderManager(OrderGateway gateway, AccountFeed account, OrderRules rules, SessionClock clock, OrderLog log,
-                        Timing timing, String disabled) {
-        this.gateway = gateway;
-        this.account = account;
-        this.rules = rules;
-        this.clock = clock;
-        this.log = log;
-        this.timing = timing;
-        this.disabled = disabled;
-        long every = Math.max(20, Math.min(1_000, timing.giveUpFinding.toMillis() / 8));
-        finder.scheduleWithFixedDelay(this::findLost, every, every, TimeUnit.MILLISECONDS);
+    OrderManager(OrderDesk desk) {
+        this.desk = desk;
+        this.gateway = desk.gateway;
+        this.account = desk.account;
+        this.rules = desk.rules;
+        this.clock = desk.clock;
+        this.log = desk.log;
+        this.timing = desk.timing;
+        this.disabled = desk.disabled;
+        this.limiter = desk.limiter;
+        this.urgent = desk.urgent;
+        this.pending = desk.pending;
+        this.lost = desk.lost;
+        this.changes = desk.changes;
     }
 
     /** Switches to a symbol. Orders stay blocked until its own quote and order list have arrived. */
     public void load(String symbol, MarketState market) {
+        View old = view;
         View v = new View(symbol, market);
-        view = v;
-        say("", Tone.INFO);
-        account.follow(symbol, new AccountFeed.Listener() {
+        v.listener = new AccountFeed.Listener() {
             @Override
             public void onSnapshot(Snapshot snapshot) {
                 take(v, snapshot);
@@ -139,18 +120,19 @@ public final class OrderManager implements AutoCloseable {
                 v.account.onUnknown(reason);
                 changes.incrementAndGet();
             }
-        });
+        };
+        view = v;
+        say("", Tone.INFO);
+        account.follow(symbol, v.listener);
+        if (old != null) {
+            account.unfollow(old.listener);
+        }
     }
 
     private void take(View v, Snapshot s) {
         v.account.onSnapshot(s);
-        pending.values().removeIf(p -> p.symbol.equals(s.symbol()) && listed(p, s));
-        s.refused().forEach((id, reason) -> {
-            if (knownIds.contains(id) && refusalsTold.add(id)) {
-                log.write("REFUSED LATER " + id + " " + reason);
-                say("Rejected: " + reason, Tone.BAD);
-            }
-        });
+        pending.values().removeIf(p -> p.symbol().equals(s.symbol()) && listed(p, s));
+        desk.tellRefusals(s.refused());
         if (v.closing && s.position().shares().signum() == 0) {
             v.closing = false;
             say(v.symbol + " is flat", Tone.GOOD);
@@ -160,24 +142,28 @@ public final class OrderManager implements AutoCloseable {
 
     /** Whether the account list accounts for an order, so it need not be tracked here any more. */
     private static boolean listed(Pending p, Snapshot s) {
-        return p.accepted != null && s != null && s.asOf() > p.accepted
-                && (s.listed().contains(p.order.id()) || s.asOf() - p.accepted > LISTED_WITHIN);
+        return p.accepted() != null && s != null && s.asOf() > p.accepted()
+                && (s.listed().contains(p.order().id()) || s.asOf() - p.accepted() > LISTED_WITHIN);
     }
 
     /** Stops following the symbol, and drops clicks that were not sent yet. Orders at the broker stay there. */
     public void unload() {
+        View old = view;
         view = null;
-        account.unfollow();
+        if (old != null) {
+            account.unfollow(old.listener);
+        }
         changes.incrementAndGet();
     }
 
     /** Why this is no moment to look away, or null. */
     public String busy() {
-        if (closingOut.get()) {
+        View v = view;
+        if (v != null && desk.closing.contains(v.symbol)) {
             return "Still closing the position";
         }
-        return pending.values().stream().filter(p -> p.accepted == null).findFirst()
-                .map(p -> "Still waiting to hear about an order for " + p.symbol).orElse(null);
+        return pending.values().stream().filter(p -> p.sender() == this && p.accepted() == null).findFirst()
+                .map(p -> "Still waiting to hear about an order for " + p.symbol()).orElse(null);
     }
 
     // What the screen shows
@@ -218,17 +204,17 @@ public final class OrderManager implements AutoCloseable {
     /** True if an order got no answer, and could not be found either. The user has to check. */
     public boolean needsCheck() {
         View v = view;
-        return v != null && notFound.contains(v.symbol);
+        return v != null && desk.notFound.contains(v.symbol);
     }
 
     /** The user has checked by hand that the missing order does not exist. */
     public void confirmMissing() {
         View v = view;
-        if (v != null && notFound.remove(v.symbol)) {
+        if (v != null && desk.notFound.remove(v.symbol)) {
             Lost l = lost.remove(v.symbol);
             if (l != null) {
-                pending.remove(l.key);
-                log.write("USER CONFIRMED MISSING " + l.request);
+                pending.remove(l.key());
+                log.write("USER CONFIRMED MISSING " + l.request());
             }
             say("", Tone.INFO);
             account.refresh();
@@ -285,19 +271,19 @@ public final class OrderManager implements AutoCloseable {
             return;
         }
         String key = expect(v, shown);
-        sender.execute(() -> send(v, shown, key, clickedAt, false));
+        desk.queue(v.symbol).execute(() -> send(v, shown, key, clickedAt, false));
     }
 
     /** Counts an order from the moment it is asked for, so a second click cannot overlook the first. */
     private String expect(View v, Decision d) {
-        String key = "new-" + keys.incrementAndGet();
+        String key = "new-" + desk.keys.incrementAndGet();
         String replaces = d.intent() instanceof Intent.Move m ? m.orderId() : null;
-        pending.put(key, new Pending(order(key, d.request()), v.symbol, replaces, null));
+        pending.put(key, new Pending(order(key, d.request()), v.symbol, replaces, null, this));
         changes.incrementAndGet();
         return key;
     }
 
-    private static Order order(String id, OrderRequest r) {
+    static Order order(String id, OrderRequest r) {
         return new Order(id, r.instruction().side(), r.instruction().name(), r.type().label(), r.price(),
                 BigDecimal.valueOf(r.shares()), r.hours() == Hours.EXT, false);
     }
@@ -343,13 +329,13 @@ public final class OrderManager implements AutoCloseable {
         roundTrip = System.nanoTime() - start;
         log.write("ANSWER " + result);
         switch (result) {
-            case Accepted a -> accept(key, a.id(), r, v.symbol, replaces);
+            case Accepted a -> desk.accept(key, a.id(), r, replaces, this);
             case Rejected j -> {
                 drop(key);
                 say("Rejected: " + j.reason(), Tone.BAD);
             }
             case Unknown u -> {
-                lost.put(v.symbol, new Lost(key, r, sentAt, System.nanoTime(), replaces, last == null ? Set.of() : last.listed()));
+                lost.put(v.symbol, new Lost(key, r, sentAt, System.nanoTime(), replaces, last == null ? Set.of() : last.listed(), this));
                 say("No answer about the last order. Checking whether it arrived", Tone.BAD);
             }
         }
@@ -357,39 +343,9 @@ public final class OrderManager implements AutoCloseable {
         return result;
     }
 
-    private void accept(String key, String id, OrderRequest r, String symbol, String replaces) {
-        knownIds.add(id);
-        pending.put(key, new Pending(order(id, r), symbol, replaces, System.nanoTime()));
-        changes.incrementAndGet();
-    }
-
     private void drop(String key) {
         pending.remove(key);
         changes.incrementAndGet();
-    }
-
-    /** Looks for orders that got no answer. It only ever reads. */
-    private void findLost() {
-        lost.forEach((symbol, l) -> {
-            try {
-                // Orders that were there before this one was sent cannot be it.
-                Set<String> others = new HashSet<>(l.before);
-                others.addAll(knownIds);
-                String id = gateway.find(l.request, l.sentAt, others).orElse(null);
-                if (id != null) {
-                    log.write("FOUND " + id + " " + l.request);
-                    accept(l.key, id, l.request, symbol, l.replaces);
-                    lost.remove(symbol, l);
-                    notFound.remove(symbol);
-                    say("The order did arrive", Tone.INFO);
-                    account.refresh();
-                } else if (System.nanoTime() - l.since > timing.giveUpFinding.toNanos() && notFound.add(symbol)) {
-                    say(symbol + ": the last order cannot be found. Check in thinkorswim that it does not exist", Tone.BAD);
-                }
-            } catch (Exception e) {
-                // Not known yet, so the symbol stays blocked and this runs again.
-            }
-        });
     }
 
     // Cancels
@@ -469,7 +425,7 @@ public final class OrderManager implements AutoCloseable {
         if (v == null || disabled != null) {
             return;
         }
-        if (!closingOut.compareAndSet(false, true)) {
+        if (!desk.closing.add(v.symbol)) {
             return;
         }
         changes.incrementAndGet();
@@ -484,7 +440,7 @@ public final class OrderManager implements AutoCloseable {
             } catch (Exception e) {
                 say((reverse ? "Reverse" : "Flatten") + " stopped: could not read the account. Check thinkorswim", Tone.BAD);
             } finally {
-                closingOut.set(false);
+                desk.closing.remove(v.symbol);
                 changes.incrementAndGet();
             }
         });
@@ -493,7 +449,7 @@ public final class OrderManager implements AutoCloseable {
     /** Returns what went wrong, or null. */
     private String closeOut(View v, boolean reverse) throws Exception {
         // Orders already on their way must land first, or they could fill after the position was read.
-        sender.submit(() -> {
+        desk.queue(v.symbol).submit(() -> {
         }).get(30, TimeUnit.SECONDS);
         if (lost.containsKey(v.symbol)) {
             return "Cannot close yet: an order got no answer, and might still fill";
@@ -555,8 +511,8 @@ public final class OrderManager implements AutoCloseable {
                 return "Orders are cancelled, but the position is still open. Too many requests this minute";
             }
             say("Closing " + r.shares() + " shares", Tone.INFO);
-            String key = "new-" + keys.incrementAndGet();
-            pending.put(key, new Pending(order(key, r), v.symbol, null, null));
+            String key = "new-" + desk.keys.incrementAndGet();
+            pending.put(key, new Pending(order(key, r), v.symbol, null, null, this));
             v.closing = true;
             Result result = transmit(v, r, key, null);
             if (!(result instanceof Accepted accepted)) {
@@ -623,7 +579,7 @@ public final class OrderManager implements AutoCloseable {
         if (disabled != null) {
             return disabled;
         }
-        if (closingOut.get() && !closing) {
+        if (desk.closing.contains(v.symbol) && !closing) {
             return "Closing the position";
         }
         if (lost.containsKey(v.symbol)) {
@@ -644,13 +600,13 @@ public final class OrderManager implements AutoCloseable {
         Set<String> skip = new HashSet<>();
         List<Order> onTheWay = new ArrayList<>();
         pending.forEach((key, p) -> {
-            if (key.equals(without) || listed(p, s) || !p.symbol.equals(v.symbol)) {
+            if (key.equals(without) || listed(p, s) || !p.symbol().equals(v.symbol)) {
                 return;
             }
-            onTheWay.add(p.order);
-            skip.add(p.order.id());
-            if (p.replaces != null) {
-                skip.add(p.replaces);
+            onTheWay.add(p.order());
+            skip.add(p.order().id());
+            if (p.replaces() != null) {
+                skip.add(p.replaces());
             }
         });
         if (s != null) {
@@ -660,15 +616,14 @@ public final class OrderManager implements AutoCloseable {
         return result;
     }
 
-    private void say(String text, Tone tone) {
+    void say(String text, Tone tone) {
         notice = new Notice(text, tone);
         changes.incrementAndGet();
     }
 
+    /** For when the window closes. A Flatten under way still finishes. */
     @Override
     public void close() {
-        finder.shutdownNow();
-        sender.shutdown();
-        urgent.shutdown();
+        unload();
     }
 }

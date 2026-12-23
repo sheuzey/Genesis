@@ -47,14 +47,15 @@ public interface AccountFeed extends AutoCloseable {
         void onUnknown(String reason);
     }
 
+    /** Each listener follows one symbol. */
     void follow(String symbol, Listener listener);
 
-    void unfollow();
+    void unfollow(Listener listener);
 
     /** Reads now, and blocks until done. Orders are read before the position. */
     Snapshot read(String symbol) throws Exception;
 
-    /** Reads the followed symbol again soon. Does not block for long. */
+    /** Reads for every listener again soon. Does not block for long. */
     void refresh();
 
     @Override
@@ -68,7 +69,7 @@ public interface AccountFeed extends AutoCloseable {
             }
 
             @Override
-            public void unfollow() {
+            public void unfollow(Listener listener) {
             }
 
             @Override

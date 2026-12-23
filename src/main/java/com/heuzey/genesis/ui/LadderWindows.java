@@ -1,0 +1,138 @@
+package com.heuzey.genesis.ui;
+
+import com.heuzey.genesis.feed.DepthFeed;
+import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.orders.OrderDesk;
+import com.heuzey.genesis.ui.SavedWindows.Saved;
+import javafx.animation.AnimationTimer;
+import javafx.application.Platform;
+import javafx.geometry.Rectangle2D;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.function.Supplier;
+
+/** Every open window. It draws them all from one timer, and reopens the same ones at the next launch. */
+public final class LadderWindows {
+
+    /**
+     * What the windows share.
+     *
+     * @param orders       simulated orders, or none for view-only use
+     * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after LIVE was typed
+     * @param loginExpires when the Schwab login ends, or null like connect
+     * @param onLoad       runs whenever a window loads a symbol
+     */
+    public record Services(TradeFeed trades, DepthFeed depth, OrderDesk orders, Supplier<OrderDesk> connect,
+                           Callable<Instant> loginExpires, Runnable onLoad, boolean debug) {
+    }
+
+    private static final double STEP = 30;
+    private static final long SAVE_EVERY = 1_000_000_000L;
+
+    private final Services services;
+    private final SavedWindows store;
+    /** Back to front. */
+    private final List<LadderWindow> windows = new ArrayList<>();
+    private List<Saved> saved = List.of();
+    private long nextSave;
+    /** True from a window closing until the closing has settled. */
+    private boolean settling;
+    private final AnimationTimer frames = new AnimationTimer() {
+        @Override
+        public void handle(long now) {
+            for (LadderWindow w : List.copyOf(windows)) {
+                w.frame(now);
+            }
+            if (now >= nextSave) {
+                nextSave = now + SAVE_EVERY;
+                save();
+            }
+        }
+    };
+
+    public LadderWindows(Services services, SavedWindows store) {
+        this.services = services;
+        this.store = store;
+    }
+
+    /**
+     * Opens the windows of the last launch, or one if there are none.
+     *
+     * @param first  the stage JavaFX made for the app
+     * @param symbol loaded in that one window, or null
+     */
+    public void start(Stage first, String symbol) {
+        List<Saved> last = store.load();
+        if (last.isEmpty()) {
+            LadderWindow w = open(first, null);
+            if (symbol != null) {
+                w.load(symbol);
+            }
+        }
+        for (int i = 0; i < last.size(); i++) {
+            open(i == 0 ? first : new Stage(), last.get(i));
+        }
+        frames.start();
+    }
+
+    public void stop() {
+        frames.stop();
+    }
+
+    void openBeside(LadderWindow from) {
+        Saved s = from.state();
+        open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), null));
+    }
+
+    private LadderWindow open(Stage stage, Saved place) {
+        LadderWindow w = new LadderWindow(stage, place == null ? null : SavedWindows.onScreen(place, screens()), this, services);
+        // Showing it can already have brought it to the front.
+        if (!windows.contains(w)) {
+            windows.add(w);
+        }
+        return w;
+    }
+
+    private static List<Rectangle2D> screens() {
+        List<Rectangle2D> result = new ArrayList<>();
+        result.add(Screen.getPrimary().getVisualBounds());
+        Screen.getScreens().forEach(s -> result.add(s.getVisualBounds()));
+        return result;
+    }
+
+    void toFront(LadderWindow w) {
+        if (windows.remove(w)) {
+            windows.add(w);
+        }
+    }
+
+    /**
+     * Quitting closes every window in one go, and all of them must come back. So the set is only saved again
+     * once that has settled, and never when no window is left.
+     */
+    void closed(LadderWindow w) {
+        windows.remove(w);
+        settling = true;
+        Platform.runLater(() -> {
+            settling = false;
+            save();
+        });
+    }
+
+    /** Also runs just before a window closes. */
+    void save() {
+        if (settling) {
+            return;
+        }
+        List<Saved> now = windows.stream().map(LadderWindow::state).toList();
+        if (!now.isEmpty() && !now.equals(saved)) {
+            saved = now;
+            store.save(now);
+        }
+    }
+}

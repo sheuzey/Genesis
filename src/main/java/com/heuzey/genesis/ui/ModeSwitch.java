@@ -27,7 +27,7 @@ import java.util.function.Supplier;
 public final class ModeSwitch extends HBox {
 
     static final String WORD = "LIVE";
-    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("EEE MMM d, h:mm a", Locale.US);
+    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US);
 
     private final LadderPane ladder;
     private final OrderManager simulated;
@@ -93,6 +93,15 @@ public final class ModeSwitch extends HBox {
         show();
     }
 
+    boolean isLive() {
+        return live;
+    }
+
+    /** For when the window closes. */
+    void close() {
+        live = false;
+    }
+
     private void ask(boolean on) {
         asking = on;
         typed.clear();
@@ -142,7 +151,7 @@ public final class ModeSwitch extends HBox {
             }
             Instant found = ends;
             Platform.runLater(() -> {
-                login = found == null ? "Not logged in to Schwab" : "Schwab login ends " + WHEN.format(found.atZone(ZoneId.systemDefault()));
+                login = found == null ? "Not logged in" : "Login ends " + WHEN.format(found.atZone(ZoneId.systemDefault()));
                 loginEnding = found == null || found.isBefore(Instant.now().plus(Duration.ofDays(1)));
                 show();
             });
@@ -161,7 +170,7 @@ public final class ModeSwitch extends HBox {
 
     private void show() {
         if (asking) {
-            text.setText("Real orders with real money. Type " + WORD + ", then Return:");
+            text.setText("Real money! Type " + WORD + ", Return:");
             text.setStyle("-fx-text-fill: #ff7b72; -fx-font-weight: bold;");
             getChildren().setAll(text, typed, cancel);
         } else {

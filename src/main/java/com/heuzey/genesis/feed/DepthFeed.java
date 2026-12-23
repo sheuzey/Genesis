@@ -3,10 +3,11 @@ package com.heuzey.genesis.feed;
 /** A source of depth and top-of-book quotes. Neither call blocks. */
 public interface DepthFeed extends AutoCloseable {
 
-    /** Follows one symbol, replacing any earlier one. Its old listener gets nothing more. */
+    /** Several listeners can follow the same symbol. Each first gets what is already known. */
     void subscribe(String symbol, DepthListener listener);
 
-    void unsubscribe(String symbol);
+    /** The listener gets nothing more. */
+    void unsubscribe(DepthListener listener);
 
     @Override
     void close();
@@ -20,7 +21,7 @@ public interface DepthFeed extends AutoCloseable {
             }
 
             @Override
-            public void unsubscribe(String symbol) {
+            public void unsubscribe(DepthListener listener) {
             }
 
             @Override

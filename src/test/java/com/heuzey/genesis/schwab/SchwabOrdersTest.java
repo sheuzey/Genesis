@@ -18,6 +18,7 @@ import com.heuzey.genesis.orders.OrderGateway.Accepted;
 import com.heuzey.genesis.orders.OrderGateway.Rejected;
 import com.heuzey.genesis.orders.OrderGateway.Result;
 import com.heuzey.genesis.orders.OrderGateway.Unknown;
+import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderLog;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.orders.OrderRequest;
@@ -64,6 +65,7 @@ class SchwabOrdersTest {
     private FakeSchwab schwab;
     private SchwabGateway gateway;
     private SchwabAccountFeed account;
+    private OrderDesk desk;
     private OrderManager orders;
 
     @BeforeEach
@@ -77,6 +79,7 @@ class SchwabOrdersTest {
     @AfterEach
     void stop() {
         orders.close();
+        desk.close();
         account.close();
         schwab.close();
     }
@@ -103,12 +106,14 @@ class SchwabOrdersTest {
     private void trade(Duration sinceOpen) throws Exception {
         if (orders != null) {
             orders.close();
+            desk.close();
         }
         // Orders are matched by the time they were sent, so the clock is the real one and the market's hours move instead.
         Instant open = Instant.now().minus(sinceOpen);
         TradingDay day = new TradingDay(open.minus(Duration.ofMinutes(150)), open, open.plus(Duration.ofMinutes(390)), open.plus(Duration.ofMinutes(630)));
         SessionClock session = new SessionClock(Clock.systemUTC(), date -> day);
-        orders = new OrderManager(gateway, account, new OrderRules(), session, new OrderLog(folder, "live"), FAST, null);
+        desk = new OrderDesk(gateway, account, new OrderRules(), session, new OrderLog(folder, "live"), FAST, null);
+        orders = desk.manager();
         orders.load("TEST", market);
         market.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
         market.onShorting(new Shorting("TEST", Borrow.EASY, null, false));

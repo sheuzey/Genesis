@@ -141,11 +141,9 @@ public final class TapePane extends BorderPane {
     }
 
     private void load(String newSymbol) {
-        if (symbol != null && !symbol.equals(newSymbol)) {
-            feed.unsubscribe(symbol);
-        }
         symbol = newSymbol;
         // A fresh inbox: anything still arriving for the old symbol goes to the old one and is ignored.
+        TapeInbox old = inbox;
         inbox = new TapeInbox();
         model = new TapeModel();
         model.setMinimumSize(minimumSize);
@@ -153,6 +151,11 @@ public final class TapePane extends BorderPane {
         dirty = true;
         nextStatus = 0;
         feed.subscribe(newSymbol, inbox);
+        feed.unsubscribe(old);
+    }
+
+    void close() {
+        feed.unsubscribe(inbox);
     }
 
     private void minimumSize(TextField field, String text) {

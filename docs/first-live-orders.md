@@ -6,6 +6,7 @@ A checklist for trying real orders by hand, with 1 share. Keep thinkorswim open 
 
 - [ ] `./measure check` passes
 - [ ] `./gradlew run --args='--view-only'` shows the same position and orders as thinkorswim
+- [ ] Open a second window (Cmd+N) with another stock: both ladders and both tapes keep updating
 - [ ] `./measure preview SYMBOL PRICE` with a price below the market. Nothing is ordered. The buys should say `OK`. Sells and covers may be refused without a matching position.
 - [ ] Run it again between 7:00 and 8:00 AM ET. It shows whether Schwab takes `EXT` orders that early.
 

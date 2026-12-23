@@ -3,14 +3,21 @@ package com.heuzey.genesis.feed;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Keeps one stream connected and following one symbol. It reconnects by itself, waiting longer after
- * each failure, and stops only for failures that trying again cannot fix.
+ * Keeps one stream connected and following any number of symbols, because the providers allow one
+ * connection each. It reconnects by itself, waiting longer after each failure, and stops only for
+ * failures that trying again cannot fix.
  *
  * @param <S> the open stream
  */
@@ -32,6 +39,9 @@ public final class KeptConnection<S> implements AutoCloseable {
 
         /** True when only the user can fix this, such as a wrong key. */
         boolean isPermanent(Exception e);
+
+        /** True when the server refused one symbol and the stream still works for the others. */
+        boolean isRefusal(Exception e);
     }
 
     /** One connection attempt, as seen by its stream. */
@@ -76,12 +86,14 @@ public final class KeptConnection<S> implements AutoCloseable {
     private final Link<S> link;
     private final Duration firstRetry;
     private final ScheduledExecutorService control;
-    private volatile Wanted wanted;
+    private final Map<String, Wanted> wanted = new ConcurrentHashMap<>();
     private volatile int connection;
 
     // Used on the control thread only.
     private S stream;
-    private String subscribed;
+    private final Map<String, Wanted> subscribed = new HashMap<>();
+    /** Symbols that stay refused until someone asks for them again. */
+    private final Set<String> refused = new HashSet<>();
     private int failures;
 
     public KeptConnection(String name, Link<S> link, Duration firstRetry) {
@@ -91,65 +103,91 @@ public final class KeptConnection<S> implements AutoCloseable {
         control.scheduleWithFixedDelay(this::watch, PING_EVERY.toMillis(), PING_EVERY.toMillis(), TimeUnit.MILLISECONDS);
     }
 
-    /** Follows a symbol, replacing any earlier one. Also retries after a permanent failure. */
+    /** Follows a symbol as well as any others, reporting to the first caller until it is unfollowed. Also retries after a permanent failure. */
     public void follow(String symbol, Consumer<FeedEvent.State> states) {
-        wanted = new Wanted(symbol, states);
-        control.execute(this::sync);
+        wanted.putIfAbsent(symbol, new Wanted(symbol, states));
+        control.execute(() -> {
+            refused.remove(symbol);
+            sync();
+        });
     }
 
     public void unfollow(String symbol) {
-        Wanted w = wanted;
-        if (w != null && w.symbol.equals(symbol)) {
-            wanted = null;
+        if (wanted.remove(symbol) != null) {
             control.execute(this::sync);
         }
     }
 
     @Override
     public void close() {
-        wanted = null;
+        wanted.clear();
         control.execute(this::disconnect);
         control.shutdown();
     }
 
     /** Makes the connection match what is wanted now. */
     private void sync() {
-        Wanted want = wanted;
         try {
-            if (stream != null && subscribed != null && (want == null || !subscribed.equals(want.symbol))) {
-                String old = subscribed;
-                subscribed = null;
-                link.unsubscribe(stream, old);
+            for (Wanted old : List.copyOf(subscribed.values())) {
+                // Also when it was dropped and wanted again meanwhile: the new follower needs a full first answer.
+                if (wanted.get(old.symbol) != old) {
+                    subscribed.remove(old.symbol);
+                    link.unsubscribe(stream, old.symbol);
+                }
             }
-            if (want == null) {
+            if (wanted.isEmpty()) {
                 return;
             }
             if (stream == null) {
-                state(want, FeedEvent.Status.CONNECTING, "");
+                states(FeedEvent.Status.CONNECTING, "");
                 stream = link.connect(new Attempt(++connection));
             }
-            if (subscribed == null) {
-                link.subscribe(stream, want.symbol);
-                subscribed = want.symbol;
+            for (Wanted w : wanted.values()) {
+                if (!subscribed.containsKey(w.symbol) && !refused.contains(w.symbol)) {
+                    subscribe(w);
+                }
             }
             failures = 0;
-            state(want, FeedEvent.Status.LIVE, "");
         } catch (Exception e) {
-            // Only messages written by our own code reach the screen.
-            String reason = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "could not connect";
             if (link.isPermanent(e)) {
                 disconnect();
-                state(want, FeedEvent.Status.FAILED, reason);
+                states(FeedEvent.Status.FAILED, reason(e));
             } else {
-                retry(reason);
+                retry(reason(e));
             }
         }
+    }
+
+    private void subscribe(Wanted w) throws Exception {
+        try {
+            link.subscribe(stream, w.symbol);
+        } catch (Exception e) {
+            if (!link.isRefusal(e)) {
+                throw e;
+            }
+            // Only this symbol has a problem, so the others keep their stream.
+            boolean permanent = link.isPermanent(e);
+            if (permanent) {
+                refused.add(w.symbol);
+            } else {
+                control.schedule(this::sync, firstRetry.toMillis() * 10, TimeUnit.MILLISECONDS);
+            }
+            state(w, permanent ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, reason(e));
+            return;
+        }
+        subscribed.put(w.symbol, w);
+        state(w, FeedEvent.Status.LIVE, "");
+    }
+
+    /** Only messages written by our own code reach the screen. */
+    private static String reason(Exception e) {
+        return e instanceof IOException && e.getMessage() != null ? e.getMessage() : "could not connect";
     }
 
     private void retry(String reason) {
         disconnect();
         long delay = Math.min(30_000, firstRetry.toMillis() << Math.min(failures++, 5));
-        state(wanted, FeedEvent.Status.RECONNECTING, reason);
+        states(FeedEvent.Status.RECONNECTING, reason);
         control.schedule(() -> {
             if (stream == null) {
                 sync();
@@ -170,7 +208,7 @@ public final class KeptConnection<S> implements AutoCloseable {
 
     private void disconnect() {
         connection++;
-        subscribed = null;
+        subscribed.clear();
         if (stream != null) {
             link.close(stream);
             stream = null;
@@ -178,8 +216,12 @@ public final class KeptConnection<S> implements AutoCloseable {
     }
 
     private void state(Wanted w, FeedEvent.Status status, String detail) {
-        if (w != null && w == wanted) {
+        if (wanted.get(w.symbol) == w) {
             w.states.accept(new FeedEvent.State(status, detail, Instant.now()));
         }
+    }
+
+    private void states(FeedEvent.Status status, String detail) {
+        wanted.values().forEach(w -> state(w, status, detail));
     }
 }

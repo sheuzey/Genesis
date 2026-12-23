@@ -417,11 +417,9 @@ public final class LadderPane extends BorderPane {
     // Symbol and view
 
     private void load(String newSymbol) {
-        if (symbol != null && !symbol.equals(newSymbol)) {
-            feed.unsubscribe(symbol);
-        }
         symbol = newSymbol;
         // A fresh mailbox: anything still arriving for the old symbol lands in the old one and is ignored.
+        MarketState old = market;
         market = new MarketState();
         grid.reset();
         press = null;
@@ -430,6 +428,18 @@ public final class LadderPane extends BorderPane {
         dirty = true;
         orders.load(newSymbol, market);
         feed.subscribe(newSymbol, market);
+        // The old one last, so loading the same symbol again keeps its subscription.
+        feed.unsubscribe(old);
+    }
+
+    /** For when the window closes. */
+    void close() {
+        feed.unsubscribe(market);
+        orders.close();
+    }
+
+    String busy() {
+        return orders.busy();
     }
 
     private void zoom(int by) {

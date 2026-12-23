@@ -1,6 +1,6 @@
 # Genesis
 
-A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol.
+A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol. Open one window for each stock you follow.
 
 ![The ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
 
@@ -15,7 +15,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 | 3. View-only ladder | Built; not yet compared with thinkorswim |
 | 4. Simulated trading | Done |
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
-| 6. Bracket orders, hotkeys, saved settings | Planned |
+| 6. Bracket orders, hotkeys, more saved settings | Planned |
 
 ## What it does
 
@@ -37,6 +37,11 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Trades at or above the ask in green, at or below the bid in red
 - Minimum size filter
 - Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
+
+**Windows**
+- **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes and symbols, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 
 ## Try it
 
@@ -109,7 +114,7 @@ Keys and logins are kept only in the macOS Keychain, never in this repository. T
 
 ### Real orders
 
-Choose **Go live…** at the top right, type `LIVE` and press Return. The window turns red, Auto Send goes off, and orders now go to Schwab with real money. This is only offered on the live feeds, and every launch starts simulated again. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
+Choose **Go live…** at the top right, type `LIVE` and press Return. That window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on the live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
 
 - An order that gets no clear answer is never sent again. Genesis looks for it, and blocks new orders in that symbol until it is found or you confirm that it does not exist.
 - Orders placed in thinkorswim appear on the ladder too. Good-till-cancelled and linked orders can be cancelled but not dragged, because Genesis would turn them into plain day orders.
@@ -127,7 +132,7 @@ Built with Java 25, JavaFX 25 and AtlantaFX. The code is in `src/main/java/com/h
 
 | Package | Contents |
 |---|---|
-| `ui` | The ladder and tape views |
+| `ui` | The windows, with their ladder and tape views |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
 | `feed` | Feed interfaces, reconnecting, the simulated market |
@@ -135,4 +140,4 @@ Built with Java 25, JavaFX 25 and AtlantaFX. The code is in `src/main/java/com/h
 | `net` | JSON and WebSocket helpers |
 | `measure` | The `./measure` tool |
 
-Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders.
+Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.
