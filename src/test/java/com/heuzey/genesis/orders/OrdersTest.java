@@ -156,7 +156,7 @@ class OrdersTest {
     /** Buys or shorts at market until the position is there. */
     private void hold(long shares) throws InterruptedException {
         long left = Math.abs(shares);
-        send(orders.decide(new Intent.Market(shares > 0 ? Side.BUY : Side.SELL, left)));
+        send(orders.decide(new Intent.Market(shares > 0 ? Side.BUY : Side.SELL, left, Hours.REG)));
         fillUntil("the position", () -> held() == shares && orders.working().isEmpty());
     }
 
@@ -497,11 +497,11 @@ class OrdersTest {
         quote("100.00", "100.02", "100.00");
         assertTrue(click(Side.SELL, "100.00", 100).blocked().contains("restriction"));
         assertTrue(click(Side.SELL, "99.95", 100).blocked().contains("restriction"));
-        assertTrue(orders.decide(new Intent.Market(Side.SELL, 100)).blocked().contains("restriction"));
+        assertTrue(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)).blocked().contains("restriction"));
         assertNull(click(Side.SELL, "100.01", 100).blocked());
         // Selling shares that are owned is not a short sale.
         hold(100);
-        assertNull(orders.decide(new Intent.Market(Side.SELL, 100)).blocked());
+        assertNull(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)).blocked());
     }
 
     // Sessions
@@ -534,9 +534,18 @@ class OrdersTest {
         for (String t : List.of("08:00", "09:27", "16:02", "17:00", "21:00")) {
             time.set(t);
             assertTrue(click(Side.BUY, "100.05", 100, Hours.EXT, false).blocked().contains("Stops only work"), t);
-            assertTrue(orders.decide(new Intent.Market(Side.BUY, 100)).blocked().contains("Market orders only"), t);
+            assertTrue(orders.decide(new Intent.Market(Side.BUY, 100, Hours.REG)).blocked().contains("Market orders only"), t);
         }
         assertTrue(click(Side.BUY, "99.95", 100, Hours.EXT, false).blocked().contains("closed"));
+    }
+
+    @Test
+    void marketOrdersNeedTheRegularSelector() {
+        time.set("10:00");
+        assertNull(orders.decide(new Intent.Market(Side.BUY, 100, Hours.REG)).blocked());
+        for (Side side : Side.values()) {
+            assertEquals("Choose REG for market orders", orders.decide(new Intent.Market(side, 100, Hours.EXT)).blocked());
+        }
     }
 
     @Test
@@ -712,7 +721,7 @@ class OrdersTest {
                 OrderLog.NONE, FAST, "View only")) {
             viewOnly.load("TEST", market);
             until("the account", () -> viewOnly.account() != null);
-            assertEquals("View only", viewOnly.decide(new Intent.Market(Side.BUY, 1)).blocked());
+            assertEquals("View only", viewOnly.decide(new Intent.Market(Side.BUY, 1, Hours.REG)).blocked());
         }
     }
 }

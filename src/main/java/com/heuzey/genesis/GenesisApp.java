@@ -118,8 +118,8 @@ public class GenesisApp extends Application {
 
         stage.setTitle("Genesis");
         stage.setScene(scene);
-        stage.setMinWidth(860);
-        stage.setMinHeight(400);
+        stage.setMinWidth(660);
+        stage.setMinHeight(560);
         stage.show();
         symbol.requestFocus();
         if (choice.equals("test")) {

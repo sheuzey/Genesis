@@ -1,2 +1,129 @@
 # Genesis
-Java app, utilizing TDA's REST-based API
+
+A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol.
+
+![The ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
+
+> **Orders are simulated.** Genesis has no code that can send an order to Schwab yet. The live data connections are written, but have only been tested against fake servers so far.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| 1. Schwab login and feed measurements | Built; live measurements still to be taken |
+| 2. Time & Sales | Done |
+| 3. View-only ladder | Built; not yet compared with thinkorswim |
+| 4. Simulated trading | Done |
+| 5. Live orders through Schwab | Next |
+| 6. Bracket orders, hotkeys, saved settings | Planned |
+
+## What it does
+
+**Ladder**
+- Market depth added up at each price, from the NYSE and Nasdaq books
+- Row steps from $0.01 to $5.00
+- Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
+- Your average price highlighted in yellow, and your profit or loss at every price
+- A preview of each order before you send it, with the profit or loss if it fills
+
+**Orders** (simulated)
+- Click the ladder to place limits and stops, drag an order to move it, click its × to cancel it
+- One-click buttons for the bid, the ask and market orders
+- Flatten and Reverse
+- Long and short positions, with checks for borrow status and the short sale restriction
+- Pre-market, regular and after-hours sessions
+
+**Time & Sales**
+- Trades at or above the ask in green, at or below the bid in red
+- Minimum size filter
+- Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
+
+## Try it
+
+You need macOS and an installed JDK 17 or later to start Gradle. Gradle downloads Java 25 for the app itself.
+
+The simulated market needs no accounts or keys:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 17+)
+./gradlew run --args='--feed=replay'
+```
+
+Type a symbol and press Return. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
+
+In IntelliJ, use the `Genesis (replay)` or `Genesis (live IEX)` run configuration.
+
+### Options
+
+Pass these through `--args='...'`:
+
+| Option | Effect |
+|---|---|
+| `--feed=iex` | Live trades from Alpaca's free IEX feed, with Schwab depth. This is the default. |
+| `--feed=sip` | The same with trades from all US exchanges. Needs a paid Alpaca plan. |
+| `--feed=test` | Alpaca's test stream |
+| `--feed=replay` | The simulated market |
+| `--time=08:30` | Starting time of the simulated market, in New York |
+| `--view-only` | Your real Schwab position and orders, without order entry |
+| `--debug` | Drawing times, on the replay and test feeds only. Cmd+D toggles them. |
+
+## Placing orders
+
+The column you click picks the side, and the price decides the type:
+
+| Click | Below the market | At the market | Above the market |
+|---|---|---|---|
+| Bid Size | Buy limit | Buy limit | Buy stop |
+| Ask Size | Sell stop | Sell limit | Sell limit |
+
+Hold **Control** while clicking to always send a limit at that price, even through the market.
+
+| Button | Order |
+|---|---|
+| Join Bid / Join Ask | Buy limit at the bid / sell limit at the ask |
+| Buy Ask / Sell Bid | Buy limit at the ask / sell limit at the bid |
+| Buy MKT / Sell MKT | Market order. Only in regular hours with `REG` selected. |
+| Flatten | Cancels all orders in the symbol, then closes the position |
+| Reverse | Flattens, then opens the same size on the other side |
+
+- **Auto Send** is off at every launch, so each order asks first. Escape dismisses the question.
+- **REG** orders work in regular hours only. **EXT** orders also work pre-market and after hours.
+- Outside regular hours, Flatten and Reverse use a limit 0.5% through the bid or ask, because market orders are not accepted then. It may not fill completely.
+- **There are no limits on order size, position size or distance from the market.**
+
+## Live data
+
+You need a Schwab developer app with Trader API access (callback `https://127.0.0.1:8182`) and an Alpaca account.
+
+```bash
+./measure keys     # store the keys in the macOS Keychain
+./measure login    # log in to Schwab in the browser, about every 7 days
+./measure check    # test the connection
+./gradlew run
+```
+
+Keys and logins are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
+
+`./measure run SYMBOL` records how fast each feed delivers and adds the result to [docs/feed-measurements.md](docs/feed-measurements.md).
+
+## Development
+
+```bash
+./gradlew build    # compile, test and package
+./gradlew test     # tests only; they never contact Schwab or Alpaca
+./gradlew jlink    # standalone app: build/image/bin/Genesis
+```
+
+Built with Java 25, JavaFX 25 and AtlantaFX. The code is in `src/main/java/com/heuzey/genesis`:
+
+| Package | Contents |
+|---|---|
+| `ui` | The ladder and tape views |
+| `ladder`, `tape` | What the views show, without UI code |
+| `orders` | Order rules, sessions, the simulated broker |
+| `feed` | Feed interfaces, reconnecting, the simulated market |
+| `schwab`, `alpaca` | Connections to the two providers |
+| `net` | JSON and WebSocket helpers |
+| `measure` | The `./measure` tool |
+
+Order requests are logged in `~/Library/Logs/Genesis`.
