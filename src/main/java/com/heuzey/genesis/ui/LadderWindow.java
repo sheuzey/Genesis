@@ -33,6 +33,7 @@ final class LadderWindow {
     private final TapePane tape;
     private final ModeSwitch mode;
     private final SplitPane views;
+    private final ResourceBadge resources = new ResourceBadge();
     private Saved bounds;
     private long refusedAt;
     /** Where the divider belongs. It moves while a new window gets its size, so the first frames put it back. */
@@ -101,7 +102,14 @@ final class LadderWindow {
             top.getChildren().add(mode);
         } else {
             mode = null;
+            Region gap = new Region();
+            HBox.setHgrow(gap, Priority.ALWAYS);
+            top.getChildren().add(gap);
         }
+        top.getChildren().add(resources);
+        // The title bar has the name too, so it is the first to go when space runs short.
+        name.visibleProperty().bind(top.widthProperty().greaterThan(780));
+        name.managedProperty().bind(name.visibleProperty());
         Scene scene = new Scene(root, 1300, 880);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN), tape::toggleDebug);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), () -> windows.openBeside(this));
@@ -162,6 +170,10 @@ final class LadderWindow {
         }
         ladder.frame(now);
         tape.frame(now);
+    }
+
+    void show(ResourceUse use) {
+        resources.show(use);
     }
 
     void load(String symbol) {

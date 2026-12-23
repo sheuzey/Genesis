@@ -33,6 +33,7 @@ public final class LadderWindows {
 
     private static final double STEP = 30;
     private static final long SAVE_EVERY = 1_000_000_000L;
+    private static final long MEASURE_EVERY = 2_000_000_000L;
 
     private final Services services;
     private final SavedWindows store;
@@ -40,6 +41,8 @@ public final class LadderWindows {
     private final List<LadderWindow> windows = new ArrayList<>();
     private List<Saved> saved = List.of();
     private long nextSave;
+    private final ResourceUse resources = new ResourceUse();
+    private long nextMeasure;
     /** True from a window closing until the closing has settled. */
     private boolean settling;
     private final AnimationTimer frames = new AnimationTimer() {
@@ -51,6 +54,11 @@ public final class LadderWindows {
             if (now >= nextSave) {
                 nextSave = now + SAVE_EVERY;
                 save();
+            }
+            if (now >= nextMeasure) {
+                nextMeasure = now + MEASURE_EVERY;
+                resources.read(System.nanoTime());
+                windows.forEach(w -> w.show(resources));
             }
         }
     };
@@ -95,6 +103,7 @@ public final class LadderWindows {
         if (!windows.contains(w)) {
             windows.add(w);
         }
+        w.show(resources);
         return w;
     }
 

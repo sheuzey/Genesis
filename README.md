@@ -42,6 +42,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
 - The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes and symbols, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
+- The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
 
 ## Try it
 

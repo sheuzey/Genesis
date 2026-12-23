@@ -31,7 +31,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
 }
 
-def jvmFlags = ['--enable-native-access=javafx.graphics']
+def jvmFlags = ['--enable-native-access=javafx.graphics,com.heuzey.genesis']
 
 application {
     mainModule = 'com.heuzey.genesis'
