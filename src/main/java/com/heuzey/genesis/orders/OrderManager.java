@@ -7,6 +7,7 @@ import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.AccountFeed.Snapshot;
 import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.ladder.AccountState;
 import com.heuzey.genesis.ladder.MarketState;
 import com.heuzey.genesis.orders.OrderGateway.Accepted;
@@ -38,10 +39,9 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class OrderManager implements AutoCloseable {
 
     /** How long things may take. Tests use shorter ones. */
-    public record Timing(Duration poll, Duration cancelWait, Duration fillWait, Duration staleAfter, Duration giveUpFinding,
-                         Duration repeatWindow) {
+    public record Timing(Duration poll, Duration cancelWait, Duration fillWait, Duration staleAfter, Duration giveUpFinding) {
         public static final Timing NORMAL = new Timing(Duration.ofMillis(300), Duration.ofSeconds(10), Duration.ofSeconds(10),
-                Duration.ofSeconds(15), Duration.ofSeconds(10), Duration.ofMillis(300));
+                Duration.ofSeconds(15), Duration.ofSeconds(10));
     }
 
     public enum Tone {
@@ -102,10 +102,6 @@ public final class OrderManager implements AutoCloseable {
     private volatile long clickToSent = -1;
     private volatile long roundTrip = -1;
 
-    // UI thread only.
-    private Intent lastIntent;
-    private long lastIntentAt;
-
     /** @param disabled why this session cannot trade at all, or null if it can */
     public OrderManager(OrderGateway gateway, AccountFeed account, OrderRules rules, SessionClock clock, OrderLog log,
                         Timing timing, String disabled) {
@@ -124,7 +120,6 @@ public final class OrderManager implements AutoCloseable {
     public void load(String symbol, MarketState market) {
         View v = new View(symbol, market);
         view = v;
-        lastIntent = null;
         say("", Tone.INFO);
         account.follow(symbol, new AccountFeed.Listener() {
             @Override
@@ -248,17 +243,12 @@ public final class OrderManager implements AutoCloseable {
         return v == null ? Decision.blocked(intent, "Load a symbol first") : rules.decide(intent, context(v, null, false));
     }
 
-    /** Sends exactly the order that was shown, or nothing. */
+    /** Sends exactly the order that was shown, or nothing. Every call is a new order, however fast they come. */
     public void submit(Decision shown, long clickedAt) {
         View v = view;
         if (v == null || !shown.allowed()) {
             return;
         }
-        if (shown.intent().equals(lastIntent) && clickedAt - lastIntentAt < timing.repeatWindow.toNanos()) {
-            return;
-        }
-        lastIntent = shown.intent();
-        lastIntentAt = clickedAt;
         String key = expect(v, shown);
         sender.execute(() -> send(v, shown, key, clickedAt, false));
     }
@@ -297,7 +287,8 @@ public final class OrderManager implements AutoCloseable {
         }
         Result result = transmit(v, shown.request(), key, replaces);
         if (result instanceof Accepted) {
-            say((replaces == null ? "Sent: " : "Moved: ") + shown.label(), Tone.INFO);
+            long price = shown.request().price();
+            say((replaces == null ? "Sent: " : "Moved: ") + shown.label() + (price > 0 ? " at " + Px.format(price) : ""), Tone.INFO);
         }
         return result instanceof Accepted;
     }

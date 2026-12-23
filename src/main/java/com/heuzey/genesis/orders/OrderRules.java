@@ -41,6 +41,7 @@ public final class OrderRules {
         }
         return switch (intent) {
             case Intent.Click i -> click(i, c);
+            case Intent.AtQuote i -> atQuote(i, c);
             case Intent.Market i -> market(i, c);
             case Intent.Move i -> move(i, c);
         };
@@ -51,6 +52,15 @@ public final class OrderRules {
         OrderRequest r = new OrderRequest(c.symbol, Instruction.of(i.side(), c.position.shares()), stop ? Type.STOP : Type.LIMIT,
                 i.price(), i.shares(), stop ? Hours.REG : i.hours());
         return check(i, r, i.marketable(), null, c);
+    }
+
+    /** Always a limit, even if the last trade was outside the quote and a plain click there would be a stop. */
+    private Decision atQuote(Intent.AtQuote i, Context c) {
+        if (i.price() <= 0) {
+            return Decision.blocked(i, i.quote() == Intent.Quote.BID ? "There is no bid right now" : "There is no ask right now");
+        }
+        return check(i, new OrderRequest(c.symbol, Instruction.of(i.side(), c.position.shares()), Type.LIMIT, i.price(), i.shares(),
+                i.hours()), true, null, c);
     }
 
     private Decision market(Intent.Market i, Context c) {

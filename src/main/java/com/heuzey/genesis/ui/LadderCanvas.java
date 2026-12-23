@@ -119,7 +119,15 @@ final class LadderCanvas extends Region {
     }
 
     List<Order> ordersAt(LadderGrid grid, List<Order> orders, Side side, int row) {
-        return orders.stream().filter(o -> o.side() == side && o.price() > 0 && grid.indexOf(grid.rowOf(o.price())) == row).toList();
+        return orders.stream().filter(o -> o.side() == side && o.price() > 0 && grid.indexOf(rowOf(grid, o)) == row).toList();
+    }
+
+    /** A resting limit goes in the row that counts its size: bids round down and asks up when zoomed out. */
+    private static long rowOf(LadderGrid grid, Order o) {
+        if (!o.type().equals("LMT")) {
+            return grid.rowOf(o.price());
+        }
+        return o.side() == Side.BUY ? grid.bidRow(o.price()) : grid.askRow(o.price());
     }
 
     /**
@@ -291,7 +299,7 @@ final class LadderCanvas extends Region {
             if (o.side() != side || o.price() <= 0) {
                 continue;
             }
-            long row = grid.rowOf(o.price());
+            long row = rowOf(grid, o);
             long index = grid.indexOf(row);
             if (index < 0) {
                 above++;

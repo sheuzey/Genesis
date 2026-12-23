@@ -42,8 +42,10 @@ import javafx.scene.layout.VBox;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** The price ladder for the active symbol, and the controls that go with it. */
 public final class LadderPane extends BorderPane {
@@ -76,6 +78,33 @@ public final class LadderPane extends BorderPane {
     private record Question(String text, Decision decision, Runnable action) {
     }
 
+    /** The buttons that trade at the current quote, in screen order. A null quote means a market order. */
+    private enum Quick {
+        JOIN_BID("Join Bid", Side.BUY, Intent.Quote.BID, "Buy limit at the bid"),
+        BUY_ASK("Buy Ask", Side.BUY, Intent.Quote.ASK, "Buy limit at the ask"),
+        BUY_MARKET("Buy MKT", Side.BUY, null, "Buy at market, regular hours only"),
+        SELL_MARKET("Sell MKT", Side.SELL, null, "Sell at market, regular hours only"),
+        SELL_BID("Sell Bid", Side.SELL, Intent.Quote.BID, "Sell limit at the bid"),
+        JOIN_ASK("Join Ask", Side.SELL, Intent.Quote.ASK, "Sell limit at the ask");
+
+        final String text;
+        final Side side;
+        final Intent.Quote quote;
+        final String help;
+
+        Quick(String text, Side side, Intent.Quote quote, String help) {
+            this.text = text;
+            this.side = side;
+            this.quote = quote;
+            this.help = help;
+        }
+
+        /** Where the order would trade or rest: a market order takes the other side's quote. */
+        boolean atBid() {
+            return quote == null ? side == Side.SELL : quote == Intent.Quote.BID;
+        }
+    }
+
     private final DepthFeed feed;
     private final OrderManager orders;
     private final LadderCanvas canvas = new LadderCanvas();
@@ -94,8 +123,7 @@ public final class LadderPane extends BorderPane {
     private final ToggleButton regular = new ToggleButton("REG");
     private final ToggleButton extended = new ToggleButton("EXT");
     private final ToggleButton autoSend = new ToggleButton("Auto Send: off");
-    private final Button buyMarket = new Button("Buy MKT");
-    private final Button sellMarket = new Button("Sell MKT");
+    private final Map<Quick, Button> quick = new EnumMap<>(Quick.class);
     private final Button flatten = new Button("Flatten");
     private final Button reverse = new Button("Reverse");
     private final Label message = new Label();
@@ -122,6 +150,8 @@ public final class LadderPane extends BorderPane {
     private int hoverRow = -1;
     private double hoverX = -1;
     private boolean control;
+    /** The order button under the mouse, or null. */
+    private Quick hovered;
     private Press press;
     private Question question;
     /** Why the last click did nothing. Shown for a few seconds, or until there is newer news. */
@@ -137,7 +167,7 @@ public final class LadderPane extends BorderPane {
         this.orders = orders;
         VBox top = new VBox(titleBar());
         if (orders.canTrade()) {
-            top.getChildren().addAll(orderBar(), actionBar(), messageBar());
+            top.getChildren().addAll(orderBar(), quickBar(), actionBar(), messageBar());
         }
         setTop(top);
         setCenter(canvas);
@@ -242,17 +272,37 @@ public final class LadderPane extends BorderPane {
         return b;
     }
 
+    private HBox quickBar() {
+        HBox bar = row();
+        for (Quick q : Quick.values()) {
+            Button b = new Button(q.text);
+            small(b);
+            b.setStyle("-fx-text-fill: white; -fx-background-color: " + (q.side == Side.BUY ? "#176f2c;" : "#a02020;"));
+            b.setTooltip(new Tooltip(q.help));
+            b.setPrefWidth(110);
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setOnAction(e -> trade(q));
+            b.setOnMouseEntered(e -> hover(q));
+            b.setOnMouseExited(e -> hover(null));
+            quick.put(q, b);
+            bar.getChildren().add(b);
+        }
+        return bar;
+    }
+
+    private void hover(Quick q) {
+        hovered = q;
+        dirty = true;
+    }
+
     private HBox actionBar() {
         Button cancelBuys = new Button("Cancel buys");
         Button cancelAll = new Button("Cancel all");
         Button cancelSells = new Button("Cancel sells");
-        small(buyMarket, sellMarket, flatten, reverse, cancelBuys, cancelAll, cancelSells);
-        buyMarket.setStyle("-fx-background-color: #176f2c; -fx-text-fill: white;");
-        sellMarket.setStyle("-fx-background-color: #a02020; -fx-text-fill: white;");
+        small(flatten, reverse, cancelBuys, cancelAll, cancelSells);
         flatten.setTooltip(new Tooltip("Cancel all orders, then close the position"));
         reverse.setTooltip(new Tooltip("Flatten, then open the same size on the other side"));
-        buyMarket.setOnAction(e -> market(Side.BUY));
-        sellMarket.setOnAction(e -> market(Side.SELL));
         flatten.setOnAction(e -> ask(new Question("Cancel all orders and close the position?", null, orders::flatten), false));
         reverse.setOnAction(e -> reverse());
         cancelBuys.setOnAction(e -> orders.cancelAll(Side.BUY));
@@ -260,7 +310,7 @@ public final class LadderPane extends BorderPane {
         cancelSells.setOnAction(e -> orders.cancelAll(Side.SELL));
         Region space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
-        return row(buyMarket, sellMarket, flatten, reverse, space, cancelBuys, cancelAll, cancelSells);
+        return row(flatten, reverse, space, cancelBuys, cancelAll, cancelSells);
     }
 
     /** Always there and always the same height, because the ladder must not move when a message appears. */
@@ -519,7 +569,11 @@ public final class LadderPane extends BorderPane {
     }
 
     private Intent click(Side side, long price, boolean marketable) {
-        return new Intent.Click(side, price, quantity(), extended.isSelected() ? Hours.EXT : Hours.REG, marketable);
+        return new Intent.Click(side, price, quantity(), hours(), marketable);
+    }
+
+    private Hours hours() {
+        return extended.isSelected() ? Hours.EXT : Hours.REG;
     }
 
     private long quantity() {
@@ -564,8 +618,21 @@ public final class LadderPane extends BorderPane {
         }
     }
 
-    private void market(Side side) {
-        Decision d = orders.decide(new Intent.Market(side, quantity()));
+    /** What an order button would send at this moment. */
+    private Intent intent(Quick q) {
+        if (q.quote == null) {
+            return new Intent.Market(q.side, quantity());
+        }
+        return new Intent.AtQuote(q.side, q.quote, quote(q), quantity(), hours());
+    }
+
+    private long quote(Quick q) {
+        Top top = market.top();
+        return top == null ? 0 : q.atBid() ? top.bid() : top.ask();
+    }
+
+    private void trade(Quick q) {
+        Decision d = orders.decide(intent(q));
         if (d.allowed()) {
             place(d, -1, System.nanoTime());
         } else {
@@ -663,7 +730,13 @@ public final class LadderPane extends BorderPane {
 
     /** The preview: what a click or drop here would do. While the button is down it shows what was pressed. */
     private LadderCanvas.Ghost ghost() {
-        if (!orders.canTrade() || !grid.placed() || hoverRow < 0) {
+        if (!orders.canTrade() || !grid.placed()) {
+            return null;
+        }
+        if (hovered != null && !quick.get(hovered).isDisabled()) {
+            return ghost(hovered);
+        }
+        if (hoverRow < 0) {
             return null;
         }
         if (press instanceof DragPress d) {
@@ -679,6 +752,19 @@ public final class LadderPane extends BorderPane {
         }
         Decision d = orders.decide(click(side, grid.priceAt(hoverRow), control));
         return d.request() == null ? null : new LadderCanvas.Ghost(side, hoverRow, d.label(), !d.allowed());
+    }
+
+    /** Worked out again for every frame, so it moves with the quote. */
+    private LadderCanvas.Ghost ghost(Quick q) {
+        long price = quote(q);
+        Decision d = orders.decide(intent(q));
+        if (price <= 0 || d.request() == null) {
+            return null;
+        }
+        long index = grid.indexOf(q.atBid() ? grid.bidRow(price) : grid.askRow(price));
+        // Off screen: point the way from the nearest edge, so it is not taken for that row's price.
+        String away = index < 0 ? "▲ " : index >= grid.rows() ? "▼ " : "";
+        return new LadderCanvas.Ghost(q.side, (int) Math.clamp(index, 0, grid.rows() - 1), away + d.label(), !d.allowed());
     }
 
     private String message() {
@@ -728,8 +814,10 @@ public final class LadderPane extends BorderPane {
         String glow = System.nanoTime() < selectorFlashUntil ? "-fx-border-color: #d29922; -fx-border-width: 2;" : "";
         regular.setStyle(glow);
         extended.setStyle(glow);
-        buyMarket.setDisable(session != Session.REGULAR);
-        sellMarket.setDisable(session != Session.REGULAR);
+        if (!quick.isEmpty()) {
+            quick.get(Quick.BUY_MARKET).setDisable(session != Session.REGULAR);
+            quick.get(Quick.SELL_MARKET).setDisable(session != Session.REGULAR);
+        }
     }
 
     private void messages() {
