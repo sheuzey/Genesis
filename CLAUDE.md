@@ -36,6 +36,8 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew test     # run the tests
 ./measure preview SYMBOL PRICE                 # real Schwab checks orders without placing them; Steve runs this
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
+./gradlew jpackageImage  # the Mac app, in build/jpackage
+./gradlew installApp     # the same, copied to the Applications folder by packaging/install
 ```
 
 `./measure` is the milestone 1 console tool. Run it on its own to see its commands. It needs a real terminal for `keys` and `login`.

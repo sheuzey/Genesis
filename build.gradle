@@ -57,6 +57,22 @@ jlink {
         name = 'Genesis'
         jvmArgs = jvmFlags
     }
+    // The Mac app, in build/jpackage. It has its own Java inside.
+    jpackage {
+        appVersion = '1.0.0'
+        icon = 'packaging/Genesis.icns'
+        imageOptions = ['--mac-package-identifier', 'com.heuzey.genesis', '--mac-app-category', 'finance']
+        skipInstaller = true
+    }
+}
+
+// Puts the Mac app in the Applications folder, in place of an older one.
+tasks.register('installApp', Exec) {
+    description = 'Builds Genesis.app and puts it in the Applications folder.'
+    group = 'distribution'
+    dependsOn 'jpackageImage'
+    commandLine 'packaging/install', layout.buildDirectory.file('jpackage/Genesis.app').get().asFile.path,
+            providers.gradleProperty('to').getOrElse('/Applications')
 }
 
 // Writes a launcher for the ./measure script. Running it outside Gradle gives it a real
