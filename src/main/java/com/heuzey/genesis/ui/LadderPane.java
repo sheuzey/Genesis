@@ -107,7 +107,9 @@ public final class LadderPane extends BorderPane {
     }
 
     private final DepthFeed feed;
-    private final OrderManager orders;
+    private OrderManager orders;
+    private boolean live;
+    private final Label mode = badge();
     private final LadderCanvas canvas = new LadderCanvas();
     private final LadderGrid grid = new LadderGrid();
     private final Depth depth = new Depth();
@@ -184,12 +186,7 @@ public final class LadderPane extends BorderPane {
         Label title = new Label("Ladder");
         title.getStyleClass().add(Styles.TEXT_BOLD);
         title.setMinWidth(Region.USE_PREF_SIZE);
-        Label mode = badge();
-        if (orders.canTrade()) {
-            paint(mode, "SIM ORDERS", "#2d2410", "#d29922");
-        } else {
-            paint(mode, "VIEW ONLY", "#21262d", MUTED);
-        }
+        mode();
         // Always takes up its space, because the ladder must not move when it appears.
         status.setText("Scrolled");
         status.setVisible(false);
@@ -206,6 +203,34 @@ public final class LadderPane extends BorderPane {
         HBox view = new HBox(8, step, zoomOut, zoomIn, center);
         view.setAlignment(Pos.CENTER_LEFT);
         return new FlowBar(7, new Insets(8, 14, 8, 14)).left(title, mode, sessionBadge, borrowBadge, restrictedBadge, status).right(view);
+    }
+
+    private void mode() {
+        if (live) {
+            paint(mode, "LIVE ORDERS", "#da3633", "#ffffff");
+        } else if (orders.canTrade()) {
+            paint(mode, "SIM ORDERS", "#2d2410", "#d29922");
+        } else {
+            paint(mode, "VIEW ONLY", "#21262d", MUTED);
+        }
+    }
+
+    /** Switches between simulated and real orders. Nothing half done carries over, and Auto Send goes off. */
+    void trade(OrderManager next, boolean real) {
+        orders.unload();
+        orders = next;
+        live = real;
+        autoSend.setSelected(false);
+        press = null;
+        question = null;
+        hint = "";
+        drawnOrders = -1;
+        nextStrip = 0;
+        dirty = true;
+        mode();
+        if (symbol != null) {
+            orders.load(symbol, market);
+        }
     }
 
     private FlowBar orderBar() {
@@ -304,7 +329,7 @@ public final class LadderPane extends BorderPane {
         small(flatten, reverse, cancelBuys, cancelAll, cancelSells);
         flatten.setTooltip(new Tooltip("Cancel all orders, then close the position"));
         reverse.setTooltip(new Tooltip("Flatten, then open the same size on the other side"));
-        flatten.setOnAction(e -> ask(new Question("Cancel all orders and close the position?", null, orders::flatten), false));
+        flatten.setOnAction(e -> ask(new Question((live ? "LIVE: " : "") + "Cancel all orders and close the position?", null, orders::flatten), false));
         reverse.setOnAction(e -> reverse());
         cancelBuys.setOnAction(e -> orders.cancelAll(Side.BUY));
         cancelAll.setOnAction(e -> orders.cancelAll(null));
@@ -585,7 +610,7 @@ public final class LadderPane extends BorderPane {
         return quantity.getText().isEmpty() ? 0 : Long.parseLong(quantity.getText());
     }
 
-    private void hint(String text) {
+    void hint(String text) {
         hint = text;
         hintUntil = System.nanoTime() + 6_000_000_000L;
         seen = orders.notice();
@@ -613,7 +638,7 @@ public final class LadderPane extends BorderPane {
             Shorting s = market.shorting();
             rate = "  Hard to borrow" + (s == null || s.rate() == null ? "" : ", " + s.rate().toPlainString() + "% a year");
         }
-        Question q = new Question((shown.intent() instanceof Intent.Move ? "Move " : "Send ") + shown.label() + price + "?" + rate, shown, null);
+        Question q = new Question((live ? "LIVE: " : "") + (shown.intent() instanceof Intent.Move ? "Move " : "Send ") + shown.label() + price + "?" + rate, shown, null);
         if (autoSend.isSelected() && !now.mustConfirm()) {
             question = null;
             hint = "";
@@ -649,7 +674,7 @@ public final class LadderPane extends BorderPane {
     private void reverse() {
         Decision d = orders.reverseWouldOpen();
         if (d.allowed()) {
-            ask(new Question("Close the position, then " + d.label() + "?" + (d.mustConfirm() ? "  Hard to borrow" : ""), null, orders::reverse),
+            ask(new Question((live ? "LIVE: " : "") + "Close the position, then " + d.label() + "?" + (d.mustConfirm() ? "  Hard to borrow" : ""), null, orders::reverse),
                     d.mustConfirm());
         } else {
             hint("Cannot reverse: " + d.blocked());

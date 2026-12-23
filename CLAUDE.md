@@ -33,6 +33,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew run --args='--view-only'             # real Schwab position and orders, no order entry
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
+./measure preview SYMBOL PRICE                 # real Schwab checks orders without placing them; Steve runs this
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
 ```
 
@@ -41,7 +42,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ## Code layout
 
 - `net`: JSON mapper and a WebSocket that stamps arrival times
-- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed
+- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed, and `SchwabGateway`, the only class that can send real orders
 - `alpaca`: trade and quote stream
 - `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
@@ -50,7 +51,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
-Orders are simulated on every feed; no code can send one to Schwab until milestone 5. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
+Orders are simulated at every launch. Real ones start only when Steve types LIVE in the window (`ModeSwitch`), on the iex and sip feeds. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 

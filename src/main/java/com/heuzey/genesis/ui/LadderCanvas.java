@@ -128,7 +128,7 @@ final class LadderCanvas extends Region {
 
     /** A resting limit goes in the row that counts its size: bids round down and asks up when zoomed out. */
     private static long rowOf(LadderGrid grid, Order o) {
-        if (!o.type().equals("LMT")) {
+        if (!o.type().startsWith("LMT")) {
             return grid.rowOf(o.price());
         }
         return o.side() == Side.BUY ? grid.bidRow(o.price()) : grid.askRow(o.price());

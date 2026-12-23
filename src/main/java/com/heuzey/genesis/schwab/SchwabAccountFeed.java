@@ -5,6 +5,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -21,17 +22,17 @@ public final class SchwabAccountFeed implements AccountFeed {
             Thread.ofPlatform().daemon().name("schwab-account").factory());
     private final AtomicBoolean queued = new AtomicBoolean();
     private volatile Following following;
-    /** Schwab's stand-in for the account number. */
-    private String accountHash;
+    private final SchwabAccount account;
     /** Set when only a new login can help, so a rejected login is not sent again and again. Reader thread only. */
     private boolean needsLogin;
 
-    public SchwabAccountFeed(SchwabRest rest) {
-        this(rest, Duration.ofSeconds(3));
+    public SchwabAccountFeed(SchwabRest rest, SchwabAccount account) {
+        this(rest, account, Duration.ofSeconds(3));
     }
 
-    SchwabAccountFeed(SchwabRest rest, Duration every) {
+    SchwabAccountFeed(SchwabRest rest, SchwabAccount account, Duration every) {
         this.rest = rest;
+        this.account = account;
         reader.scheduleWithFixedDelay(() -> {
             if (!needsLogin) {
                 read();
@@ -43,6 +44,11 @@ public final class SchwabAccountFeed implements AccountFeed {
     public void follow(String symbol, Listener listener) {
         following = new Following(symbol, listener);
         refresh();
+    }
+
+    @Override
+    public void unfollow() {
+        following = null;
     }
 
     /** Many calls at once cause one read. */
@@ -84,21 +90,15 @@ public final class SchwabAccountFeed implements AccountFeed {
     }
 
     @Override
-    public synchronized Snapshot read(String symbol) throws IOException, InterruptedException {
+    public Snapshot read(String symbol) throws IOException, InterruptedException {
         long asOf = System.nanoTime();
-        if (accountHash == null) {
-            accountHash = onlyAccount(rest.accountNumbers());
-        }
+        String hash = account.hash();
         // Orders first: if one fills in between, the position read after it already includes the fill.
-        JsonNode orders = rest.orders(accountHash);
-        JsonNode account = rest.account(accountHash);
-        return new Snapshot(symbol, SchwabMessages.position(account, symbol), SchwabMessages.openOrders(orders, symbol), asOf);
-    }
-
-    private static String onlyAccount(JsonNode accounts) throws IOException {
-        if (accounts.size() != 1) {
-            throw new IOException("Genesis needs exactly one Schwab account, but this login has " + accounts.size());
-        }
-        return accounts.path(0).path("hashValue").asString("");
+        JsonNode orders = rest.orders(hash);
+        JsonNode positions = rest.account(hash);
+        Map<String, String> refused = SchwabMessages.refused(orders);
+        refused.replaceAll((id, reason) -> account.hide(reason));
+        return new Snapshot(symbol, SchwabMessages.position(positions, symbol), SchwabMessages.openOrders(orders, symbol),
+                SchwabMessages.ids(orders), refused, asOf);
     }
 }

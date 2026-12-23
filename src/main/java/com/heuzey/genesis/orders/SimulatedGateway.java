@@ -342,13 +342,18 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         List<Order> orders = working.values().stream().filter(w -> w.request.symbol().equals(symbol)).map(w -> new Order(w.id,
                 w.request.instruction().side(), w.request.instruction().name(), w.request.type().label(), w.request.price(),
                 BigDecimal.valueOf(w.remaining), w.request.hours() == Hours.EXT, false)).toList();
-        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, asOf);
+        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, Set.copyOf(all.keySet()), Map.of(), asOf);
     }
 
     @Override
     public void follow(String symbol, Listener listener) {
         following = new Following(symbol, listener);
         timer.execute(this::refresh);
+    }
+
+    @Override
+    public void unfollow() {
+        following = null;
     }
 
     @Override

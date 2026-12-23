@@ -42,7 +42,13 @@ public final class OrderManager implements AutoCloseable {
     public record Timing(Duration poll, Duration cancelWait, Duration fillWait, Duration staleAfter, Duration giveUpFinding) {
         public static final Timing NORMAL = new Timing(Duration.ofMillis(300), Duration.ofSeconds(10), Duration.ofSeconds(10),
                 Duration.ofSeconds(15), Duration.ofSeconds(10));
+        /** Slower than for the simulator: every look at the account is two requests to Schwab. */
+        public static final Timing LIVE = new Timing(Duration.ofMillis(500), Duration.ofSeconds(15), Duration.ofSeconds(15),
+                Duration.ofSeconds(15), Duration.ofSeconds(30));
     }
+
+    /** How long an accepted order is counted without the broker listing it. */
+    private static final long LISTED_WITHIN = 10_000_000_000L;
 
     public enum Tone {
         INFO, GOOD, BAD
@@ -74,7 +80,7 @@ public final class OrderManager implements AutoCloseable {
     private record Pending(Order order, String symbol, String replaces, Long accepted) {
     }
 
-    private record Lost(String key, OrderRequest request, Instant sentAt, long since, String replaces) {
+    private record Lost(String key, OrderRequest request, Instant sentAt, long since, String replaces, Set<String> before) {
     }
 
     private final OrderGateway gateway;
@@ -94,6 +100,7 @@ public final class OrderManager implements AutoCloseable {
     private final Map<String, Lost> lost = new ConcurrentHashMap<>();
     private final Set<String> notFound = ConcurrentHashMap.newKeySet();
     private final Set<String> knownIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> refusalsTold = ConcurrentHashMap.newKeySet();
     private final AtomicLong keys = new AtomicLong();
     private final AtomicBoolean closingOut = new AtomicBoolean();
     private final AtomicLong changes = new AtomicLong();
@@ -137,12 +144,40 @@ public final class OrderManager implements AutoCloseable {
 
     private void take(View v, Snapshot s) {
         v.account.onSnapshot(s);
-        pending.values().removeIf(p -> p.symbol.equals(s.symbol()) && p.accepted != null && s.asOf() > p.accepted);
+        pending.values().removeIf(p -> p.symbol.equals(s.symbol()) && listed(p, s));
+        s.refused().forEach((id, reason) -> {
+            if (knownIds.contains(id) && refusalsTold.add(id)) {
+                log.write("REFUSED LATER " + id + " " + reason);
+                say("Rejected: " + reason, Tone.BAD);
+            }
+        });
         if (v.closing && s.position().shares().signum() == 0) {
             v.closing = false;
             say(v.symbol + " is flat", Tone.GOOD);
         }
         changes.incrementAndGet();
+    }
+
+    /** Whether the account list accounts for an order, so it need not be tracked here any more. */
+    private static boolean listed(Pending p, Snapshot s) {
+        return p.accepted != null && s != null && s.asOf() > p.accepted
+                && (s.listed().contains(p.order.id()) || s.asOf() - p.accepted > LISTED_WITHIN);
+    }
+
+    /** Stops following the symbol, and drops clicks that were not sent yet. Orders at the broker stay there. */
+    public void unload() {
+        view = null;
+        account.unfollow();
+        changes.incrementAndGet();
+    }
+
+    /** Why this is no moment to look away, or null. */
+    public String busy() {
+        if (closingOut.get()) {
+            return "Still closing the position";
+        }
+        return pending.values().stream().filter(p -> p.accepted == null).findFirst()
+                .map(p -> "Still waiting to hear about an order for " + p.symbol).orElse(null);
     }
 
     // What the screen shows
@@ -297,6 +332,7 @@ public final class OrderManager implements AutoCloseable {
     private Result transmit(View v, OrderRequest r, String key, String replaces) {
         log.write((replaces == null ? "PLACE " : "REPLACE " + replaces + " ") + r);
         Instant sentAt = clock.now();
+        Snapshot last = v.account.snapshot();
         long start = System.nanoTime();
         Result result;
         try {
@@ -313,7 +349,7 @@ public final class OrderManager implements AutoCloseable {
                 say("Rejected: " + j.reason(), Tone.BAD);
             }
             case Unknown u -> {
-                lost.put(v.symbol, new Lost(key, r, sentAt, System.nanoTime(), replaces));
+                lost.put(v.symbol, new Lost(key, r, sentAt, System.nanoTime(), replaces, last == null ? Set.of() : last.listed()));
                 say("No answer about the last order. Checking whether it arrived", Tone.BAD);
             }
         }
@@ -336,7 +372,10 @@ public final class OrderManager implements AutoCloseable {
     private void findLost() {
         lost.forEach((symbol, l) -> {
             try {
-                String id = gateway.find(l.request, l.sentAt, knownIds).orElse(null);
+                // Orders that were there before this one was sent cannot be it.
+                Set<String> others = new HashSet<>(l.before);
+                others.addAll(knownIds);
+                String id = gateway.find(l.request, l.sentAt, others).orElse(null);
                 if (id != null) {
                     log.write("FOUND " + id + " " + l.request);
                     accept(l.key, id, l.request, symbol, l.replaces);
@@ -360,7 +399,7 @@ public final class OrderManager implements AutoCloseable {
             if (!o.id().startsWith("new-")) {
                 urgent.execute(() -> {
                     switch (cancelOne(o.id())) {
-                        case Accepted a -> say("Cancelled", Tone.INFO);
+                        case Accepted a -> say("Cancel accepted", Tone.INFO);
                         case Rejected j -> say("Not cancelled: " + j.reason(), Tone.BAD);
                         case Unknown u -> say("No answer about the cancel. Check the ladder, then try again", Tone.BAD);
                     }
@@ -480,11 +519,13 @@ public final class OrderManager implements AutoCloseable {
         say("Cancelling orders", Tone.INFO);
         long deadline = System.nanoTime() + timing.cancelWait.toNanos();
         Map<String, Long> asked = new HashMap<>();
-        while (!s.orders().isEmpty()) {
+        // Includes orders the broker accepted but does not list yet.
+        List<Order> left = working(v, null);
+        while (!left.isEmpty()) {
             if (System.nanoTime() > deadline) {
-                return s.orders().size() + " orders could not be cancelled, so nothing was closed";
+                return left.size() + " orders could not be cancelled, so nothing was closed";
             }
-            for (Order o : s.orders()) {
+            for (Order o : left) {
                 Long before = asked.get(o.id());
                 if (before == null || System.nanoTime() - before > 2_000_000_000L) {
                     asked.put(o.id(), System.nanoTime());
@@ -493,7 +534,8 @@ public final class OrderManager implements AutoCloseable {
                 }
             }
             s = read(v);
-            if (!s.orders().isEmpty()) {
+            left = working(v, null);
+            if (!left.isEmpty()) {
                 Thread.sleep(timing.poll);
             }
         }
@@ -517,13 +559,18 @@ public final class OrderManager implements AutoCloseable {
             pending.put(key, new Pending(order(key, r), v.symbol, null, null));
             v.closing = true;
             Result result = transmit(v, r, key, null);
-            if (!(result instanceof Accepted)) {
+            if (!(result instanceof Accepted accepted)) {
                 v.closing = false;
                 return result instanceof Rejected j ? "Still open. The closing order was rejected: " + j.reason() : null;
             }
             deadline = System.nanoTime() + timing.fillWait.toNanos();
             s = read(v);
             while (s.position().shares().signum() != 0) {
+                String refused = s.refused().get(accepted.id());
+                if (refused != null) {
+                    v.closing = false;
+                    return "Still open. The closing order was rejected: " + refused;
+                }
                 if (System.nanoTime() > deadline) {
                     return "NOT FLAT: " + s.position().shares().abs().stripTrailingZeros().toPlainString() + " shares still open"
                             + (s.orders().isEmpty() ? "" : ", closing order still working")
@@ -597,8 +644,7 @@ public final class OrderManager implements AutoCloseable {
         Set<String> skip = new HashSet<>();
         List<Order> onTheWay = new ArrayList<>();
         pending.forEach((key, p) -> {
-            boolean listed = p.accepted != null && s != null && s.asOf() > p.accepted;
-            if (key.equals(without) || listed || !p.symbol.equals(v.symbol)) {
+            if (key.equals(without) || listed(p, s) || !p.symbol.equals(v.symbol)) {
                 return;
             }
             onTheWay.add(p.order);

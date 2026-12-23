@@ -97,7 +97,7 @@ class SchwabFeedsTest {
         URI api = URI.create("http://127.0.0.1:" + rest.getAddress().getPort());
         SchwabAuth auth = new SchwabAuth(client, api, secrets, Clock.systemUTC());
         SchwabRest reader = new SchwabRest(client, api, auth);
-        account = new SchwabAccountFeed(reader, Duration.ofMinutes(5));
+        account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
         depth = new SchwabDepthFeed(l -> SchwabStream.connect(client, reader.userPreference(), auth.accessToken(), l),
                 activity::incrementAndGet, Duration.ofMillis(50));
     }
@@ -184,7 +184,7 @@ class SchwabFeedsTest {
         assertEquals(List.of(
                 new Order("1", Side.SELL, "SELL_SHORT", "LMT", Px.of(new BigDecimal("10.05")), new BigDecimal("60"), true, false),
                 new Order("4", Side.BUY, "BUY", "LMT", Px.of(new BigDecimal("9.90")), new BigDecimal("10"), false, false),
-                new Order("5", Side.SELL, "SELL", "STP", Px.of(new BigDecimal("9.80")), new BigDecimal("10"), false, true)), s.orders());
+                new Order("5", Side.SELL, "SELL", "STP LINKED", Px.of(new BigDecimal("9.80")), new BigDecimal("10"), false, true)), s.orders());
         assertTrue(http.stream().allMatch(r -> r.startsWith("GET ")));
     }
 

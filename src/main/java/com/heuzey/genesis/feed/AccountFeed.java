@@ -2,6 +2,8 @@ package com.heuzey.genesis.feed;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Position and working orders for one symbol, wherever the orders were placed. Read-only. */
 public interface AccountFeed extends AutoCloseable {
@@ -12,7 +14,8 @@ public interface AccountFeed extends AutoCloseable {
 
     /**
      * @param instruction Schwab's own word: BUY, SELL, SELL_SHORT or BUY_TO_COVER
-     * @param type        short order type for display, such as LMT or STP
+     * @param type        short order type for display, such as LMT or STP. Anything Genesis could not send itself says more,
+     *                    such as LMT GTC, and must not be replaced, because that would lose it
      * @param price       where it sits on the ladder in {@link Px} units, or 0 if it has no price
      * @param waiting     true if it is held until another order or condition happens
      */
@@ -28,8 +31,13 @@ public interface AccountFeed extends AutoCloseable {
         public static final Position FLAT = new Position(BigDecimal.ZERO, BigDecimal.ZERO, null);
     }
 
-    /** @param asOf {@link System#nanoTime} from just before reading began */
-    record Snapshot(String symbol, Position position, List<Order> orders, long asOf) {
+    /**
+     * @param orders  the open orders for this symbol
+     * @param listed  the ID of every order in the list, finished ones too. A broker can take a moment to list a new order.
+     * @param refused orders the broker turned down after first accepting them, with its reason
+     * @param asOf    {@link System#nanoTime} from just before reading began
+     */
+    record Snapshot(String symbol, Position position, List<Order> orders, Set<String> listed, Map<String, String> refused, long asOf) {
     }
 
     interface Listener {
@@ -40,6 +48,8 @@ public interface AccountFeed extends AutoCloseable {
     }
 
     void follow(String symbol, Listener listener);
+
+    void unfollow();
 
     /** Reads now, and blocks until done. Orders are read before the position. */
     Snapshot read(String symbol) throws Exception;
@@ -55,6 +65,10 @@ public interface AccountFeed extends AutoCloseable {
             @Override
             public void follow(String symbol, Listener listener) {
                 listener.onUnknown(why);
+            }
+
+            @Override
+            public void unfollow() {
             }
 
             @Override

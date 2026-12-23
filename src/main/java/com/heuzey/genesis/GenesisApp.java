@@ -17,14 +17,17 @@ import com.heuzey.genesis.orders.OrderRules;
 import com.heuzey.genesis.orders.SessionClock;
 import com.heuzey.genesis.orders.SimulatedGateway;
 import com.heuzey.genesis.schwab.KeychainSecretStore;
+import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAccountFeed;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabDepthFeed;
+import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabHours;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
 import com.heuzey.genesis.schwab.SecretStore;
 import com.heuzey.genesis.ui.LadderPane;
+import com.heuzey.genesis.ui.ModeSwitch;
 import com.heuzey.genesis.ui.TapePane;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
@@ -39,32 +42,43 @@ import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.stage.Stage;
 
 import java.net.http.HttpClient;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 /**
  * Entry point. {@code --feed=} picks the data: iex (default) or sip for live trades with Schwab depth,
  * test for Alpaca's test stream, or replay for a made-up market. {@code --debug} opens the timing box,
  * which Cmd+D also toggles. It never shows on the real feeds.
  *
- * <p>Orders are always simulated: there is no code here that can send one to Schwab. {@code --view-only}
- * shows the real position and orders instead, without order entry. {@code --time=08:30} sets the replay's
+ * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones by typing LIVE in
+ * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry. {@code --time=08:30} sets the replay's
  * starting time in New York, to try the other sessions.
  */
 public class GenesisApp extends Application {
 
-    private record Feeds(TradeFeed trades, DepthFeed depth, OrderManager orders, List<AutoCloseable> others) {
+    /** @param live how to trade for real, or null where that is not possible */
+    private record Feeds(TradeFeed trades, DepthFeed depth, OrderManager orders, Live live, List<AutoCloseable> others) {
+    }
+
+    /** @param connect makes the manager that sends real orders. Called only once the user has typed LIVE. */
+    private record Live(Supplier<OrderManager> connect, Callable<Instant> loginExpires) {
     }
 
     private Feeds feeds;
@@ -101,7 +115,14 @@ public class GenesisApp extends Application {
 
         SplitPane views = new SplitPane(ladder, tape);
         views.setDividerPositions(0.6);
-        Scene scene = new Scene(new BorderPane(views, top, null, null, null), 1300, 880);
+        BorderPane root = new BorderPane(views, top, null, null, null);
+        if (feeds.live != null) {
+            ModeSwitch mode = new ModeSwitch(ladder, feeds.orders, feeds.live.connect, feeds.live.loginExpires, root);
+            mode.setMinWidth(0);
+            HBox.setHgrow(mode, Priority.ALWAYS);
+            top.getChildren().add(mode);
+        }
+        Scene scene = new Scene(root, 1300, 880);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN), tape::toggleDebug);
         if (getParameters().getUnnamed().contains("--debug")) {
             tape.toggleDebug();
@@ -151,7 +172,7 @@ public class GenesisApp extends Application {
     private static Feeds connect(String choice, boolean viewOnly, LocalTime replayTime, SymbolContext context) {
         if (choice.equals("replay")) {
             ReplayFeed replay = new ReplayFeed();
-            return simulated(replay, replay.depth(), SessionClock.weekdays(startingAt(replayTime)), List.of());
+            return simulated(replay, replay.depth(), SessionClock.weekdays(startingAt(replayTime)), null, new CopyOnWriteArrayList<>());
         }
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         SecretStore secrets = new KeychainSecretStore("Genesis");
@@ -165,32 +186,44 @@ public class GenesisApp extends Application {
                 secrets.read(AlpacaStream.KEY_ID).orElseThrow(AlpacaTradeFeed.MissingKeys::new),
                 secrets.read(AlpacaStream.SECRET).orElseThrow(AlpacaTradeFeed.MissingKeys::new), listener));
         if (!info.isReal()) {
-            return simulated(trades, DepthFeed.none("The test feed has trades only"), SessionClock.weekdays(Clock.systemUTC()), List.of());
+            return simulated(trades, DepthFeed.none("The test feed has trades only"), SessionClock.weekdays(Clock.systemUTC()), null,
+                    new CopyOnWriteArrayList<>());
         }
-        SchwabAuth auth = new SchwabAuth(http, SchwabAuth.API, secrets, Clock.systemUTC());
-        SchwabRest rest = new SchwabRest(http, SchwabAuth.API, auth);
+        URI api = SchwabAuth.API;
+        SchwabAuth auth = new SchwabAuth(http, api, secrets, Clock.systemUTC());
+        SchwabRest rest = new SchwabRest(http, api, auth);
+        SchwabAccount number = new SchwabAccount(rest);
+        SchwabAccountFeed account = new SchwabAccountFeed(rest, number);
         SchwabHours hours = new SchwabHours(rest, Clock.systemUTC());
         context.onChange(symbol -> hours.refresh());
         SessionClock clock = new SessionClock(Clock.systemUTC(), hours);
         SchwabDepthFeed.Connector connector = listener -> SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener);
         if (viewOnly) {
-            SchwabAccountFeed account = new SchwabAccountFeed(rest);
             OrderManager orders = new OrderManager(new NoOrders(), account, new OrderRules(), clock, OrderLog.NONE,
                     OrderManager.Timing.NORMAL, "View only");
-            return new Feeds(trades, new SchwabDepthFeed(connector, account::refresh), orders, List.of(account, hours));
+            return new Feeds(trades, new SchwabDepthFeed(connector, account::refresh), orders, null, List.of(account, hours));
         }
-        return simulated(trades, new SchwabDepthFeed(connector, () -> {
-        }), clock, List.of(hours));
+        List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(account, hours));
+        Live live = new Live(() -> {
+            OrderManager real = new OrderManager(new SchwabGateway(http, api, auth, rest, number), account, new OrderRules(), clock,
+                    new OrderLog(logs(), "live"), OrderManager.Timing.LIVE, null);
+            closing.add(real::close);
+            return real;
+        }, () -> auth.current().loginExpires());
+        return simulated(trades, new SchwabDepthFeed(connector, account::refresh), clock, live, closing);
     }
 
-    /** Real or made-up prices, and always pretend orders. */
-    private static Feeds simulated(TradeFeed trades, DepthFeed depth, SessionClock clock, List<AutoCloseable> others) {
+    private static Path logs() {
+        return Path.of(System.getProperty("user.home"), "Library", "Logs", "Genesis");
+    }
+
+    /** Real or made-up prices, starting with pretend orders. */
+    private static Feeds simulated(TradeFeed trades, DepthFeed depth, SessionClock clock, Live live, List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
-        OrderLog log = new OrderLog(Path.of(System.getProperty("user.home"), "Library", "Logs", "Genesis"));
+        OrderLog log = new OrderLog(logs(), "sim");
         OrderManager orders = new OrderManager(broker, broker, new OrderRules(), clock, log, OrderManager.Timing.NORMAL, null);
-        List<AutoCloseable> closing = new java.util.ArrayList<>(others);
         closing.add(broker);
-        return new Feeds(trades, broker.watching(depth), orders, closing);
+        return new Feeds(trades, broker.watching(depth), orders, live, closing);
     }
 
     /** A clock that reads this time in New York now, on a weekday, and runs at normal speed. */

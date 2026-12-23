@@ -6,14 +6,22 @@ import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.orders.OrderRequest;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** Turns Schwab's JSON into feed types. VERIFY: field numbers and names come from open-source clients. */
 final class SchwabMessages {
@@ -23,6 +31,8 @@ final class SchwabMessages {
             "PENDING_CANCEL", "PENDING_REPLACE", "PENDING_ACKNOWLEDGEMENT", "PENDING_RECALL", "AWAITING_UR_OUT",
             "AWAITING_PARENT_ORDER", "AWAITING_CONDITION", "AWAITING_STOP_CONDITION", "AWAITING_MANUAL_REVIEW",
             "AWAITING_RELEASE_TIME");
+
+    private static final DateTimeFormatter SCHWAB_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]Z");
 
     private SchwabMessages() {
     }
@@ -107,13 +117,13 @@ final class SchwabMessages {
     static List<Order> openOrders(JsonNode orders, String symbol) {
         List<Order> result = new ArrayList<>();
         for (JsonNode order : orders) {
-            collect(order, symbol, result);
+            collect(order, symbol, false, result);
         }
         return result;
     }
 
     /** Brackets nest: the exits are children of the entry, sometimes two levels down. */
-    private static void collect(JsonNode o, String symbol, List<Order> into) {
+    private static void collect(JsonNode o, String symbol, boolean linked, List<Order> into) {
         JsonNode leg = o.path("orderLegCollection").path(0);
         String status = o.path("status").asString("");
         if (OPEN.contains(status) && leg.path("instrument").path("symbol").asString("").equals(symbol)) {
@@ -123,13 +133,83 @@ final class SchwabMessages {
             BigDecimal remaining = o.has("remainingQuantity") ? number(o, "remainingQuantity")
                     : number(o, "quantity").subtract(number(o, "filledQuantity"));
             into.add(new Order(o.path("orderId").asString(""),
-                    instruction.startsWith("BUY") ? Side.BUY : Side.SELL, instruction, shortType(type),
+                    instruction.startsWith("BUY") ? Side.BUY : Side.SELL, instruction, shortType(type) + extras(o, linked),
                     Px.of(number(o, stop ? "stopPrice" : "price")), remaining,
                     !o.path("session").asString("NORMAL").equals("NORMAL"), status.startsWith("AWAITING")));
         }
         for (JsonNode child : o.path("childOrderStrategies")) {
-            collect(child, symbol, into);
+            collect(child, symbol, true, into);
         }
+    }
+
+    /** What a replacement sent by Genesis would lose: it only sends single day orders. */
+    private static String extras(JsonNode o, boolean linked) {
+        String duration = o.path("duration").asString("DAY");
+        String session = o.path("session").asString("NORMAL");
+        String special = o.path("specialInstruction").asString("");
+        return (duration.equals("DAY") ? "" : duration.equals("GOOD_TILL_CANCEL") ? " GTC" : " " + duration.replace('_', ' '))
+                + (session.equals("NORMAL") || session.equals("SEAMLESS") ? "" : " " + session)
+                + (special.isEmpty() || special.equals("NONE") ? "" : " " + special.replace('_', ' '))
+                + (linked || o.path("orderLegCollection").size() > 1 ? " LINKED" : "");
+    }
+
+    private static void each(JsonNode orders, Consumer<JsonNode> action) {
+        for (JsonNode o : orders) {
+            action.accept(o);
+            each(o.path("childOrderStrategies"), action);
+        }
+    }
+
+    static Set<String> ids(JsonNode orders) {
+        Set<String> result = new HashSet<>();
+        each(orders, o -> result.add(o.path("orderId").asString("")));
+        return result;
+    }
+
+    /** Orders that were turned down, with Schwab's reason. */
+    static Map<String, String> refused(JsonNode orders) {
+        Map<String, String> result = new HashMap<>();
+        each(orders, o -> {
+            if (o.path("status").asString("").equals("REJECTED")) {
+                String why = o.path("statusDescription").asString("");
+                result.put(o.path("orderId").asString(""), why.isBlank() ? "Schwab gave no reason" : why);
+            }
+        });
+        return result;
+    }
+
+    /** The order that matches a request, entered since it was sent, whatever its status. */
+    static Optional<String> find(JsonNode orders, OrderRequest r, Instant sentAt, Set<String> known) {
+        List<String> found = new ArrayList<>();
+        for (JsonNode o : orders) {
+            JsonNode leg = o.path("orderLegCollection").path(0);
+            String id = o.path("orderId").asString("");
+            Instant entered = time(o.path("enteredTime").asString(""));
+            // Schwab's clock and ours can differ a little.
+            boolean recent = entered == null || !entered.isBefore(sentAt.minusSeconds(10));
+            if (recent && !id.isEmpty() && !known.contains(id)
+                    && leg.path("instrument").path("symbol").asString("").equals(r.symbol())
+                    && leg.path("instruction").asString("").equals(r.instruction().name())
+                    && o.path("orderType").asString("").equals(r.type().name())
+                    && o.path("session").asString("").equals(SchwabGateway.session(r.hours()))
+                    && number(o, "quantity").compareTo(BigDecimal.valueOf(r.shares())) == 0
+                    && (r.price() == 0 || Px.of(number(o, r.type() == OrderRequest.Type.STOP ? "stopPrice" : "price")) == r.price())) {
+                found.add(id);
+            }
+        }
+        return found.stream().findFirst();
+    }
+
+    /** Schwab writes +0000, without a colon. Null if it cannot be read. */
+    private static Instant time(String text) {
+        for (DateTimeFormatter f : List.of(DateTimeFormatter.ISO_OFFSET_DATE_TIME, SCHWAB_TIME)) {
+            try {
+                return OffsetDateTime.parse(text, f).toInstant();
+            } catch (DateTimeParseException e) {
+                // Try the next form.
+            }
+        }
+        return null;
     }
 
     private static String shortType(String type) {
@@ -144,7 +224,8 @@ final class SchwabMessages {
         };
     }
 
+    /** Also reads numbers written as text, which is how Schwab wants prices sent. */
     private static BigDecimal number(JsonNode n, String field) {
-        return n.path(field).decimalValue(BigDecimal.ZERO);
+        return n.path(field).asDecimal(BigDecimal.ZERO);
     }
 }
