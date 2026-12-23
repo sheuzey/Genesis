@@ -8,9 +8,11 @@ import com.heuzey.genesis.feed.Px;
  */
 public final class LadderGrid {
 
-    private static final int[] ZOOMS = {1, 2, 5, 10, 25, 50, 100};
+    /** In ticks. With one-cent ticks this runs from $0.01 to $5.00. */
+    private static final int[] ZOOMS = {1, 2, 5, 10, 25, 50, 100, 150, 200, 250, 500};
     /** The market price may wander this far from the top or bottom edge before the view recenters. */
     private static final double EDGE = 0.2;
+    private static final long CENTER_EVERY = 4_000_000_000L;
 
     private long tick = 100;
     private int zoom;
@@ -18,6 +20,7 @@ public final class LadderGrid {
     private long topRow;
     private boolean placed;
     private boolean following = true;
+    private long nextCenter;
 
     public long increment() {
         return tick * ZOOMS[zoom];
@@ -68,24 +71,38 @@ public final class LadderGrid {
         following = true;
     }
 
-    /** Recenters if the market has drifted near an edge. Never while the mouse is over the ladder. */
-    public boolean follow(long price, boolean mouseOver) {
+    /** Back to one tick per row, which is a cent for stocks at a dollar or more. */
+    public void resetZoom() {
+        zoom = 0;
+    }
+
+    /**
+     * Recenters every four seconds, and sooner if the market nears an edge. It keeps the zoom.
+     * Never while the mouse is over the ladder: the four seconds start when it leaves.
+     *
+     * @param now in nanoseconds
+     */
+    public boolean follow(long price, boolean mouseOver, long now) {
         if (!placed) {
+            nextCenter = now + CENTER_EVERY;
             center(price);
             return true;
         }
-        if (!following || mouseOver) {
+        if (mouseOver) {
+            nextCenter = now + CENTER_EVERY;
             return false;
         }
         long index = indexOf(rowOf(price));
-        if (index >= rows * EDGE && index < rows * (1 - EDGE)) {
+        boolean nearEdge = following && (index < rows * EDGE || index >= rows * (1 - EDGE));
+        if (!nearEdge && now - nextCenter < 0) {
             return false;
         }
+        nextCenter = now + CENTER_EVERY;
         center(price);
         return true;
     }
 
-    /** Moves the view, positive toward lower prices. The view then stays there until it is centered. */
+    /** Moves the view, positive toward lower prices. The market nearing an edge no longer recenters it, but the timer still does. */
     public void scroll(int by) {
         topRow -= by;
         following = false;

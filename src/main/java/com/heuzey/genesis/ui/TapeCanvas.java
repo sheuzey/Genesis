@@ -42,7 +42,6 @@ final class TapeCanvas extends Region {
 
     private static final Font NUMBERS = Font.font("Menlo", 13);
     private static final Font LABELS = Font.font("System", FontWeight.SEMI_BOLD, 11);
-    private static final Font MESSAGE = Font.font("System", 14);
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(FeedInfo.MARKET);
 
@@ -58,19 +57,19 @@ final class TapeCanvas extends Region {
 
     TapeCanvas() {
         getChildren().add(canvas);
-        setMinSize(320, 120);
+        setMinSize(columns.minimum(), 120);
         addEventHandler(MouseEvent.MOUSE_MOVED, e -> setCursor(divider(e) >= 0 ? Cursor.H_RESIZE : Cursor.DEFAULT));
         addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
             dragging = divider(e);
             if (dragging >= 0 && e.getClickCount() == 2) {
-                columns.reset(dragging);
+                columns.reset();
                 dragging = -1;
                 redraw = true;
             }
         });
         addEventHandler(MouseEvent.MOUSE_DRAGGED, e -> {
             if (dragging >= 0) {
-                columns.drag(dragging, e.getX(), getWidth());
+                columns.drag(dragging, e.getX());
                 redraw = true;
             }
         });
@@ -85,6 +84,7 @@ final class TapeCanvas extends Region {
     protected void layoutChildren() {
         canvas.setWidth(getWidth());
         canvas.setHeight(getHeight());
+        columns.fit(getWidth());
         redraw = true;
     }
 
@@ -106,7 +106,6 @@ final class TapeCanvas extends Region {
         double time = columns.left(TIME_COLUMN) + PAD;
         double price = columns.right(PRICE_COLUMN) - PAD;
         double size = columns.right(SIZE_COLUMN) - PAD;
-        double marks = columns.right(SIZE_COLUMN) + PAD;
 
         g.setFill(BACKGROUND);
         g.fillRect(0, 0, w, h);
@@ -123,7 +122,7 @@ final class TapeCanvas extends Region {
                 g.setFill(GAP);
                 g.fillRect(0, y, w, ROW);
                 text(g, LABELS, AMBER, TextAlignment.LEFT, "DISCONNECTED " + TIME.format(row.time()) + " to "
-                        + TIME.format(row.gapEnd()) + ": trades may be missing", time, mid);
+                        + TIME.format(row.gapEnd()) + ": trades may be missing", time, mid, w - 2 * PAD);
                 continue;
             }
             boolean colored = !row.cancelled() && row.side() != TapeRow.Side.NEUTRAL;
@@ -136,33 +135,28 @@ final class TapeCanvas extends Region {
                 g.fillRect(0, y, w, ROW);
             }
             Color color = colored ? BRIGHT : row.cancelled() ? MUTED : TEXT;
-            text(g, NUMBERS, color, TextAlignment.LEFT, TIME.format(row.time()), time, mid);
-            text(g, NUMBERS, color, TextAlignment.RIGHT, price(row.price()), price, mid);
-            text(g, NUMBERS, color, TextAlignment.RIGHT, sizes.format(row.size()), size, mid);
-            String mark = ((row.extended() ? "EXT " : "")
-                    + (row.cancelled() ? "CANCELLED" : row.corrected() ? "CORRECTED" : "")).strip();
-            if (!mark.isEmpty()) {
-                text(g, LABELS, colored ? BRIGHT : AMBER, TextAlignment.LEFT, mark, marks, mid);
-            }
+            text(g, NUMBERS, color, TextAlignment.LEFT, TIME.format(row.time()), time, mid, columns.right(TIME_COLUMN) - time);
+            text(g, NUMBERS, color, TextAlignment.RIGHT, price(row.price()), price, mid, price - columns.left(PRICE_COLUMN));
+            text(g, NUMBERS, color, TextAlignment.RIGHT, sizes.format(row.size()), size, mid, size - columns.left(SIZE_COLUMN));
             if (row.cancelled()) {
                 g.setStroke(MUTED);
                 g.strokeLine(time, Math.floor(mid) + 0.5, size, Math.floor(mid) + 0.5);
             }
         }
 
-        text(g, LABELS, MUTED, TextAlignment.LEFT, "TIME (ET)", time, HEADER / 2);
-        text(g, LABELS, MUTED, TextAlignment.RIGHT, "PRICE", price, HEADER / 2);
-        text(g, LABELS, MUTED, TextAlignment.RIGHT, "SIZE", size, HEADER / 2);
+        text(g, LABELS, MUTED, TextAlignment.LEFT, "TIME (ET)", time, HEADER / 2, w);
+        text(g, LABELS, MUTED, TextAlignment.RIGHT, "PRICE", price, HEADER / 2, w);
+        text(g, LABELS, MUTED, TextAlignment.RIGHT, "SIZE", size, HEADER / 2, w);
         g.setStroke(LINE);
         g.strokeLine(0, HEADER - 0.5, w, HEADER - 0.5);
         g.setStroke(THUMB);
-        for (int i = 0; i < columns.count(); i++) {
+        for (int i = 0; i < columns.dividers(); i++) {
             double x = Math.floor(columns.right(i)) + 0.5;
             g.strokeLine(x, 6, x, HEADER - 6);
         }
 
         if (count == 0) {
-            text(g, MESSAGE, MUTED, TextAlignment.CENTER, emptyMessage, w / 2, h / 2);
+            WrappedText.draw(g, emptyMessage, MUTED, BACKGROUND, w, h);
         } else if (count > visible) {
             double track = h - HEADER;
             double thumb = Math.max(24, track * visible / count);
@@ -171,11 +165,12 @@ final class TapeCanvas extends Region {
         }
     }
 
-    private static void text(GraphicsContext g, Font font, Color color, TextAlignment align, String s, double x, double y) {
+    private static void text(GraphicsContext g, Font font, Color color, TextAlignment align, String s, double x, double y,
+                             double most) {
         g.setFont(font);
         g.setFill(color);
         g.setTextAlign(align);
-        g.fillText(s, x, y);
+        g.fillText(s, x, y, Math.max(1, most));
     }
 
     /** At least two decimals, and every further one the trade really had. */

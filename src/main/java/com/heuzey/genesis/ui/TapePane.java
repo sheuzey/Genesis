@@ -16,7 +16,6 @@ import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 
@@ -65,8 +64,6 @@ public final class TapePane extends BorderPane {
         title.getStyleClass().add(Styles.TEXT_BOLD);
         badge.setPadding(new Insets(2, 8, 2, 8));
         status.getStyleClass().add(Styles.TEXT_MUTED);
-        Region space = new Region();
-        HBox.setHgrow(space, Priority.ALWAYS);
         TextField minimum = new TextField();
         minimum.setPromptText("Any");
         minimum.setPrefColumnCount(5);
@@ -74,14 +71,15 @@ public final class TapePane extends BorderPane {
         minimum.textProperty().addListener((o, was, now) -> minimumSize(minimum, now));
         Label minimumLabel = new Label("Min size");
         minimumLabel.getStyleClass().add(Styles.TEXT_MUTED);
-        HBox bar = new HBox(10, title, badge, status, space, count, minimumLabel, minimum);
-        bar.setAlignment(Pos.CENTER_LEFT);
+        HBox filter = new HBox(8, minimumLabel, minimum);
+        filter.setAlignment(Pos.CENTER_LEFT);
         // When space runs short only the status text shrinks. The feed name must always be readable.
         for (Region r : List.of(title, badge, count, minimumLabel, minimum)) {
             r.setMinWidth(Region.USE_PREF_SIZE);
         }
         status.setMinWidth(0);
-        bar.setPadding(new Insets(8, 14, 8, 14));
+        status.managedProperty().bind(status.textProperty().isNotEmpty());
+        FlowBar bar = new FlowBar(10, new Insets(8, 14, 8, 14)).left(title, badge, status).right(count, filter);
         count.getStyleClass().add(Styles.TEXT_MUTED);
         setTop(bar);
 

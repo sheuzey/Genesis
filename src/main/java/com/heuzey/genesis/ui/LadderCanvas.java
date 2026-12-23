@@ -58,7 +58,6 @@ final class LadderCanvas extends Region {
     /** Faint, so the sizes and prices under it stay readable. */
     private static final Color AVERAGE_ROW = Color.web("#f2cc60", 0.22);
     private static final Font TAG = Font.font("System", FontWeight.BOLD, 9);
-    private static final Font MESSAGE = Font.font("System", 14);
 
     private static final Color GHOST_BLOCKED = Color.web("#6e7681");
     private static final Color MISFIT = Color.web("#f0883e");
@@ -66,8 +65,13 @@ final class LadderCanvas extends Region {
     /** Width of the x at the right end of an order bubble. */
     private static final double CLOSE = 24;
 
-    /** A preview of the order that a click here would send. */
-    record Ghost(Side side, int row, String label, boolean blocked) {
+    /**
+     * A preview of an order that has not been sent.
+     *
+     * @param shares negative for a sell, and 0 if the order is blocked
+     * @param price  where it would fill
+     */
+    record Ghost(Side side, int row, String label, boolean blocked, long shares, long price) {
     }
 
     private final Canvas canvas = new Canvas();
@@ -75,7 +79,7 @@ final class LadderCanvas extends Region {
 
     LadderCanvas() {
         getChildren().add(canvas);
-        setMinSize(420, 120);
+        setMinSize(360, 120);
     }
 
     @Override
@@ -155,8 +159,13 @@ final class LadderCanvas extends Region {
         g.setTextBaseline(VPos.CENTER);
         if (grid.placed()) {
             rows(g, grid, depth, top, hover, w, buyEnd, bidEnd, priceEnd, askEnd);
-            if (position != null && position.shares().signum() != 0) {
-                profit(g, grid, top, position, bidEnd, sellEnd, w);
+            boolean held = position != null && position.shares().signum() != 0;
+            boolean preview = position != null && ghost != null && ghost.shares() != 0;
+            if (held || preview) {
+                profit(g, grid, position, preview ? ghost : null, sellEnd, w);
+            }
+            if (held) {
+                average(g, grid, top, position, bidEnd, sellEnd, w);
             }
             if (flash >= 0) {
                 g.setFill(FLASH);
@@ -169,9 +178,8 @@ final class LadderCanvas extends Region {
             }
         }
         if (!message.isEmpty()) {
-            g.setFill(Color.web("#0d1117", 0.85));
-            g.fillRect(0, h / 2 - 24, w, 48);
-            text(g, MESSAGE, MUTED, TextAlignment.CENTER, message, w / 2, h / 2, w - 2 * PAD);
+            WrappedText.draw(g, message, MUTED, Color.web("#0d1117", 0.85), w, h);
+            g.setTextBaseline(VPos.CENTER);
         }
 
         g.setFill(BACKGROUND);
@@ -181,7 +189,7 @@ final class LadderCanvas extends Region {
         header(g, "PRICE", bidEnd, priceEnd);
         header(g, "ASK SIZE", priceEnd, askEnd);
         header(g, "SELL ORDERS", askEnd, sellEnd);
-        header(g, "P/L", sellEnd, w);
+        header(g, position != null && ghost != null && ghost.shares() != 0 ? "IF FILLED" : "P/L", sellEnd, w);
         g.setStroke(LINE);
         g.strokeLine(0, HEADER - 0.5, w, HEADER - 0.5);
     }
@@ -222,29 +230,41 @@ final class LadderCanvas extends Region {
         }
     }
 
-    /** What the whole position would have made or lost at each price, and a highlight on the row of its average cost. */
-    private static void profit(GraphicsContext g, LadderGrid grid, Top top, Position position, double bidEnd,
-                               double from, double to) {
+    /**
+     * What the whole position would have made or lost at each price.
+     *
+     * @param ghost an order to count as filled, or null. The colors are then paler, as for the preview itself.
+     */
+    private static void profit(GraphicsContext g, LadderGrid grid, Position position, Ghost ghost, double from, double to) {
         for (int i = 0; i < grid.rows() && grid.priceAt(i) > 0; i++) {
-            BigDecimal value = Profit.open(position, grid.priceAt(i));
+            BigDecimal value = ghost == null ? Profit.open(position, grid.priceAt(i))
+                    : Profit.ifFilled(position, ghost.shares(), ghost.price(), grid.priceAt(i));
             if (value.signum() != 0) {
-                g.setFill(value.signum() > 0 ? BID_BEST : ASK_BEST);
+                Color color = value.signum() > 0 ? BID_BEST : ASK_BEST;
+                g.setFill(ghost == null ? color : color.deriveColor(0, 1, 1, 0.6));
                 g.fillRect(from, HEADER + i * ROW, to - from, ROW - 1);
             }
             text(g, NUMBERS, value.signum() == 0 ? TEXT : BRIGHT, TextAlignment.RIGHT,
                     money(value), to - PAD, HEADER + (i + 0.5) * ROW, to - from - PAD - 2);
         }
+    }
+
+    /** Highlights the row of the average cost. */
+    private static void average(GraphicsContext g, LadderGrid grid, Top top, Position position, double bidEnd, double from, double to) {
         long index = grid.indexOf(grid.rowOf(Px.of(position.averagePrice())));
+        // Beside the price if there is room for both, otherwise at the left edge.
+        boolean roomy = (EDGES[2] - EDGES[1]) * to >= 112;
+        double tag = roomy ? bidEnd + 4 : 4;
         if (index >= 0 && index < grid.rows()) {
             double y = HEADER + index * ROW;
             g.setFill(AVERAGE_ROW);
             g.fillRect(0, y, from, ROW - 1);
-            boolean onMarket = top != null && top.last() > 0 && grid.indexOf(grid.rowOf(top.last())) == index;
-            text(g, TAG, onMarket ? BRIGHT : AVERAGE, TextAlignment.LEFT, "AVG", bidEnd + 5, y + ROW / 2, 24);
+            boolean onMarket = roomy && top != null && top.last() > 0 && grid.indexOf(grid.rowOf(top.last())) == index;
+            text(g, TAG, onMarket ? BRIGHT : AVERAGE, TextAlignment.LEFT, "AVG", tag, y + ROW / 2, 24);
         } else {
             // Off screen: point toward it from the nearest edge.
             boolean above = index < 0;
-            text(g, TAG, AVERAGE, TextAlignment.LEFT, above ? "▲AVG" : "▼AVG", bidEnd + 3,
+            text(g, TAG, AVERAGE, TextAlignment.LEFT, above ? "▲AVG" : "▼AVG", tag,
                     HEADER + (above ? 0.5 : grid.rows() - 0.5) * ROW, 29);
         }
     }

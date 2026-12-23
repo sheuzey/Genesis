@@ -25,7 +25,8 @@ public sealed interface Intent {
         BID, ASK
     }
 
-    record Market(Side side, long shares) implements Intent {
+    /** @param hours the selected hours. Only REG is allowed: a market order cannot work in extended hours. */
+    record Market(Side side, long shares, Hours hours) implements Intent {
     }
 
     /** Dragging a working order to a new price. A limit may be dragged through the market. */

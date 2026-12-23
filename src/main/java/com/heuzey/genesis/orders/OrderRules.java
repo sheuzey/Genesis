@@ -65,7 +65,7 @@ public final class OrderRules {
 
     private Decision market(Intent.Market i, Context c) {
         return check(i, new OrderRequest(c.symbol, Instruction.of(i.side(), c.position.shares()), Type.MARKET, 0, i.shares(),
-                Hours.REG), false, null, c);
+                i.hours()), false, null, c);
     }
 
     /** A moved order keeps its type, so a limit dragged through the market becomes marketable. */
@@ -129,6 +129,9 @@ public final class OrderRules {
         }
         if (s != Session.REGULAR && r.type() == Type.MARKET) {
             return "Market orders only work in regular hours";
+        }
+        if (r.type() == Type.MARKET && r.hours() != Hours.REG) {
+            return "Choose REG for market orders";
         }
         if (s == Session.CLOSED && r.hours() == Hours.EXT) {
             return "Extended hours are closed";

@@ -421,7 +421,7 @@ public final class OrderManager implements AutoCloseable {
     private Intent opening(View v, BigDecimal was) {
         Side side = was.signum() > 0 ? Side.SELL : Side.BUY;
         long shares = was.abs().longValue();
-        return clock.session() == Session.REGULAR ? new Intent.Market(side, shares)
+        return clock.session() == Session.REGULAR ? new Intent.Market(side, shares, Hours.REG)
                 : new Intent.Click(side, rules.through(side, v.market.top()), shares, Hours.EXT, true);
     }
 
