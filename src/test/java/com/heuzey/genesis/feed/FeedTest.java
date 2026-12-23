@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,11 +28,23 @@ class FeedTest {
         c.onChange(seen::add);
         c.onChange(seen::add);
         assertTrue(c.load(" aapl "));
-        assertFalse(c.load(""));
         assertFalse(c.load("AA PL"));
         assertFalse(c.load("123"));
         assertTrue(c.load("brk.b"));
         assertEquals(List.of("AAPL", "AAPL", "BRK.B", "BRK.B"), seen);
         assertEquals("BRK.B", c.symbol().orElseThrow());
+    }
+
+    @Test
+    void blankTextClearsTheSymbolOnce() {
+        SymbolContext c = new SymbolContext();
+        List<String> seen = new ArrayList<>();
+        c.onChange(seen::add);
+        assertTrue(c.load(""));
+        c.load("AAPL");
+        assertTrue(c.load("  "));
+        assertTrue(c.load(""));
+        c.load("MSFT");
+        assertEquals(Arrays.asList("AAPL", null, "MSFT"), seen);
     }
 }

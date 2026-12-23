@@ -153,6 +153,7 @@ public final class OrderManager implements AutoCloseable {
         if (old != null) {
             account.unfollow(old.listener);
         }
+        say("", Tone.INFO);
         changes.incrementAndGet();
     }
 

@@ -54,7 +54,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17+)
 ./gradlew run --args='--feed=replay'
 ```
 
-Type a symbol and press Return. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
+Type a symbol and press Return or Tab. Emptying the box clears the ladder and tape. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
 
 In IntelliJ, use the `Genesis (replay)` or `Genesis (live IEX)` run configuration.
 

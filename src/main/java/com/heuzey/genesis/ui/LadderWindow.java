@@ -16,6 +16,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -48,7 +49,26 @@ final class LadderWindow {
         symbol.setPromptText("Symbol");
         symbol.setPrefColumnCount(8);
         symbol.setOnAction(e -> symbol.pseudoClassStateChanged(Styles.STATE_DANGER, !context.load(symbol.getText())));
+        // Tab loads like Return, then moves on to the quantity. It does not reload a symbol that is already there.
+        symbol.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            boolean changed = !symbol.getText().strip().equalsIgnoreCase(context.symbol().orElse(""));
+            if (e.getCode() == KeyCode.TAB && !e.isShiftDown() && changed && !context.load(symbol.getText())) {
+                symbol.pseudoClassStateChanged(Styles.STATE_DANGER, true);
+                e.consume();
+            }
+        });
+        // An empty box must never stand next to a ladder that still trades the old symbol.
+        symbol.textProperty().addListener((o, before, now) -> {
+            symbol.pseudoClassStateChanged(Styles.STATE_DANGER, false);
+            if (now.isBlank()) {
+                context.load("");
+            }
+        });
         context.onChange(s -> {
+            if (s == null) {
+                stage.setTitle("Genesis");
+                return;
+            }
             symbol.setText(s);
             symbol.selectAll();
             stage.setTitle("Genesis: " + s);
