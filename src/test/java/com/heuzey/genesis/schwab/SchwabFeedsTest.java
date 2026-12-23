@@ -73,7 +73,8 @@ class SchwabFeedsTest {
                 JsonNode r = Json.MAPPER.readTree(text).path("requests").path(0);
                 requests.add(r.path("service").asString() + " " + r.path("command").asString() + " "
                         + r.path("parameters").path("keys").asString(""));
-                c.send("{\"response\":[{\"requestid\":\"" + r.path("requestid").asString() + "\",\"content\":{\"code\":0}}]}");
+                int code = r.path("parameters").path("keys").asString("").equals("REFUSED") ? 19 : 0;
+                c.send("{\"response\":[{\"requestid\":\"" + r.path("requestid").asString() + "\",\"content\":{\"code\":" + code + "}}]}");
             }
         });
         rest = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -97,7 +98,7 @@ class SchwabFeedsTest {
         URI api = URI.create("http://127.0.0.1:" + rest.getAddress().getPort());
         SchwabAuth auth = new SchwabAuth(client, api, secrets, Clock.systemUTC());
         SchwabRest reader = new SchwabRest(client, api, auth);
-        account = new SchwabAccountFeed(reader, Duration.ofMinutes(5));
+        account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
         depth = new SchwabDepthFeed(l -> SchwabStream.connect(client, reader.userPreference(), auth.accessToken(), l),
                 activity::incrementAndGet, Duration.ofMillis(50));
     }
@@ -184,7 +185,7 @@ class SchwabFeedsTest {
         assertEquals(List.of(
                 new Order("1", Side.SELL, "SELL_SHORT", "LMT", Px.of(new BigDecimal("10.05")), new BigDecimal("60"), true, false),
                 new Order("4", Side.BUY, "BUY", "LMT", Px.of(new BigDecimal("9.90")), new BigDecimal("10"), false, false),
-                new Order("5", Side.SELL, "SELL", "STP", Px.of(new BigDecimal("9.80")), new BigDecimal("10"), false, true)), s.orders());
+                new Order("5", Side.SELL, "SELL", "STP LINKED", Px.of(new BigDecimal("9.80")), new BigDecimal("10"), false, true)), s.orders());
         assertTrue(http.stream().allMatch(r -> r.startsWith("GET ")));
     }
 
@@ -207,5 +208,95 @@ class SchwabFeedsTest {
         account.follow("TEST", a);
         until("the refusal", () -> a.unknown() != null && a.unknown().contains("has 2"));
         assertTrue(http.stream().noneMatch(r -> r.contains("/orders")));
+    }
+
+    @Test
+    void aSecondSymbolIsAddedWithoutReplacingTheFirst() throws Exception {
+        MarketState m = new MarketState();
+        MarketState other = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        requests.clear();
+        depth.subscribe("OTHER", other);
+        until("the other", () -> other.state().status() == Status.LIVE);
+        assertEquals(List.of("LEVELONE_EQUITIES ADD OTHER", "NYSE_BOOK ADD OTHER", "NASDAQ_BOOK ADD OTHER"), requests);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02},{\"key\":\"OTHER\",\"1\":20.01,\"2\":20.03,\"3\":20.02}"));
+        until("both quotes", () -> m.top() != null && other.top() != null);
+        assertEquals(100_100, m.top().bid());
+        assertEquals(200_100, other.top().bid());
+
+        requests.clear();
+        depth.unsubscribe(other);
+        until("the end", () -> requests.size() == 3);
+        assertEquals("LEVELONE_EQUITIES UNSUBS OTHER", requests.getFirst());
+        assertEquals(Status.LIVE, m.state().status());
+    }
+
+    @Test
+    void aSecondWindowOnTheSameSymbolStartsWithWhatIsKnown() throws Exception {
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02}"));
+        connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[]}"));
+        until("the book", () -> !m.books().isEmpty());
+        int before = requests.size();
+        MarketState second = new MarketState();
+        depth.subscribe("TEST", second);
+        assertEquals(Status.LIVE, second.state().status());
+        assertEquals(100_100, second.top().bid());
+        assertEquals(1, second.books().size());
+
+        depth.unsubscribe(m);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"2\":10.04}"));
+        until("the new ask", () -> second.top().ask() == 100_400);
+        assertEquals(100_300, m.top().ask());
+        assertEquals(before, requests.size());
+    }
+
+    @Test
+    void aSymbolDroppedAndWantedAgainAtOnceComesBack() throws Exception {
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        for (int i = 0; i < 20; i++) {
+            MarketState next = new MarketState();
+            depth.unsubscribe(m);
+            depth.subscribe("TEST", next);
+            until("live again", () -> next.state().status() == Status.LIVE);
+            depth.unsubscribe(next);
+            depth.subscribe("TEST", m);
+            until("live once more", () -> m.state().status() == Status.LIVE);
+        }
+    }
+
+    @Test
+    void oneRefusedSymbolLeavesTheOthersAlone() throws Exception {
+        MarketState m = new MarketState();
+        MarketState bad = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        Connection first = connection;
+        depth.subscribe("REFUSED", bad);
+        until("the refusal", () -> bad.state().status() == Status.RECONNECTING);
+        assertEquals(Status.LIVE, m.state().status());
+        assertSame(first, connection);
+    }
+
+    @Test
+    void oneAccountReadServesEveryWindow() throws Exception {
+        AccountState a = new AccountState();
+        AccountState b = new AccountState();
+        account.follow("TEST", a);
+        account.follow("OTHER", b);
+        until("both", () -> a.snapshot() != null && b.snapshot() != null);
+        assertEquals("OTHER", b.snapshot().symbol());
+        assertEquals(1, b.snapshot().orders().size());
+        Thread.sleep(700);
+        int before = http.size();
+        account.refresh();
+        until("a read", () -> http.size() >= before + 2);
+        Thread.sleep(300);
+        assertEquals(before + 2, http.size());
     }
 }

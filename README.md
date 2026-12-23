@@ -1,10 +1,10 @@
 # Genesis
 
-A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol.
+A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol. Open one window for each stock you follow.
 
 ![The ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
 
-> **Orders are simulated.** Genesis has no code that can send an order to Schwab yet. The live data connections are written, but have only been tested against fake servers so far.
+> **Not yet tested with real money.** Orders are simulated at every launch. Real orders through Schwab are written, but have only been tested against a fake Schwab server so far, and so have the live data connections.
 
 ## Status
 
@@ -14,8 +14,8 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 | 2. Time & Sales | Done |
 | 3. View-only ladder | Built; not yet compared with thinkorswim |
 | 4. Simulated trading | Done |
-| 5. Live orders through Schwab | Next |
-| 6. Bracket orders, hotkeys, saved settings | Planned |
+| 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
+| 6. Bracket orders, hotkeys, more saved settings | Planned |
 
 ## What it does
 
@@ -26,7 +26,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Your average price highlighted in yellow, and your profit or loss at every price
 - A preview of each order before you send it, with the profit or loss if it fills
 
-**Orders** (simulated)
+**Orders** (simulated, or real after typing `LIVE`)
 - Click the ladder to place limits and stops, drag an order to move it, click its × to cancel it
 - One-click buttons for the bid, the ask and market orders
 - Flatten and Reverse
@@ -37,6 +37,12 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Trades at or above the ask in green, at or below the bid in red
 - Minimum size filter
 - Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
+
+**Windows**
+- **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes and symbols, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
+- The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
 
 ## Try it
 
@@ -49,7 +55,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17+)
 ./gradlew run --args='--feed=replay'
 ```
 
-Type a symbol and press Return. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
+Type a symbol and press Return or Tab. Emptying the box clears the ladder and tape. Any symbol works on the simulated market, and three act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
 
 In IntelliJ, use the `Genesis (replay)` or `Genesis (live IEX)` run configuration.
 
@@ -99,12 +105,21 @@ You need a Schwab developer app with Trader API access (callback `https://127.0.
 ./measure keys     # store the keys in the macOS Keychain
 ./measure login    # log in to Schwab in the browser, about every 7 days
 ./measure check    # test the connection
+./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
 ./gradlew run
 ```
 
 Keys and logins are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
 `./measure run SYMBOL` records how fast each feed delivers and adds the result to [docs/feed-measurements.md](docs/feed-measurements.md).
+
+### Real orders
+
+Choose **Go live…** at the top right, type `LIVE` and press Return. That window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on the live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
+
+- An order that gets no clear answer is never sent again. Genesis looks for it, and blocks new orders in that symbol until it is found or you confirm that it does not exist.
+- Orders placed in thinkorswim appear on the ladder too. Good-till-cancelled and linked orders can be cancelled but not dragged, because Genesis would turn them into plain day orders.
+- Orders stay at Schwab when Genesis closes or goes back to simulated.
 
 ## Development
 
@@ -114,16 +129,16 @@ Keys and logins are kept only in the macOS Keychain, never in this repository. T
 ./gradlew jlink    # standalone app: build/image/bin/Genesis
 ```
 
-Built with Java 25, JavaFX 25 and AtlantaFX. The code is in `src/main/java/com/heuzey/genesis`:
+Built with Java 25, JavaFX 25 and AtlantaFX. It runs on the ZGC garbage collector, so memory cleanup never holds up the ladder; the settings are in `build.gradle`. The code is in `src/main/java/com/heuzey/genesis`:
 
 | Package | Contents |
 |---|---|
-| `ui` | The ladder and tape views |
+| `ui` | The windows, with their ladder and tape views |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
 | `feed` | Feed interfaces, reconnecting, the simulated market |
-| `schwab`, `alpaca` | Connections to the two providers |
+| `schwab`, `alpaca` | Connections to the two providers. Only `SchwabGateway` can send real orders. |
 | `net` | JSON and WebSocket helpers |
 | `measure` | The `./measure` tool |
 
-Order requests are logged in `~/Library/Logs/Genesis`.
+Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.

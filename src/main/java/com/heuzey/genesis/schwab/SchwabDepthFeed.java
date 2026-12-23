@@ -2,13 +2,19 @@ package com.heuzey.genesis.schwab;
 
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Schwab depth from both books, plus level one. Owns the one stream connection Schwab allows. */
+/** Schwab depth from both books, plus level one, for any number of symbols. Owns the one stream connection Schwab allows. */
 public final class SchwabDepthFeed implements DepthFeed {
 
     /** Opens a logged-in stream. Runs off the UI thread. */
@@ -17,14 +23,61 @@ public final class SchwabDepthFeed implements DepthFeed {
         SchwabStream connect(SchwabStream.Listener listener) throws Exception;
     }
 
-    private static final class Subscription {
-        final String symbol;
-        final DepthListener listener;
-        final SchwabMessages.TopMerger top = new SchwabMessages.TopMerger();
+    /** Everyone who follows one symbol, and what is known about it. */
+    private static final class Route {
+        private final String symbol;
+        private final List<DepthListener> listeners = new ArrayList<>();
+        private final Map<String, DepthListener.Book> books = new HashMap<>();
+        private SchwabMessages.TopMerger merger = new SchwabMessages.TopMerger();
+        private DepthListener.Top top;
+        private FeedEvent.State state;
 
-        Subscription(String symbol, DepthListener listener) {
+        Route(String symbol) {
             this.symbol = symbol;
-            this.listener = listener;
+        }
+
+        /** Schwab sends a full quote only once per connection, so a later listener gets it from here. */
+        synchronized void add(DepthListener listener) {
+            listeners.add(listener);
+            if (state != null) {
+                listener.onState(state);
+            }
+            books.values().forEach(listener::onBook);
+            if (top != null) {
+                listener.onTop(top);
+                listener.onShorting(merger.shorting(symbol));
+            }
+        }
+
+        /** Returns true if nobody is left. */
+        synchronized boolean remove(DepthListener listener) {
+            listeners.remove(listener);
+            return listeners.isEmpty();
+        }
+
+        synchronized void onState(FeedEvent.State newState) {
+            state = newState;
+            if (state.status() != FeedEvent.Status.LIVE) {
+                books.clear();
+                merger = new SchwabMessages.TopMerger();
+                top = null;
+            }
+            listeners.forEach(l -> l.onState(newState));
+        }
+
+        synchronized void onData(String service, JsonNode content, Arrival at) {
+            if (service.equals("LEVELONE_EQUITIES")) {
+                top = merger.merge(content, at);
+                DepthListener.Shorting shorting = merger.shorting(symbol);
+                listeners.forEach(l -> {
+                    l.onTop(top);
+                    l.onShorting(shorting);
+                });
+            } else if (service.endsWith("_BOOK")) {
+                DepthListener.Book book = SchwabMessages.book(service, content, at);
+                books.put(service, book);
+                listeners.forEach(l -> l.onBook(book));
+            }
         }
     }
 
@@ -33,7 +86,7 @@ public final class SchwabDepthFeed implements DepthFeed {
     private final Connector connector;
     private final Runnable onAccountActivity;
     private final KeptConnection<SchwabStream> connection;
-    private volatile Subscription wanted;
+    private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
     /** @param onAccountActivity called when Schwab reports any change to an order */
     public SchwabDepthFeed(Connector connector, Runnable onAccountActivity) {
@@ -47,23 +100,25 @@ public final class SchwabDepthFeed implements DepthFeed {
     }
 
     @Override
-    public void subscribe(String symbol, DepthListener listener) {
-        wanted = new Subscription(symbol, listener);
-        connection.follow(symbol, listener::onState);
+    public synchronized void subscribe(String symbol, DepthListener listener) {
+        Route route = routes.computeIfAbsent(symbol, Route::new);
+        route.add(listener);
+        connection.follow(symbol, route::onState);
     }
 
     @Override
-    public void unsubscribe(String symbol) {
-        Subscription s = wanted;
-        if (s != null && s.symbol.equals(symbol)) {
-            wanted = null;
-        }
-        connection.unfollow(symbol);
+    public synchronized void unsubscribe(DepthListener listener) {
+        routes.forEach((symbol, route) -> {
+            if (route.remove(listener)) {
+                routes.remove(symbol);
+                connection.unfollow(symbol);
+            }
+        });
     }
 
     @Override
     public void close() {
-        wanted = null;
+        routes.clear();
         connection.close();
     }
 
@@ -72,15 +127,9 @@ public final class SchwabDepthFeed implements DepthFeed {
             onAccountActivity.run();
             return;
         }
-        Subscription s = wanted;
-        if (s == null || !content.path("key").asString("").equals(s.symbol)) {
-            return;
-        }
-        if (service.equals("LEVELONE_EQUITIES")) {
-            s.listener.onTop(s.top.merge(content, at));
-            s.listener.onShorting(s.top.shorting(s.symbol));
-        } else if (service.endsWith("_BOOK")) {
-            s.listener.onBook(SchwabMessages.book(service, content, at));
+        Route route = routes.get(content.path("key").asString(""));
+        if (route != null) {
+            route.onData(service, content, at);
         }
     }
 
@@ -143,6 +192,11 @@ public final class SchwabDepthFeed implements DepthFeed {
         @Override
         public boolean isPermanent(Exception e) {
             return e instanceof SchwabAuth.LoginRequired;
+        }
+
+        @Override
+        public boolean isRefusal(Exception e) {
+            return e instanceof SchwabStream.Refused;
         }
     }
 }

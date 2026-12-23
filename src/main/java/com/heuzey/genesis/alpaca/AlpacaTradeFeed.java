@@ -9,8 +9,13 @@ import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Alpaca trades for one symbol at a time. Reconnects by itself, and reports each break in the data. */
+/** Alpaca trades for any number of symbols over one connection. Reconnects by itself, and reports each break in the data. */
 public final class AlpacaTradeFeed implements TradeFeed {
 
     /** Opens a logged-in stream. Runs off the UI thread, so it may read the Keychain. */
@@ -19,12 +24,41 @@ public final class AlpacaTradeFeed implements TradeFeed {
         AlpacaStream connect(AlpacaStream.Listener listener) throws Exception;
     }
 
-    private record Subscription(String symbol, TradeListener listener) {
+    /** Everyone who follows one symbol. */
+    private static final class Route {
+        private final List<TradeListener> listeners = new ArrayList<>();
+        private FeedEvent state;
+        private FeedEvent quote;
+
+        synchronized void add(TradeListener listener) {
+            listeners.add(listener);
+            for (FeedEvent known : Arrays.asList(state, quote)) {
+                if (known != null) {
+                    listener.on(known);
+                }
+            }
+        }
+
+        /** Returns true if nobody is left. */
+        synchronized boolean remove(TradeListener listener) {
+            listeners.remove(listener);
+            return listeners.isEmpty();
+        }
+
+        synchronized void on(FeedEvent event) {
+            if (event instanceof FeedEvent.State) {
+                state = event;
+                quote = null;
+            } else if (event instanceof FeedEvent.Quote) {
+                quote = event;
+            }
+            listeners.forEach(l -> l.on(event));
+        }
     }
 
     private final FeedInfo info;
     private final KeptConnection<AlpacaStream> connection;
-    private volatile Subscription wanted;
+    private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
     public AlpacaTradeFeed(FeedInfo info, Connector connector) {
         this(info, connector, Duration.ofSeconds(1));
@@ -41,30 +75,32 @@ public final class AlpacaTradeFeed implements TradeFeed {
     }
 
     @Override
-    public void subscribe(String symbol, TradeListener listener) {
-        wanted = new Subscription(symbol, listener);
-        connection.follow(symbol, listener::on);
+    public synchronized void subscribe(String symbol, TradeListener listener) {
+        Route route = routes.computeIfAbsent(symbol, s -> new Route());
+        route.add(listener);
+        connection.follow(symbol, route::on);
     }
 
     @Override
-    public void unsubscribe(String symbol) {
-        Subscription s = wanted;
-        if (s != null && s.symbol.equals(symbol)) {
-            wanted = null;
-        }
-        connection.unfollow(symbol);
+    public synchronized void unsubscribe(TradeListener listener) {
+        routes.forEach((symbol, route) -> {
+            if (route.remove(listener)) {
+                routes.remove(symbol);
+                connection.unfollow(symbol);
+            }
+        });
     }
 
     @Override
     public void close() {
-        wanted = null;
+        routes.clear();
         connection.close();
     }
 
     private void deliver(FeedEvent event) {
-        Subscription s = wanted;
-        if (event != null && s != null && symbolOf(event).equals(s.symbol)) {
-            s.listener.on(event);
+        Route route = event == null ? null : routes.get(symbolOf(event));
+        if (route != null) {
+            route.on(event);
         }
     }
 
@@ -130,6 +166,11 @@ public final class AlpacaTradeFeed implements TradeFeed {
         @Override
         public boolean isPermanent(Exception e) {
             return e instanceof MissingKeys || e instanceof AlpacaStream.Rejected r && r.permanent();
+        }
+
+        @Override
+        public boolean isRefusal(Exception e) {
+            return e instanceof AlpacaStream.Rejected r && r.permanent();
         }
     }
 

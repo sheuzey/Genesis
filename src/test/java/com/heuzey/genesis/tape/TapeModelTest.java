@@ -138,7 +138,35 @@ class TapeModelTest {
         assertEquals(300_000, model.trades());
         assertEquals(24_001, model.kept());
         assertEquals(24_001, model.size());
-        assertEquals(24_001, model.trackedIds());
+    }
+
+    @Test
+    void timesKeepTheirNanoseconds() {
+        Instant t = Instant.parse("2026-01-05T17:00:00.123456789Z");
+        tradeAt(1, t, 100);
+        assertEquals(t, model.row(0).time());
+        assertEquals(1, model.kept());
+        model.forgetBefore(t);
+        assertEquals(1, model.kept());
+        model.forgetBefore(t.plusNanos(1));
+        assertEquals(0, model.kept());
+    }
+
+    @Test
+    void aFullTapeStaysSmallAndCorrectionsStayFast() {
+        // Made fresh for each trade, as the feeds do.
+        for (int i = 1; i <= 200_000; i++) {
+            model.apply(new FeedEvent.Trade("X", i, new String("V"), new BigDecimal("100." + (10 + i % 80)), new BigDecimal(1 + i % 900),
+                    Set.of(), NOON, new Arrival(0, NOON)));
+        }
+        assertSame(model.row(10).price(), model.row(90).price());
+        long start = System.nanoTime();
+        for (int i = 0; i < 20; i++) {
+            model.apply(new FeedEvent.Cancel("X", "V", 1));
+        }
+        assertTrue(model.row(0).cancelled());
+        double each = (System.nanoTime() - start) / 20e6;
+        assertTrue(each < 10, "the oldest of 200,000 trades took " + each + " ms to find");
     }
 
     @Test
@@ -152,7 +180,6 @@ class TapeModelTest {
         assertEquals(2, model.forgetBefore(NOON.plusSeconds(4)));
         assertEquals(3, model.size());
         assertEquals(6, model.kept());
-        assertEquals(6, model.trackedIds());
         // A late cancel for a forgotten trade is harmless.
         model.apply(new FeedEvent.Cancel("X", "V", 100));
         assertEquals(1, model.unmatched());

@@ -137,6 +137,7 @@ class AlpacaTradeFeedTest {
         TapeInbox old = new TapeInbox();
         feed.subscribe("OLD", old);
         until("the first subscription", () -> requests.contains("subscribe OLD"));
+        feed.unsubscribe(old);
         feed.subscribe("NEW", inbox);
         until("live", () -> model.state().status() == Status.LIVE);
         connection.send("[" + trade("OLD", 1, "99.00") + "," + trade("NEW", 2, "10.00") + "]");
@@ -158,5 +159,26 @@ class AlpacaTradeFeedTest {
         refuseKeys = false;
         feed.subscribe("TEST", inbox);
         until("live", () -> model.state().status() == Status.LIVE);
+    }
+
+    @Test
+    void twoWindowsShareTheConnection() throws Exception {
+        TapeInbox other = new TapeInbox();
+        TapeInbox same = new TapeInbox();
+        feed.subscribe("TEST", inbox);
+        until("the first", () -> requests.size() == 1);
+        feed.subscribe("OTHER", other);
+        until("both", () -> requests.size() == 2 && model.state().status() == Status.LIVE);
+        feed.subscribe("TEST", same);
+        connection.send("[" + trade("TEST", 1, "10.00") + "," + trade("OTHER", 2, "20.00") + "]");
+        until("the trades", () -> model.trades() == 1 && other.tradesReceived() == 1 && same.tradesReceived() == 1);
+        feed.unsubscribe(same);
+        feed.unsubscribe(other);
+        until("the other to go", () -> requests.contains("unsubscribe OTHER"));
+        connection.send("[" + trade("TEST", 3, "10.01") + "]");
+        until("the next trade", () -> model.trades() == 2);
+        assertEquals(1, same.tradesReceived());
+        assertEquals(List.of("subscribe TEST", "subscribe OTHER", "unsubscribe OTHER"), requests);
+        assertEquals(1, connections.get());
     }
 }

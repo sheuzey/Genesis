@@ -1,11 +1,17 @@
 package com.heuzey.genesis.measure;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.orders.Hours;
+import com.heuzey.genesis.orders.Instruction;
+import com.heuzey.genesis.orders.OrderRequest;
 import com.heuzey.genesis.schwab.CallbackServer;
 import com.heuzey.genesis.schwab.KeychainSecretStore;
+import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
 import com.heuzey.genesis.schwab.SecretStore;
@@ -47,6 +53,8 @@ public final class MeasureCli {
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
                 --alpaca FEED  iex (default), sip or test
+              preview SYMBOL PRICE
+                               Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
             """;
 
@@ -56,9 +64,11 @@ public final class MeasureCli {
     private final SchwabRest rest;
     private final URI alpaca;
     private final Path root;
+    private final URI api;
 
     MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, Path root) {
         this.secrets = secrets;
+        this.api = schwabApi;
         this.auth = new SchwabAuth(http, schwabApi, secrets, Clock.systemUTC());
         this.rest = new SchwabRest(http, schwabApi, auth);
         this.alpaca = alpaca;
@@ -84,6 +94,7 @@ public final class MeasureCli {
             case "login" -> login();
             case "check" -> check();
             case "run" -> run(args);
+            case "preview" -> preview(args);
             case "logout" -> {
                 auth.logout();
                 System.out.println("Schwab login deleted. Your keys are still stored.");
@@ -172,6 +183,30 @@ public final class MeasureCli {
                 : String.join("; ", hours.sessionHours)));
         System.out.println("Alpaca keys: " + (secrets.read(AlpacaStream.KEY_ID).isPresent()
                 && secrets.read(AlpacaStream.SECRET).isPresent() ? "stored (tested when you run a measurement)" : "MISSING"));
+    }
+
+    /** Uses only Schwab's preview call, which checks an order without placing it. */
+    private void preview(String[] args) throws Exception {
+        if (args.length != 3 || !args[2].matches("\\d+(\\.\\d{1,4})?")) {
+            throw new IllegalArgumentException("Check the options.\n" + USAGE);
+        }
+        String symbol = args[1].toUpperCase(java.util.Locale.ROOT);
+        long price = Px.of(new java.math.BigDecimal(args[2]));
+        SchwabGateway schwab = new SchwabGateway(http, api, auth, rest, new SchwabAccount(rest));
+        System.out.println("Preview only: nothing is ordered. Without a matching position, SELL and BUY_TO_COVER may be refused.");
+        for (Hours hours : Hours.values()) {
+            for (Instruction instruction : Instruction.values()) {
+                for (OrderRequest.Type type : OrderRequest.Type.values()) {
+                    if (type != OrderRequest.Type.LIMIT && (hours == Hours.EXT || instruction != Instruction.BUY)) {
+                        continue;
+                    }
+                    SchwabGateway.Preview p = schwab.preview(new OrderRequest(symbol, instruction, type,
+                            type == OrderRequest.Type.MARKET ? 0 : price, 1, hours));
+                    System.out.println((p.accepted() ? "OK      " : "REFUSED ") + instruction + " " + type + " " + hours
+                            + (p.messages().isEmpty() ? "" : "\n          " + String.join("\n          ", p.messages())));
+                }
+            }
+        }
     }
 
     private void run(String[] args) throws Exception {

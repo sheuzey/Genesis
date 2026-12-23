@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -28,8 +29,17 @@ public final class SchwabStream implements AutoCloseable {
         void onLost(String reason);
     }
 
+    /** Schwab answered a request with an error. The stream itself still works. */
+    static final class Refused extends IOException {
+        Refused(String message) {
+            super(message);
+        }
+    }
+
     private final JsonNode info;
     private final Listener listener;
+    /** Symbols by service. SUBS replaces them all, so every one after the first needs ADD. */
+    private final Map<String, Set<String>> subscribed = new ConcurrentHashMap<>();
     private final AtomicInteger nextId = new AtomicInteger();
     private final Map<String, CompletableFuture<Void>> waiting = new ConcurrentHashMap<>();
     private TextSocket socket;
@@ -62,11 +72,14 @@ public final class SchwabStream implements AutoCloseable {
     }
 
     public void subscribe(String service, String symbol, String fields) throws Exception {
-        request(service, "SUBS", Map.of("keys", symbol, "fields", fields));
+        Set<String> symbols = subscribed.computeIfAbsent(service, s -> ConcurrentHashMap.newKeySet());
+        request(service, symbols.isEmpty() ? "SUBS" : "ADD", Map.of("keys", symbol, "fields", fields));
+        symbols.add(symbol);
     }
 
     public void unsubscribe(String service, String symbol) throws Exception {
         request(service, "UNSUBS", Map.of("keys", symbol));
+        subscribed.getOrDefault(service, Set.of()).remove(symbol);
     }
 
     /** Asks to be told when any order changes. The messages only say that something changed. */
@@ -107,7 +120,8 @@ public final class SchwabStream implements AutoCloseable {
             socket.send(root.toString());
             answer.get(15, TimeUnit.SECONDS);
         } catch (ExecutionException e) {
-            throw new IOException(service + " " + command + " failed: " + e.getCause().getMessage());
+            String why = service + " " + command + " failed: " + e.getCause().getMessage();
+            throw e.getCause() instanceof Refused ? new Refused(why) : new IOException(why);
         } catch (TimeoutException e) {
             throw new IOException(service + " " + command + " got no answer from Schwab");
         } finally {
@@ -136,7 +150,7 @@ public final class SchwabStream implements AutoCloseable {
                 if (code == 0) {
                     answer.complete(null);
                 } else {
-                    answer.completeExceptionally(new IOException("code " + code + ", " + content.path("msg").asString("")));
+                    answer.completeExceptionally(new Refused("code " + code + ", " + content.path("msg").asString("")));
                 }
             }
         }

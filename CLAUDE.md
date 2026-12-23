@@ -18,6 +18,7 @@ JavaFX desktop app for trading US stocks through Schwab: a price ladder plus Tim
 - Java 25 LTS, set as the Gradle toolchain. Gradle downloads it if it is missing.
 - JavaFX 25 for the UI, with the AtlantaFX 3 `PrimerDark` theme. AtlantaFX 3 needs Java 25.
 - Gradle 9.9.4 through the wrapper, JUnit 6 for tests.
+- ZGC, with its settings and the reasons for them in `build.gradle`. Changing `SoftMaxHeapSize` needs a run of several busy replay windows past 4 minutes: too small a target multiplies the CPU use.
 - Do not add JFoenix (unmaintained, crashes on current JavaFX).
 
 ## Commands
@@ -33,6 +34,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew run --args='--view-only'             # real Schwab position and orders, no order entry
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
+./measure preview SYMBOL PRICE                 # real Schwab checks orders without placing them; Steve runs this
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
 ```
 
@@ -41,16 +43,18 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ## Code layout
 
 - `net`: JSON mapper and a WebSocket that stamps arrival times
-- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed
+- `schwab`: login, Keychain storage, GET-only REST client, stream, depth feed, account feed, and `SchwabGateway`, the only class that can send real orders
 - `alpaca`: trade and quote stream
 - `feed`: the `TradeFeed`, `DepthFeed` and `AccountFeed` interfaces, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
 - `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, newest market and account state
-- `orders`: sessions, order rules, the simulated broker and `OrderManager`, with no UI code. Every order goes through `OrderRules`, then `OrderManager.transmit`, the only place that sends new ones.
-- `ui`: views. One `AnimationTimer` in `GenesisApp` drives all drawing; feed threads never touch the UI.
+- `orders`: sessions, order rules, the simulated broker and `OrderManager`, with no UI code. Every order goes through `OrderRules`, then `OrderManager.transmit`, the only place that sends new ones. Each window has its own `OrderManager`; what they must share (request limit, orders on their way or without an answer) is in one `OrderDesk` per broker.
+- `ui`: views. `LadderWindows` holds every open `LadderWindow`, and its one `AnimationTimer` drives all drawing; feed threads never touch the UI. `SavedWindows` stores the set in `~/Library/Application Support/Genesis/windows.json`.
 - `measure`: the console tool. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
 
-Orders are simulated on every feed; no code can send one to Schwab until milestone 5. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
+Windows share one connection per provider and one account reader, because Schwab allows one stream per user. Never open a second one.
+
+Orders are simulated at every launch and in every new window, and `windows.json` never stores which windows were live. Real ones start only when Steve types LIVE in the window (`ModeSwitch`), on the iex and sip feeds. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 

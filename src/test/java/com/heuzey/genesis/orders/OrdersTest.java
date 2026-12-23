@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -66,6 +67,7 @@ class OrdersTest {
     private volatile TradingDay day = TradingDay.standard(DAY);
     private DepthListener feed;
     private SimulatedGateway broker;
+    private OrderDesk desk;
     private OrderManager orders;
     private long clicks = 1;
 
@@ -74,7 +76,8 @@ class OrdersTest {
         time.set("10:00");
         SessionClock clock = new SessionClock(time, d -> day);
         broker = new SimulatedGateway(clock, Duration.ZERO, 100);
-        orders = new OrderManager(broker, broker, new OrderRules(), clock, OrderLog.NONE, FAST, null);
+        desk = new OrderDesk(broker, broker, new OrderRules(), clock, OrderLog.NONE, FAST, null);
+        orders = desk.manager();
         broker.watching(new DepthFeed() {
             @Override
             public void subscribe(String symbol, DepthListener listener) {
@@ -82,7 +85,7 @@ class OrdersTest {
             }
 
             @Override
-            public void unsubscribe(String symbol) {
+            public void unsubscribe(DepthListener listener) {
             }
 
             @Override
@@ -99,6 +102,7 @@ class OrdersTest {
     @AfterEach
     void stop() {
         orders.close();
+        desk.close();
         broker.close();
     }
 
@@ -168,7 +172,11 @@ class OrdersTest {
     }
 
     private void untilNotice(String text) throws InterruptedException {
-        until("notice '" + text + "', have '" + orders.notice().text() + "'", () -> orders.notice().text().contains(text));
+        try {
+            until("notice", () -> orders.notice().text().contains(text));
+        } catch (AssertionError e) {
+            fail("wanted the notice '" + text + "' but have '" + orders.notice().text() + "'");
+        }
     }
 
     // Clicks
@@ -717,11 +725,104 @@ class OrdersTest {
 
     @Test
     void aDisabledManagerSendsNothing() throws Exception {
-        try (OrderManager viewOnly = new OrderManager(broker, broker, new OrderRules(), new SessionClock(time, d -> day),
-                OrderLog.NONE, FAST, "View only")) {
+        try (OrderDesk viewDesk = new OrderDesk(broker, broker, new OrderRules(), new SessionClock(time, d -> day),
+                OrderLog.NONE, FAST, "View only"); OrderManager viewOnly = viewDesk.manager()) {
             viewOnly.load("TEST", market);
             until("the account", () -> viewOnly.account() != null);
             assertEquals("View only", viewOnly.decide(new Intent.Market(Side.BUY, 1, Hours.REG)).blocked());
+        }
+    }
+
+    // Several windows
+
+    @Test
+    void twoWindowsOnOneSymbolSeeEachOthersOrders() throws Exception {
+        try (OrderManager second = desk.manager()) {
+            second.load("TEST", market);
+            until("the account", () -> second.account() != null);
+            Order o = rest(click(Side.BUY, "99.90", 100));
+            until("the order in the other window", () -> second.working().stream().anyMatch(x -> x.id().equals(o.id())));
+            second.cancel(List.of(o));
+            until("the cancel", () -> orders.working().isEmpty() && second.working().isEmpty());
+        }
+        assertNotNull(orders.account());
+    }
+
+    @Test
+    void anOrderWithoutAnAnswerBlocksItsSymbolInEveryWindow() throws Exception {
+        try (OrderManager second = desk.manager()) {
+            second.load("TEST", market);
+            until("the account", () -> second.account() != null);
+            broker.loseNext(false);
+            send(click(Side.BUY, "99.90", 100));
+            until("the block", () -> second.decide(new Intent.Click(Side.BUY, px("99.90"), 100, Hours.REG, false)).blocked() != null);
+        }
+    }
+
+    @Test
+    void aQuoteThatReachesTwoWindowsFillsOnce() throws Exception {
+        DepthFeed watched = broker.watching(new DepthFeed() {
+            private final List<DepthListener> listeners = new ArrayList<>();
+
+            @Override
+            public void subscribe(String symbol, DepthListener listener) {
+                listeners.add(listener);
+                feed = new DepthListener() {
+                    @Override
+                    public void onBook(Book book) {
+                    }
+
+                    @Override
+                    public void onTop(Top top) {
+                        listeners.forEach(l -> l.onTop(top));
+                    }
+
+                    @Override
+                    public void onShorting(Shorting shorting) {
+                    }
+
+                    @Override
+                    public void onState(FeedEvent.State state) {
+                    }
+                };
+            }
+
+            @Override
+            public void unsubscribe(DepthListener listener) {
+                listeners.remove(listener);
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        MarketState other = new MarketState();
+        watched.subscribe("TEST", new MarketState());
+        watched.subscribe("TEST", other);
+        rest(orders.decide(new Intent.Market(Side.BUY, 250, Hours.REG)));
+        // The simulator fills at most 100 shares per quote.
+        long before = held();
+        quote("99.98", "100.02", "100.00");
+        until("a fill", () -> held() > before);
+        Thread.sleep(50);
+        assertEquals(before + 100, held());
+        watched.unsubscribe(other);
+        quote("99.98", "100.02", "100.00");
+        until("the next fill", () -> held() > before + 100);
+    }
+
+    @Test
+    void windowsShareTheRequestLimit() throws Exception {
+        try (OrderManager second = desk.manager()) {
+            second.load("TEST", market);
+            until("the account", () -> second.account() != null);
+            long now = System.nanoTime();
+            while (desk.limiter.take(false, now)) {
+                // Another window uses up the minute.
+            }
+            second.submit(second.decide(new Intent.Click(Side.BUY, px("99.90"), 100, Hours.REG, false)), clicks += 1_000_000_000L);
+            until("the refusal", () -> second.notice().tone() == OrderManager.Tone.BAD);
+            assertTrue(second.working().isEmpty());
         }
     }
 }

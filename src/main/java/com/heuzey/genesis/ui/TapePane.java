@@ -140,19 +140,25 @@ public final class TapePane extends BorderPane {
         nextStatus = 0;
     }
 
+    /** @param newSymbol null to show nothing */
     private void load(String newSymbol) {
-        if (symbol != null && !symbol.equals(newSymbol)) {
-            feed.unsubscribe(symbol);
-        }
         symbol = newSymbol;
         // A fresh inbox: anything still arriving for the old symbol goes to the old one and is ignored.
+        TapeInbox old = inbox;
         inbox = new TapeInbox();
         model = new TapeModel();
         model.setMinimumSize(minimumSize);
         scroll.jumpToLive();
         dirty = true;
         nextStatus = 0;
-        feed.subscribe(newSymbol, inbox);
+        if (newSymbol != null) {
+            feed.subscribe(newSymbol, inbox);
+        }
+        feed.unsubscribe(old);
+    }
+
+    void close() {
+        feed.unsubscribe(inbox);
     }
 
     private void minimumSize(TextField field, String text) {
@@ -229,7 +235,7 @@ public final class TapePane extends BorderPane {
         });
         count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades in %d min", model.kept(), HISTORY.toMinutes()));
 
-        String next = symbol == null ? "Type a symbol and press Return"
+        String next = symbol == null ? "Type a symbol, then press Return or Tab"
                 : state.status() == FeedEvent.Status.FAILED ? state.detail()
                 : !open ? info.closed() + ". This feed runs " + info.opens() + " to " + info.closes() + " ET on trading days"
                 : !isLive ? "Connecting…"

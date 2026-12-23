@@ -3,6 +3,7 @@ package com.heuzey.genesis.measure;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.testing.FakeSchwab;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.MemorySecretStore;
 import com.sun.net.httpserver.HttpServer;
@@ -173,5 +174,15 @@ class MeasureEndToEndTest {
         secrets.write(AlpacaStream.SECRET, "WRONG");
         Exception e = assertThrows(java.io.IOException.class, () -> measure(Duration.ofSeconds(5), false, true));
         assertEquals("Alpaca login failed: code 402, auth failed", e.getMessage());
+    }
+
+    @Test
+    void previewChecksOrdersWithoutPlacingAny() throws Exception {
+        try (FakeSchwab fake = new FakeSchwab()) {
+            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), Path.of(""));
+            assertEquals(0, cli.dispatch(new String[]{"preview", "test", "99.90"}));
+            assertEquals(10, fake.writes.size());
+            assertTrue(fake.writes.stream().allMatch(w -> w.startsWith("POST /previewOrder ") && w.contains("\"quantity\":1,")));
+        }
     }
 }

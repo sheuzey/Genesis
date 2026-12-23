@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -51,7 +52,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         BigDecimal realized = BigDecimal.ZERO;
     }
 
-    private record Following(String symbol, Listener listener) {
+    private record Watch(String symbol, DepthListener listener) {
     }
 
     private final SessionClock clock;
@@ -65,7 +66,8 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private final Map<String, DepthListener.Shorting> shorting = new HashMap<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("simulator").factory());
-    private volatile Following following;
+    /** Every listener, with the symbol it follows. */
+    private final Map<Listener, String> following = new ConcurrentHashMap<>();
     private long lastId;
 
     // Faults for tests. Each applies to the next request only.
@@ -86,10 +88,11 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
 
     /** Passes a depth feed through unchanged, while filling orders from its quotes. */
     public DepthFeed watching(DepthFeed inner) {
+        Map<DepthListener, Watch> watches = new ConcurrentHashMap<>();
         return new DepthFeed() {
             @Override
             public void subscribe(String symbol, DepthListener listener) {
-                inner.subscribe(symbol, new DepthListener() {
+                Watch watch = new Watch(symbol, new DepthListener() {
                     @Override
                     public void onBook(Book book) {
                         listener.onBook(book);
@@ -114,13 +117,21 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                         listener.onState(state);
                     }
                 });
+                watches.put(listener, watch);
+                inner.subscribe(symbol, watch.listener);
             }
 
             @Override
-            public void unsubscribe(String symbol) {
-                inner.unsubscribe(symbol);
-                synchronized (SimulatedGateway.this) {
-                    quotes.remove(symbol);
+            public void unsubscribe(DepthListener listener) {
+                Watch watch = watches.remove(listener);
+                if (watch == null) {
+                    return;
+                }
+                inner.unsubscribe(watch.listener);
+                if (watches.values().stream().noneMatch(w -> w.symbol.equals(watch.symbol))) {
+                    synchronized (SimulatedGateway.this) {
+                        quotes.remove(watch.symbol);
+                    }
                 }
             }
 
@@ -251,7 +262,10 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     void quote(DepthListener.Top top) {
         boolean changed;
         synchronized (this) {
-            quotes.put(top.symbol(), top);
+            if (quotes.put(top.symbol(), top) == top) {
+                // Another window follows the same symbol. A quote must not fill orders twice.
+                return;
+            }
             changed = false;
             for (Working w : new ArrayList<>(working.values())) {
                 changed |= update(top.symbol(), w);
@@ -342,26 +356,28 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         List<Order> orders = working.values().stream().filter(w -> w.request.symbol().equals(symbol)).map(w -> new Order(w.id,
                 w.request.instruction().side(), w.request.instruction().name(), w.request.type().label(), w.request.price(),
                 BigDecimal.valueOf(w.remaining), w.request.hours() == Hours.EXT, false)).toList();
-        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, asOf);
+        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, Set.copyOf(all.keySet()), Map.of(), asOf);
     }
 
     @Override
     public void follow(String symbol, Listener listener) {
-        following = new Following(symbol, listener);
+        following.put(listener, symbol);
         timer.execute(this::refresh);
     }
 
     @Override
+    public void unfollow(Listener listener) {
+        following.remove(listener);
+    }
+
+    @Override
     public void refresh() {
-        Following f = following;
-        if (f != null) {
-            f.listener.onSnapshot(read(f.symbol));
-        }
+        following.forEach((listener, symbol) -> listener.onSnapshot(read(symbol)));
     }
 
     @Override
     public void close() {
-        following = null;
+        following.clear();
         timer.shutdownNow();
     }
 }

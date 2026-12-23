@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** A made-up market for testing the display. Every ten seconds, 5,000 trades arrive within one second. */
+/** Made-up markets for testing the display, one per symbol. Every ten seconds, 5,000 trades arrive within one second. */
 public final class ReplayFeed implements TradeFeed {
 
     public static final int BURST = 5_000;
@@ -28,43 +28,31 @@ public final class ReplayFeed implements TradeFeed {
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("replay").factory());
     private final Random random = new Random(7);
-    private volatile TradeListener listener;
-    private volatile String symbol;
-    private long id;
-    private long tick;
-    private long cents = 10_000;
-    private long lastCents = cents;
-    private long volume;
-    private volatile DepthListener depthListener;
-    private volatile String depthSymbol;
-    /** Resting size by price in cents, one map per book, so depth changes gradually. */
-    private final List<Map<Long, Long>> resting = List.of(new HashMap<>(), new HashMap<>());
-    private long depthTick;
+    // Used on the timer thread only. A market keeps its price while nobody looks.
+    private final Map<String, Market> markets = new HashMap<>();
 
     public ReplayFeed() {
-        timer.scheduleAtFixedRate(() -> {
-            tick();
-            depthTick();
-        }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
+        timer.scheduleAtFixedRate(() -> markets.values().forEach(m -> {
+            m.tick();
+            m.depthTick();
+        }), TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
     }
 
     @Override
-    public void subscribe(String newSymbol, TradeListener newListener) {
+    public void subscribe(String symbol, TradeListener listener) {
         timer.execute(() -> {
-            symbol = newSymbol;
-            listener = newListener;
-            tick = 0;
-            newListener.on(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
-        });
-    }
-
-    @Override
-    public void unsubscribe(String oldSymbol) {
-        timer.execute(() -> {
-            if (oldSymbol.equals(symbol)) {
-                listener = null;
+            Market m = markets.computeIfAbsent(symbol, Market::new);
+            if (m.listeners.isEmpty()) {
+                m.tick = 0;
             }
+            m.listeners.add(listener);
+            listener.on(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
         });
+    }
+
+    @Override
+    public void unsubscribe(TradeListener listener) {
+        timer.execute(() -> markets.values().forEach(m -> m.listeners.remove(listener)));
     }
 
     @Override
@@ -90,85 +78,102 @@ public final class ReplayFeed implements TradeFeed {
     public DepthFeed depth() {
         return new DepthFeed() {
             @Override
-            public void subscribe(String newSymbol, DepthListener newListener) {
+            public void subscribe(String symbol, DepthListener listener) {
                 timer.execute(() -> {
-                    depthSymbol = newSymbol;
-                    depthListener = newListener;
-                    newListener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
-                    newListener.onShorting(shorting(newSymbol));
+                    markets.computeIfAbsent(symbol, Market::new).depthListeners.add(listener);
+                    listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+                    listener.onShorting(shorting(symbol));
                 });
             }
 
             @Override
-            public void unsubscribe(String oldSymbol) {
-                timer.execute(() -> {
-                    if (oldSymbol.equals(depthSymbol)) {
-                        depthListener = null;
-                    }
-                });
+            public void unsubscribe(DepthListener listener) {
+                timer.execute(() -> markets.values().forEach(m -> m.depthListeners.remove(listener)));
             }
 
             @Override
             public void close() {
-                depthListener = null;
+                // The timer stops with the feed.
             }
         };
     }
 
-    private void depthTick() {
-        DepthListener to = depthListener;
-        if (to == null || depthTick++ % DEPTH_TICKS != 0) {
-            return;
-        }
-        String[] names = {"NYSE_BOOK", "NASDAQ_BOOK"};
-        for (int b = 0; b < names.length; b++) {
-            Map<Long, Long> sizes = resting.get(b);
-            sizes.keySet().removeIf(p -> Math.abs(p - cents) > 2 * LEVELS);
-            List<DepthListener.Level> bids = new ArrayList<>();
-            List<DepthListener.Level> asks = new ArrayList<>();
-            for (int i = 1; i <= LEVELS; i++) {
-                bids.add(level(sizes, cents - i));
-                asks.add(level(sizes, cents + i));
-            }
-            to.onBook(new DepthListener.Book(names[b], depthSymbol, bids, asks, Arrival.now()));
-        }
-        to.onTop(new DepthListener.Top(depthSymbol, (cents - 1) * 100, (cents + 1) * 100, lastCents * 100, volume, Arrival.now()));
-    }
+    private final class Market {
+        private final String symbol;
+        private final List<TradeListener> listeners = new ArrayList<>();
+        private final List<DepthListener> depthListeners = new ArrayList<>();
+        /** Resting size by price in cents, one map per book, so depth changes gradually. */
+        private final List<Map<Long, Long>> resting = List.of(new HashMap<>(), new HashMap<>());
+        private long id;
+        private long tick;
+        private long cents = 10_000;
+        private long lastCents = cents;
+        private long volume;
+        private long depthTick;
 
-    private DepthListener.Level level(Map<Long, Long> sizes, long price) {
-        long size = sizes.computeIfAbsent(price, p -> 100L * (1 + random.nextInt(price % 5 == 0 ? 40 : 15)));
-        if (random.nextInt(12) == 0) {
-            size = Math.max(100, size + 100L * (random.nextInt(7) - 3));
-            sizes.put(price, size);
+        Market(String symbol) {
+            this.symbol = symbol;
         }
-        return new DepthListener.Level(price * 100, size);
-    }
 
-    private void tick() {
-        TradeListener to = listener;
-        if (to == null) {
-            return;
+        private void depthTick() {
+            if (depthListeners.isEmpty() || depthTick++ % DEPTH_TICKS != 0) {
+                return;
+            }
+            String[] names = {"NYSE_BOOK", "NASDAQ_BOOK"};
+            for (int b = 0; b < names.length; b++) {
+                Map<Long, Long> sizes = resting.get(b);
+                sizes.keySet().removeIf(p -> Math.abs(p - cents) > 2 * LEVELS);
+                List<DepthListener.Level> bids = new ArrayList<>();
+                List<DepthListener.Level> asks = new ArrayList<>();
+                for (int i = 1; i <= LEVELS; i++) {
+                    bids.add(level(sizes, cents - i));
+                    asks.add(level(sizes, cents + i));
+                }
+                DepthListener.Book book = new DepthListener.Book(names[b], symbol, bids, asks, Arrival.now());
+                depthListeners.forEach(l -> l.onBook(book));
+            }
+            DepthListener.Top top = new DepthListener.Top(symbol, (cents - 1) * 100, (cents + 1) * 100, lastCents * 100, volume, Arrival.now());
+            depthListeners.forEach(l -> l.onTop(top));
         }
-        long phase = tick++ % CYCLE_TICKS;
-        // Two quiet seconds first, then the burst, then quiet again.
-        boolean burst = phase >= 2 * BURST_TICKS && phase < 3 * BURST_TICKS;
-        int trades = burst ? BURST / BURST_TICKS : phase % 25 == 0 ? 1 : 0;
-        for (int i = 0; i < trades; i++) {
-            if (random.nextInt(4) == 0) {
-                cents += random.nextInt(3) - 1;
-                to.on(new FeedEvent.Quote(symbol, price(cents - 1), price(cents + 1)));
+
+        private DepthListener.Level level(Map<Long, Long> sizes, long price) {
+            long size = sizes.computeIfAbsent(price, p -> 100L * (1 + random.nextInt(price % 5 == 0 ? 40 : 15)));
+            if (random.nextInt(12) == 0) {
+                size = Math.max(100, size + 100L * (random.nextInt(7) - 3));
+                sizes.put(price, size);
             }
-            String exchange = EXCHANGES[random.nextInt(EXCHANGES.length)];
-            BigDecimal size = BigDecimal.valueOf(random.nextInt(5) == 0 ? 1 + random.nextInt(99) : 100L * (1 + random.nextInt(20)));
-            lastCents = cents + random.nextInt(3) - 1;
-            volume += size.longValue();
-            to.on(new FeedEvent.Trade(symbol, ++id, exchange, price(lastCents), size,
-                    Set.of("@"), Instant.now(), Arrival.now()));
-            if (id % 97 == 0) {
-                to.on(new FeedEvent.Cancel(symbol, exchange, id));
-            } else if (id % 61 == 0) {
-                to.on(new FeedEvent.Correction(symbol, exchange, id, id + 1_000_000_000L, price(cents), size, Set.of("@")));
+            return new DepthListener.Level(price * 100, size);
+        }
+
+        private void tick() {
+            if (listeners.isEmpty()) {
+                return;
             }
+            long phase = tick++ % CYCLE_TICKS;
+            // Two quiet seconds first, then the burst, then quiet again.
+            boolean burst = phase >= 2 * BURST_TICKS && phase < 3 * BURST_TICKS;
+            int trades = burst ? BURST / BURST_TICKS : phase % 25 == 0 ? 1 : 0;
+            for (int i = 0; i < trades; i++) {
+                if (random.nextInt(4) == 0) {
+                    cents += random.nextInt(3) - 1;
+                    send(new FeedEvent.Quote(symbol, price(cents - 1), price(cents + 1)));
+                }
+                String exchange = EXCHANGES[random.nextInt(EXCHANGES.length)];
+                BigDecimal size = BigDecimal.valueOf(random.nextInt(5) == 0 ? 1 + random.nextInt(99) : 100L * (1 + random.nextInt(20)));
+                lastCents = cents + random.nextInt(3) - 1;
+                volume += size.longValue();
+                send(new FeedEvent.Trade(symbol, ++id, exchange, price(lastCents), size,
+                        Set.of("@"), Instant.now(), Arrival.now()));
+                if (id % 97 == 0) {
+                    send(new FeedEvent.Cancel(symbol, exchange, id));
+                } else if (id % 61 == 0) {
+                    send(new FeedEvent.Correction(symbol, exchange, id, id + 1_000_000_000L, price(cents), size, Set.of("@")));
+                }
+            }
+        }
+
+        private void send(FeedEvent event) {
+            listeners.forEach(l -> l.on(event));
         }
     }
 
