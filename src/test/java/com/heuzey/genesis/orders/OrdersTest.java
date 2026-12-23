@@ -36,7 +36,7 @@ class OrdersTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 22);
     private static final OrderManager.Timing FAST = new OrderManager.Timing(Duration.ofMillis(5), Duration.ofSeconds(3),
-            Duration.ofMillis(400), Duration.ofSeconds(60), Duration.ofMillis(300), Duration.ofMillis(50));
+            Duration.ofMillis(400), Duration.ofSeconds(60), Duration.ofMillis(300));
 
     private static final class TestClock extends Clock {
         volatile Instant now;
@@ -225,13 +225,50 @@ class OrdersTest {
     }
 
     @Test
-    void aRepeatedClickIsIgnoredButALaterOneIsNot() throws Exception {
-        Decision d = click(Side.BUY, "99.95", 10);
-        orders.submit(d, 1_000_000_000L);
-        orders.submit(d, 1_010_000_000L);
-        until("one order", () -> settled() && orders.working().size() == 1);
-        orders.submit(d, 1_100_000_000L);
-        until("two orders", () -> settled() && orders.working().size() == 2);
+    void everyClickIsAnOrderHoweverFast() throws Exception {
+        Decision onLadder = click(Side.BUY, "99.95", 10);
+        Decision joinBid = atQuote(Side.BUY, Intent.Quote.BID, "99.99", Hours.REG);
+        for (int i = 0; i < 5; i++) {
+            orders.submit(onLadder, 1_000_000_000L);
+            orders.submit(joinBid, 1_000_000_000L);
+        }
+        until("ten orders", () -> settled() && orders.working().size() == 10);
+        assertEquals(10, broker.read("TEST").orders().size());
+    }
+
+    private Decision atQuote(Side side, Intent.Quote quote, String price, Hours hours) {
+        return orders.decide(new Intent.AtQuote(side, quote, px(price), 100, hours));
+    }
+
+    @Test
+    void theQuoteButtonsSendLimitsAtTheBidAndAsk() throws Exception {
+        assertEquals("BUY +100 LMT", atQuote(Side.BUY, Intent.Quote.BID, "99.99", Hours.REG).label());
+        assertEquals("BUY +100 MKTBL LMT", atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.REG).label());
+        assertEquals("SHORT -100 MKTBL LMT", atQuote(Side.SELL, Intent.Quote.BID, "99.99", Hours.REG).label());
+        assertEquals("SHORT -100 LMT", atQuote(Side.SELL, Intent.Quote.ASK, "100.01", Hours.REG).label());
+        assertEquals("There is no bid right now", atQuote(Side.BUY, Intent.Quote.BID, "0", Hours.REG).blocked());
+        send(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.REG));
+        fillUntil("the buy", () -> held() == 100);
+        send(atQuote(Side.SELL, Intent.Quote.BID, "99.99", Hours.REG));
+        fillUntil("the sale", () -> held() == 0);
+    }
+
+    @Test
+    void joiningIsALimitEvenWhenTheLastTradeIsOutsideTheQuote() {
+        quote("100.03", "100.05", "100.00");
+        assertEquals(Type.LIMIT, atQuote(Side.BUY, Intent.Quote.BID, "100.03", Hours.REG).request().type());
+        quote("99.95", "99.97", "100.00");
+        assertEquals(Type.LIMIT, atQuote(Side.SELL, Intent.Quote.ASK, "99.97", Hours.REG).request().type());
+    }
+
+    @Test
+    void theQuoteButtonsFollowTheSessionAndShortSaleRules() {
+        shorting(Borrow.EASY, true);
+        assertTrue(atQuote(Side.SELL, Intent.Quote.BID, "99.99", Hours.REG).blocked().contains("restriction"));
+        assertNull(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", Hours.REG).blocked());
+        time.set("08:00");
+        assertEquals("BUY +100 MKTBL LMT EXT", atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.EXT).label());
+        assertTrue(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.REG).blocked().contains("EXT"));
     }
 
     // Working orders
@@ -431,7 +468,6 @@ class OrdersTest {
         assertFalse(OrderRules.fits(orders.working().getFirst(), com.heuzey.genesis.feed.AccountFeed.Position.FLAT));
     }
 
-
     @Test
     void sizeAndDistanceAreUpToTheUser() {
         assertNull(click(Side.BUY, "50.00", 100_000).blocked());
@@ -467,7 +503,6 @@ class OrdersTest {
         hold(100);
         assertNull(orders.decide(new Intent.Market(Side.SELL, 100)).blocked());
     }
-
 
     // Sessions
 

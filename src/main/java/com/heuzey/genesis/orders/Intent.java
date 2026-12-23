@@ -13,6 +13,18 @@ public sealed interface Intent {
     record Click(Side side, long price, long shares, Hours hours, boolean marketable) implements Intent {
     }
 
+    /**
+     * A limit at the current bid or ask, from one of the order buttons.
+     *
+     * @param price the bid or ask at the moment of the click, 0 if there was none
+     */
+    record AtQuote(Side side, Quote quote, long price, long shares, Hours hours) implements Intent {
+    }
+
+    enum Quote {
+        BID, ASK
+    }
+
     record Market(Side side, long shares) implements Intent {
     }
 
