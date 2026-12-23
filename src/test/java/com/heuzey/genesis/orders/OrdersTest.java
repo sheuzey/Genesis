@@ -172,7 +172,11 @@ class OrdersTest {
     }
 
     private void untilNotice(String text) throws InterruptedException {
-        until("notice '" + text + "', have '" + orders.notice().text() + "'", () -> orders.notice().text().contains(text));
+        try {
+            until("notice", () -> orders.notice().text().contains(text));
+        } catch (AssertionError e) {
+            fail("wanted the notice '" + text + "' but have '" + orders.notice().text() + "'");
+        }
     }
 
     // Clicks

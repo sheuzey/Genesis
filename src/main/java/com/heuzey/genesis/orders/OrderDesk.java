@@ -91,8 +91,11 @@ public final class OrderDesk implements AutoCloseable {
         changes.incrementAndGet();
     }
 
-    /** Tells the window that sent an order if the broker turned it down after accepting it. */
-    void tellRefusals(Map<String, String> refused) {
+    /**
+     * Tells the window that sent an order if the broker turned it down after accepting it. One reader at a time:
+     * Flatten reads too, and its own "Still open" message must come after this one, not be replaced by it.
+     */
+    synchronized void tellRefusals(Map<String, String> refused) {
         refused.forEach((id, reason) -> {
             OrderManager sender = senders.get(id);
             if (sender != null && refusalsTold.add(id)) {

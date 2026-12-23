@@ -134,7 +134,11 @@ class SchwabOrdersTest {
     }
 
     private void untilNotice(String text) throws InterruptedException {
-        until("notice '" + text + "', have '" + orders.notice().text() + "'", () -> orders.notice().text().contains(text));
+        try {
+            until("notice", () -> orders.notice().text().contains(text));
+        } catch (AssertionError e) {
+            fail("wanted the notice '" + text + "' but have '" + orders.notice().text() + "'");
+        }
     }
 
     private Decision click(Side side, String price, Hours hours) {
@@ -355,6 +359,9 @@ class SchwabOrdersTest {
         until("the position", () -> orders.account().position().shares().intValue() == 100);
         schwab.next = Fault.REJECTED_LATER;
         orders.flatten();
+        untilNotice("Still open. The closing order was rejected: Not enough buying power");
+        // Nothing less important may replace it.
+        Thread.sleep(300);
         untilNotice("Still open. The closing order was rejected: Not enough buying power");
         assertEquals(100, schwab.position());
     }
