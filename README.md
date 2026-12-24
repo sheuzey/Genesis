@@ -73,7 +73,16 @@ This puts `Genesis.app` in the Applications folder. Open it from there, Spotligh
 - `./gradlew installApp -Pto="$HOME/Applications"` picks another folder.
 - The app is not signed with an Apple developer certificate. That is fine on the Mac that built it, but another Mac would block it at first.
 
-In IntelliJ, use the `Genesis (replay)` or `Genesis (live IEX)` run configuration.
+In IntelliJ, pick a run configuration:
+
+| Run configuration | What it does |
+|---|---|
+| `Genesis (replay)` | The simulated market |
+| `Genesis (live IEX)` | Live data, starting with simulated orders |
+| `Genesis (view only)` | Your real Schwab position and orders, without order entry |
+| `Check 1: connections` | Tests the Schwab login, account access and market hours |
+| `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
+| `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
 
 ### Options
 

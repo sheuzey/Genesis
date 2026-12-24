@@ -1,4 +1,15 @@
 #!/bin/bash
 # Milestone 1 console tool. Run ./measure on its own to see the commands.
 cd "$(dirname "$0")" || exit 1
+
+# Ask for what is missing, so IntelliJ can start these without anything typed in advance.
+if [ $# -eq 1 ] && [[ $1 == preview || $1 == run ]]; then
+    read -rp "Symbol: " symbol
+    set -- "$1" "$symbol"
+    if [ "$1" = preview ]; then
+        read -rp "Price, a little below the market: " price
+        set -- "$@" "$price"
+    fi
+fi
+
 ./gradlew -q measureLauncher && exec build/measure/launch "$@"
