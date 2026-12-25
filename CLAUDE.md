@@ -40,7 +40,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew installApp     # the same, copied to the Applications folder by packaging/install
 ```
 
-`./measure` is the milestone 1 console tool. Run it on its own to see its commands. It needs a real terminal for `keys` and `login`.
+`./measure` is the milestone 1 console tool. Run it on its own to see its commands. `preview` and `run` ask for a missing symbol or price. The IntelliJ run configurations in `.run` start them. It needs a real terminal for `keys` and `login`.
 
 ## Code layout
 
