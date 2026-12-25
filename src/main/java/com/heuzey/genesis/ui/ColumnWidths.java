@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Columns that always fill the view exactly. The user can drag the dividers between them, and they
@@ -23,6 +24,20 @@ final class ColumnWidths {
         this.shares = new double[defaults.length];
         this.widths = new double[defaults.length];
         reset();
+    }
+
+    /** Each column's part of the view, to keep for later. */
+    List<Double> shares() {
+        return Arrays.stream(shares).boxed().toList();
+    }
+
+    /** Takes {@link #shares} back. Anything else is ignored. */
+    void use(List<Double> kept) {
+        double total = kept.stream().mapToDouble(Double::doubleValue).sum();
+        if (kept.size() == shares.length && kept.stream().allMatch(s -> s > 0) && Double.isFinite(total)) {
+            Arrays.setAll(shares, i -> kept.get(i) / total);
+            fit(view);
+        }
     }
 
     /** The narrowest view in which every column stays readable. */

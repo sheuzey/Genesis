@@ -7,6 +7,7 @@ import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
+import com.heuzey.genesis.ui.SavedWindows.Settings;
 import javafx.beans.binding.Bindings;
 import javafx.event.Event;
 import javafx.geometry.Insets;
@@ -25,6 +26,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 
@@ -44,9 +46,12 @@ final class LadderWindow {
     /** The charts, if there are any, and then the other views. */
     private final SplitPane all = new SplitPane();
     private final ChartArea charts;
+    /** All of these, and in front of them a chart that fills the window. */
+    private final StackPane content = new StackPane(all);
     private final ResourceBadge resources = new ResourceBadge();
     /** Null on the simulated market, which connects to nothing. */
     private final ConnectionsButton connections;
+    /** The last place that was neither minimized nor full screen. */
     private Saved bounds;
     private long refusedAt;
     /** Where the dividers belong. They move while a window gets its size, so the next few frames put them back. */
@@ -56,6 +61,7 @@ final class LadderWindow {
 
     LadderWindow(Stage stage, Saved place, LadderWindows windows, LadderWindows.Services services) {
         this.stage = stage;
+        bounds = place;
         OrderManager simulated = services.orders().manager();
         ladder = new LadderPane(context, services.depth(), simulated);
         tape = new TapePane(context, services.trades());
@@ -106,13 +112,16 @@ final class LadderWindow {
         views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
         divider = place.divider();
         all.getItems().add(views);
-        charts = new ChartArea(services.depth(), services.history(), ladder::orders, services.browser(), this::withoutCharts);
+        charts = new ChartArea(services.depth(), services.history(), ladder::orders, services.browser(), this::cover, this::withoutCharts);
+        ladder.onHint(() -> charts.expand(-1));
+        ladder.restore(place.settings().step(), place.settings().quantity());
+        tape.restore(place.settings().minimumSize(), place.settings().columns());
         Button chart = new Button();
         Look.small(chart);
         chart.setTooltip(new Tooltip("Add a chart at the left of the ladder"));
         chart.setOnAction(e -> addChart());
         top.getChildren().add(chart);
-        BorderPane root = new BorderPane(all, top, null, null, null);
+        BorderPane root = new BorderPane(content, top, null, null, null);
         if (services.connect() != null) {
             mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
             mode.setMinWidth(Region.USE_PREF_SIZE);
@@ -157,6 +166,7 @@ final class LadderWindow {
         if (place.charts() != null) {
             charts.open(place.charts());
             showCharts(place.share());
+            charts.expand(place.settings().expanded());
         }
         stage.setOnCloseRequest(e -> {
             windows.save();
@@ -187,6 +197,15 @@ final class LadderWindow {
         share = part;
         all.getItems().addFirst(charts);
         settling = SETTLING;
+    }
+
+    /** The views behind it stay as they are, but nothing there can be seen, clicked or reached with Tab. */
+    private void cover(ChartPane chart) {
+        content.getChildren().setAll(all);
+        if (chart != null) {
+            content.getChildren().add(chart);
+        }
+        all.setVisible(chart == null);
     }
 
     private boolean isFree() {
@@ -267,10 +286,11 @@ final class LadderWindow {
         double part = charts.isEmpty() ? 0 : settling > 0 ? share : all.getDividerPositions()[0];
         Dock<ChartSetup> layout = charts.setups();
         String symbol = context.symbol().orElse(null);
-        if (bounds == null || !stage.isIconified() && !stage.isFullScreen()) {
-            bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, part, layout, symbol);
+        Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), tape.minimumSize(), tape.columns());
+        if (!stage.isIconified() && !stage.isFullScreen()) {
+            bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, part, layout, symbol, settings);
         }
-        return new Saved(bounds.x(), bounds.y(), bounds.width(), bounds.height(), split, part, layout, symbol);
+        return new Saved(bounds.x(), bounds.y(), bounds.width(), bounds.height(), split, part, layout, symbol, settings);
     }
 
     private void close() {

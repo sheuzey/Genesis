@@ -21,7 +21,7 @@ final class OrderBar {
 
     private static final int STEP = 200;
     /** The most the quantity box has room for. */
-    private static final long MOST_SHARES = 999_999;
+    static final long MOST_SHARES = 999_999;
 
     private final TextField quantity = new TextField("100");
     private final ToggleButton regular = new ToggleButton("REG");
@@ -103,6 +103,10 @@ final class OrderBar {
 
     long quantity() {
         return quantity.getText().isEmpty() ? 0 : Long.parseLong(quantity.getText());
+    }
+
+    void quantity(long shares) {
+        quantity.setText(String.valueOf(shares));
     }
 
     Hours hours() {

@@ -32,6 +32,7 @@ public final class TapePane extends BorderPane {
 
     /** How long the tape remembers a trade. */
     private static final Duration HISTORY = Duration.ofMinutes(4);
+    static final long MOST_MINIMUM = 999_999_999;
 
     private final TradeFeed feed;
     private final TapeCanvas canvas = new TapeCanvas();
@@ -41,6 +42,7 @@ public final class TapePane extends BorderPane {
     private final Label count = new Label();
     private final Label debug = new Label();
     private final Button live = new Button("Jump to live");
+    private final TextField minimum = new TextField();
     private final LatencyWindow drawTimes = new LatencyWindow(5_000);
     private final LatencyWindow frameGaps = new LatencyWindow(600);
     private final List<Long> arrivals = new ArrayList<>();
@@ -63,11 +65,10 @@ public final class TapePane extends BorderPane {
         Label title = new Label("Time & Sales");
         title.getStyleClass().add(Styles.TEXT_BOLD);
         status.getStyleClass().add(Styles.TEXT_MUTED);
-        TextField minimum = new TextField();
         minimum.setPromptText("Any");
         minimum.setPrefColumnCount(5);
         minimum.getStyleClass().add(Styles.SMALL);
-        minimum.textProperty().addListener((o, was, now) -> minimumSize(minimum, now));
+        minimum.textProperty().addListener((o, was, now) -> minimumSize(now));
         Label minimumLabel = new Label("Min size");
         minimumLabel.getStyleClass().add(Styles.TEXT_MUTED);
         HBox filter = new HBox(8, minimumLabel, minimum);
@@ -160,10 +161,25 @@ public final class TapePane extends BorderPane {
         feed.unsubscribe(inbox);
     }
 
-    private void minimumSize(TextField field, String text) {
+    long minimumSize() {
+        return minimumSize.longValue();
+    }
+
+    List<Double> columns() {
+        return canvas.columns().shares();
+    }
+
+    /** Puts back what the user had set. */
+    void restore(long smallest, List<Double> columns) {
+        minimum.setText(smallest == 0 ? "" : String.valueOf(smallest));
+        canvas.columns().use(columns);
+        canvas.redraw();
+    }
+
+    private void minimumSize(String text) {
         String digits = text.replace(",", "").strip();
         boolean valid = digits.matches("\\d{0,9}");
-        field.pseudoClassStateChanged(Styles.STATE_DANGER, !valid);
+        minimum.pseudoClassStateChanged(Styles.STATE_DANGER, !valid);
         if (valid) {
             minimumSize = digits.isEmpty() ? BigDecimal.ZERO : new BigDecimal(digits);
             model.setMinimumSize(minimumSize);
@@ -203,7 +219,8 @@ public final class TapePane extends BorderPane {
             nextStatus = now + 250_000_000L;
             updateStatus();
         }
-        if (canvas.takeRedraw() | dirty | events > 0) {
+        dirty |= canvas.takeRedraw() | events > 0;
+        if (dirty && canvas.isShown()) {
             canvas.draw(model, scroll, message);
             dirty = false;
             long drawn = System.nanoTime();

@@ -57,6 +57,10 @@ final class TapeCanvas extends RowCanvas {
         addEventHandler(MouseEvent.MOUSE_RELEASED, e -> dragging = -1);
     }
 
+    ColumnWidths columns() {
+        return columns;
+    }
+
     private int divider(MouseEvent e) {
         return e.getY() <= HEADER ? columns.dividerAt(e.getX()) : -1;
     }

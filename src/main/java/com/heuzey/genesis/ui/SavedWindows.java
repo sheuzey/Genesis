@@ -19,7 +19,7 @@ import java.util.List;
 
 /**
  * Remembers the open windows between launches. The real, replay and test feeds each have their own set.
- * It never holds whether orders were live: every window starts simulated.
+ * It never holds whether orders were live or Auto Send was on: every window starts simulated, and asks before it sends.
  */
 public final class SavedWindows {
 
@@ -33,6 +33,25 @@ public final class SavedWindows {
     private static final double GRIP = 120;
 
     /**
+     * What the user set in a window, apart from its place and its charts.
+     *
+     * @param expanded    which chart fills the window, counted as in {@link Dock#items}, or -1
+     * @param step        how many price steps one ladder row covers
+     * @param quantity    shares per order
+     * @param minimumSize the smallest trade on the tape
+     * @param columns     each tape column's part of the width, or empty for the usual ones
+     */
+    public record Settings(int expanded, int step, long quantity, long minimumSize, List<Double> columns) {
+
+        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, List.of());
+
+        /** For another window that opens beside this one, with another symbol. */
+        Settings another() {
+            return new Settings(-1, 1, DEFAULT.quantity, minimumSize, columns);
+        }
+    }
+
+    /**
      * One window.
      *
      * @param divider the ladder's part of the width that it shares with the tape, from 0 to 1
@@ -40,7 +59,12 @@ public final class SavedWindows {
      * @param charts  null without a chart
      * @param symbol  null if none was loaded
      */
-    public record Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol) {
+    public record Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol,
+                        Settings settings) {
+
+        Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol) {
+            this(x, y, width, height, divider, share, charts, symbol, Settings.DEFAULT);
+        }
 
         /** The narrowest that this window can be. */
         double minWidth() {
@@ -65,7 +89,7 @@ public final class SavedWindows {
         List<Saved> result = new ArrayList<>();
         for (JsonNode w : all().path(set)) {
             Saved s = new Saved(number(w, "x"), number(w, "y"), number(w, "width"), number(w, "height"), number(w, "divider"),
-                    w.path("share").asDouble(0), charts(w.path("charts")), w.path("symbol").asString(null));
+                    w.path("share").asDouble(0), charts(w.path("charts")), w.path("symbol").asString(null), settings(w));
             if (Double.isFinite(s.x + s.y + s.width + s.height + s.divider + s.share) && s.divider >= 0 && s.divider <= 1
                     && s.share >= 0 && s.share < 1) {
                 s = onScreen(s, screens);
@@ -88,6 +112,10 @@ public final class SavedWindows {
             if (s.symbol != null) {
                 w.put("symbol", s.symbol);
             }
+            Settings t = s.settings;
+            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity)
+                    .put("minimumSize", t.minimumSize).putArray("columns");
+            t.columns.forEach(columns::add);
         }
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
@@ -111,10 +139,20 @@ public final class SavedWindows {
         return Json.MAPPER.createObjectNode();
     }
 
+    /** Whatever is missing or makes no sense gets its usual value. The views check the step and the columns themselves. */
+    private static Settings settings(JsonNode w) {
+        Settings usual = Settings.DEFAULT;
+        List<Double> columns = new ArrayList<>();
+        w.path("columns").forEach(c -> columns.add(c.asDouble(0)));
+        return new Settings(w.path("expanded").asInt(usual.expanded), w.path("step").asInt(usual.step),
+                Math.clamp(w.path("quantity").asLong(usual.quantity), 0, OrderBar.MOST_SHARES),
+                Math.clamp(w.path("minimumSize").asLong(usual.minimumSize), 0, TapePane.MOST_MINIMUM), List.copyOf(columns));
+    }
+
     private static void write(Dock<ChartSetup> dock, ObjectNode to) {
         switch (dock) {
             case Dock.Leaf<ChartSetup>(ChartSetup chart) -> {
-                ArrayNode studies = to.put("timeframe", chart.timeframe().label()).putArray("studies");
+                ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("macd", chart.macd()).putArray("studies");
                 chart.studies().forEach(s -> studies.add(s.label()));
             }
             case Dock.Split<ChartSetup> split -> {
@@ -146,7 +184,8 @@ public final class SavedWindows {
                 studies.add(study);
             }
         }
-        return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), List.copyOf(studies)));
+        return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), List.copyOf(studies),
+                Math.clamp(n.path("macd").asDouble(ChartSetup.MACD), 0.05, 0.9)));
     }
 
     /** For the very first launch: in the middle of the main screen. */
@@ -165,7 +204,7 @@ public final class SavedWindows {
         double width = Math.max(s.width, Math.min(s.width + CHART, screen.getWidth()));
         double x = Math.max(Math.min(s.x, screen.getMinX()), s.x + s.width - width);
         return new Saved(x, s.y, width, s.height, s.divider, Math.clamp((width - s.width) / width, 0.35, 0.6),
-                new Dock.Leaf<>(ChartSetup.DEFAULT), s.symbol);
+                new Dock.Leaf<>(ChartSetup.DEFAULT), s.symbol, s.settings);
     }
 
     private static double seen(Saved s, Rectangle2D screen) {
@@ -194,7 +233,7 @@ public final class SavedWindows {
     }
 
     private static Saved place(Saved s, double x, double y, double width, double height) {
-        return new Saved(x, y, width, height, s.divider, s.share, s.charts, s.symbol);
+        return new Saved(x, y, width, height, s.divider, s.share, s.charts, s.symbol, s.settings);
     }
 
     private static double size(double wanted, double least, double most) {

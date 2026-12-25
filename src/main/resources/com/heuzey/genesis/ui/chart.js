@@ -24,12 +24,17 @@ let marks = [];
 let lines = [];
 /** The view to go back to after a new setup, or null. */
 let back = null;
+/** The MACD's part of the height, as the app knows it. */
+let lower = 0;
 
 const get = id => document.getElementById(id);
 const has = kind => studies.some(s => s.kind === kind);
 
-/** Starts over with these studies. The rows must follow, because their columns belong to the studies. */
-function setup(chosen) {
+/**
+ * Starts over with these studies. The rows must follow, because their columns belong to the studies.
+ * The last number is the part of the height that the MACD gets.
+ */
+function setup(chosen, macdShare) {
     const range = chart && rows.length ? chart.timeScale().getVisibleLogicalRange() : null;
     if (chart) {
         chart.remove();
@@ -90,8 +95,9 @@ function setup(chosen) {
             return {time: r[TIME], value, color: (value >= 0 ? 'rgba(63, 185, 80, ' : 'rgba(248, 81, 73, ') + (grows ? 0.75 : 0.35) + ')'};
         }));
         parts.push(part(1, L.LineSeries, line(SLOW), point(s.column + 1)), part(1, L.LineSeries, line(FAST), point(s.column)));
-        chart.panes()[0].setStretchFactor(3);
-        chart.panes()[1].setStretchFactor(1);
+        chart.panes()[0].setStretchFactor(1 - macdShare);
+        chart.panes()[1].setStretchFactor(macdShare);
+        lower = macdShare;
     }
 
     chart.subscribeCrosshairMove(e => {
@@ -181,6 +187,16 @@ function legend() {
 
 get('latest').addEventListener('click', () => chart.timeScale().scrollToRealTime());
 new ResizeObserver(() => chart && legend()).observe(get('chart'));
+
+// The user can drag the line above the MACD. The app keeps where it ends up.
+document.addEventListener('mouseup', () => setTimeout(() => {
+    const [upper, macd] = chart ? chart.panes().map(p => p.getStretchFactor()) : [];
+    const share = macd / (upper + macd);
+    if (Math.abs(share - lower) > 0.002) {
+        lower = share;
+        alert('macd ' + share.toFixed(3));
+    }
+}), true);
 
 // The TradingView logo is a link. A page can only ask the app to open it.
 document.addEventListener('click', e => {

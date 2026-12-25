@@ -21,6 +21,8 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import tools.jackson.databind.node.ArrayNode;
@@ -48,13 +50,20 @@ final class ChartPane extends BorderPane {
     private static final String PAGE = resource("chart.html").replace("/*LIBRARY*/", resource("lightweight-charts.js"))
             .replace("/*CHART*/", resource("chart.js"));
 
+    /** Two arrows to opposite corners. A letter for this is far too small. */
+    private static final String OUTWARD = "M7 1 H11 V5 M11 1 L7.2 4.8 M5 11 H1 V7 M1 11 L4.8 7.2";
+    private static final String INWARD = "M11 5 H7 V1 M7 5 L11 1 M1 7 H5 V11 M5 7 L1 11";
+
     private final FlowBar header;
+    private final Button size = new Button();
     private final WebEngine engine;
     private final Label message = new Label();
     private boolean ready;
     private long nextDraw;
 
     private ChartSetup setup;
+    /** The MACD's part of the height. The user drags it on the page, which then tells. */
+    private double macd;
     /** Null without a symbol. */
     private Candles candles;
 
@@ -81,8 +90,10 @@ final class ChartPane extends BorderPane {
     /** A new symbol or timeframe begins at the newest candle. Otherwise the view stays where the user put it. */
     private boolean jump = true;
 
-    ChartPane(ChartSetup setup, Consumer<ChartPane> close, Consumer<URI> browser) {
+    /** @param expand makes this chart fill the window, or puts it back */
+    ChartPane(ChartSetup setup, Consumer<ChartPane> expand, Consumer<ChartPane> close, Consumer<URI> browser) {
         this.setup = setup;
+        macd = setup.macd();
         Label grip = new Label("⠿");
         grip.setPadding(new Insets(0, 4, 0, 0));
         grip.setStyle(Look.textFill(Look.MUTED));
@@ -102,10 +113,12 @@ final class ChartPane extends BorderPane {
             header.left(b);
         }
         Button shut = new Button("×");
-        Look.small(shut);
+        Look.small(size, shut);
+        size.setOnAction(e -> expand.accept(this));
+        expanded(false);
         shut.setTooltip(new Tooltip("Close this chart"));
         shut.setOnAction(e -> close.accept(this));
-        header.left(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s)))).right(shut);
+        header.left(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s)))).right(size, shut);
         header.setCursor(Cursor.OPEN_HAND);
         setTop(header);
 
@@ -121,6 +134,8 @@ final class ChartPane extends BorderPane {
         engine.setOnAlert(e -> {
             if (e.getData().equals("tradingview")) {
                 browser.accept(TRADING_VIEW);
+            } else if (e.getData().startsWith("macd ")) {
+                macd = Double.parseDouble(e.getData().substring(5));
             }
         });
         engine.getLoadWorker().stateProperty().addListener((o, before, now) -> ready = now == Worker.State.SUCCEEDED);
@@ -148,7 +163,20 @@ final class ChartPane extends BorderPane {
     }
 
     ChartSetup setup() {
-        return setup;
+        return new ChartSetup(setup.timeframe(), setup.studies(), macd);
+    }
+
+    /** Whether it fills the window now. */
+    void expanded(boolean on) {
+        String help = on ? "Back to the ladder and the other charts" : "Fill the window with this chart";
+        size.setTooltip(new Tooltip(help));
+        size.setAccessibleText(help);
+        SVGPath arrows = new SVGPath();
+        arrows.setContent(on ? INWARD : OUTWARD);
+        arrows.setFill(null);
+        arrows.setStroke(Color.web(Look.TEXT));
+        arrows.setStrokeWidth(1.3);
+        size.setGraphic(arrows);
     }
 
     /** @param newCandles null to show nothing */
@@ -248,7 +276,7 @@ final class ChartPane extends BorderPane {
 
     private void draw(Past earlier, List<ChartRow> today) {
         if (!setup.studies().equals(drawnStudies)) {
-            call("setup", studies());
+            call("setup", studies() + "," + macd);
             drawnStudies = setup.studies();
             drawnPast = List.of();
             drawnToday = List.of();

@@ -2,6 +2,8 @@ package com.heuzey.genesis.ladder;
 
 import com.heuzey.genesis.feed.Px;
 
+import java.util.Arrays;
+
 /**
  * Which price each ladder row shows. A row number is its price divided by the increment, so the same
  * price always has the same number. Row 0 on screen is the highest price.
@@ -69,6 +71,16 @@ public final class LadderGrid {
         topRow = rowOf(price) + rows / 2;
         placed = true;
         following = true;
+    }
+
+    /** How many ticks one row covers. */
+    public int step() {
+        return ZOOMS[zoom];
+    }
+
+    /** Takes {@link #step} back, before there is a price. Any other number is ignored. */
+    public void step(int ticks) {
+        zoom = Math.max(0, Arrays.binarySearch(ZOOMS, ticks));
     }
 
     /** Back to one tick per row, which is a cent for stocks at a dollar or more. */

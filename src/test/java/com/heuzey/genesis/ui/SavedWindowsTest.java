@@ -5,6 +5,7 @@ import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
+import com.heuzey.genesis.ui.SavedWindows.Settings;
 import javafx.geometry.Rectangle2D;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -71,6 +72,33 @@ class SavedWindowsTest {
         }
         s.save(List.of(saved(1, 30, 900, 700, 0.5, "AAPL")));
         assertEquals(1, s.load(SCREENS).size());
+    }
+
+    @Test
+    void everythingTheUserSetComesBack() {
+        Dock<ChartSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.MACD), 0.4));
+        Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 200, List.of(0.5, 0.3, 0.2)));
+        new SavedWindows(file(), "real").save(List.of(s));
+        assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));
+    }
+
+    @Test
+    void settingsThatAreMissingOrMakeNoSenseGetTheirUsualValues() throws Exception {
+        Files.createDirectories(file().getParent());
+        String window = "{\"real\":[{\"x\":1,\"y\":60,\"width\":1000,\"height\":700,\"divider\":0.5,\"share\":0%s}]}";
+        for (String odd : List.of("", ",\"quantity\":\"many\",\"minimumSize\":-5,\"expanded\":\"x\",\"columns\":9")) {
+            Files.writeString(file(), window.formatted(odd));
+            assertEquals(Settings.DEFAULT, new SavedWindows(file(), "real").load(SCREENS).getFirst().settings(), odd);
+        }
+        Files.writeString(file(), window.formatted(",\"quantity\":5000000"));
+        assertEquals(999_999, new SavedWindows(file(), "real").load(SCREENS).getFirst().settings().quantity());
+    }
+
+    @Test
+    void nothingSaysThatOrdersWereReal() throws Exception {
+        new SavedWindows(file(), "real").save(List.of(saved(10, 30, 900, 700, 0.55, "AAPL")));
+        String text = Files.readString(file()).toLowerCase();
+        assertFalse(text.contains("live") || text.contains("auto") || text.contains("mode"), text);
     }
 
     @Test

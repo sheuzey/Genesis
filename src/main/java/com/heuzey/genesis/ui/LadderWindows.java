@@ -115,7 +115,8 @@ public final class LadderWindows {
 
     void openBeside(LadderWindow from) {
         Saved s = from.state();
-        open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), s.share(), s.charts(), null));
+        open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), s.share(), s.charts(), null,
+                s.settings().another()));
     }
 
     private LadderWindow open(Stage stage, Saved place) {

@@ -62,6 +62,7 @@ final class ChartArea extends StackPane {
     private final PriceHistory history;
     private final Supplier<OrderManager> orders;
     private final Consumer<URI> browser;
+    private final Consumer<ChartPane> onExpand;
     private final Runnable onEmpty;
     private final Region highlight = new Region();
 
@@ -69,6 +70,10 @@ final class ChartArea extends StackPane {
     private Dock<ChartPane> dock;
     private final Map<SplitPane, double[]> dividers = new HashMap<>();
     private int settling;
+    /** The chart that fills the window, outside this area, or null. */
+    private ChartPane expanded;
+    /** Stands in for it here, so the others keep their sizes. */
+    private final Region gap = new Region();
 
     private String symbol;
     /** Null without a symbol or without a chart. */
@@ -84,12 +89,17 @@ final class ChartArea extends StackPane {
     private Point2D pressed;
     private Drop drop;
 
-    /** @param onEmpty runs when the last chart was closed */
-    ChartArea(DepthFeed feed, PriceHistory history, Supplier<OrderManager> orders, Consumer<URI> browser, Runnable onEmpty) {
+    /**
+     * @param onExpand shows this chart in front of everything, or null for none
+     * @param onEmpty  runs when the last chart was closed
+     */
+    ChartArea(DepthFeed feed, PriceHistory history, Supplier<OrderManager> orders, Consumer<URI> browser, Consumer<ChartPane> onExpand,
+              Runnable onEmpty) {
         this.feed = feed;
         this.history = history;
         this.orders = orders;
         this.browser = browser;
+        this.onExpand = onExpand;
         this.onEmpty = onEmpty;
         setMinWidth(MIN_WIDTH);
         highlight.setStyle("-fx-background-color: rgba(56, 139, 253, 0.25); -fx-border-color: #388bfd; -fx-border-width: 2;");
@@ -120,6 +130,7 @@ final class ChartArea extends StackPane {
             open(new Dock.Leaf<>(ChartSetup.DEFAULT));
             return;
         }
+        expand(null);
         List<Timeframe> shown = timeframes();
         Timeframe next = Arrays.stream(Timeframe.values()).filter(t -> !shown.contains(t)).findFirst().orElse(Timeframe.M1);
         ChartPane largest = dock.items().stream().max(Comparator.comparing(c -> c.getWidth() * c.getHeight())).orElseThrow();
@@ -129,7 +140,7 @@ final class ChartArea extends StackPane {
     }
 
     private ChartPane chart(ChartSetup setup) {
-        ChartPane c = new ChartPane(setup, this::remove, browser);
+        ChartPane c = new ChartPane(setup, p -> expand(p == expanded ? null : p), this::remove, browser);
         c.header().setOnMousePressed(e -> pressed = new Point2D(e.getSceneX(), e.getSceneY()));
         c.header().setOnMouseDragged(e -> drag(c, e));
         c.header().setOnMouseReleased(e -> release(c));
@@ -137,6 +148,9 @@ final class ChartArea extends StackPane {
     }
 
     private void remove(ChartPane c) {
+        if (c == expanded) {
+            expand(null);
+        }
         Dock<ChartPane> rest = now().without(c);
         c.close();
         place(rest);
@@ -144,6 +158,31 @@ final class ChartArea extends StackPane {
             follow();
             onEmpty.run();
         }
+    }
+
+    /** Fills the window with one chart, or puts it back where it was. */
+    private void expand(ChartPane c) {
+        if (c == expanded) {
+            return;
+        }
+        Dock<ChartPane> layout = now();
+        expanded = c;
+        place(layout);
+        layout.items().forEach(p -> {
+            p.expanded(p == c);
+            p.header().setCursor(c == null ? Cursor.OPEN_HAND : Cursor.DEFAULT);
+        });
+        onExpand.accept(c);
+    }
+
+    /** Which chart fills the window, counted as in {@link Dock#items}, or -1. */
+    int expanded() {
+        return expanded == null ? -1 : dock.items().indexOf(expanded);
+    }
+
+    /** @param index as {@link #expanded()} gives it */
+    void expand(int index) {
+        expand(dock != null && index >= 0 && index < dock.items().size() ? dock.items().get(index) : null);
     }
 
     /** For when the window closes. */
@@ -175,7 +214,7 @@ final class ChartArea extends StackPane {
 
     private Node build(Dock<ChartPane> d) {
         return switch (d) {
-            case Dock.Leaf<ChartPane> leaf -> leaf.item();
+            case Dock.Leaf<ChartPane> leaf -> leaf.item() == expanded ? gap : leaf.item();
             case Dock.Split<ChartPane> split -> {
                 SplitPane pane = new SplitPane();
                 pane.setOrientation(split.stacked() ? Orientation.VERTICAL : Orientation.HORIZONTAL);
@@ -204,9 +243,9 @@ final class ChartArea extends StackPane {
         return dock;
     }
 
-    private static Dock<ChartPane> read(Node node) {
+    private Dock<ChartPane> read(Node node) {
         if (!(node instanceof SplitPane pane)) {
-            return new Dock.Leaf<>((ChartPane) node);
+            return new Dock.Leaf<>(node == gap ? expanded : (ChartPane) node);
         }
         double[] at = pane.getDividerPositions();
         List<Dock.Part<ChartPane>> parts = new ArrayList<>();
@@ -219,7 +258,7 @@ final class ChartArea extends StackPane {
     // Moving a chart
 
     private void drag(ChartPane moved, MouseEvent e) {
-        if (pressed == null || drop == null && pressed.distance(e.getSceneX(), e.getSceneY()) < DRAG_AFTER) {
+        if (expanded != null || pressed == null || drop == null && pressed.distance(e.getSceneX(), e.getSceneY()) < DRAG_AFTER) {
             return;
         }
         moved.header().setCursor(Cursor.CLOSED_HAND);
@@ -328,7 +367,7 @@ final class ChartArea extends StackPane {
             marks = marks();
         }
         // One chart per frame at most, because the ladder waits for it.
-        List<ChartPane> charts = dock.items();
+        List<ChartPane> charts = expanded == null ? dock.items() : List.of(expanded);
         for (int i = 0; i < charts.size(); i++) {
             ChartPane c = charts.get((turn + i) % charts.size());
             if (c.frame(now, marks)) {

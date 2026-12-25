@@ -39,6 +39,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 **Charts**
 - As many as you like to the left of the ladder, always on the window's symbol. **Add chart** adds one, × closes it.
 - Drag a chart by its top bar to dock it: at any side of another chart, along a whole edge, or on the middle of another chart to swap the two. Drag the lines between them to resize.
+- The arrows at the top right of a chart make it fill the window, and put it back. The ladder and tape keep running behind it.
 - 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
 - Your average price and open orders as lines
@@ -51,7 +52,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
-- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols and charts, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols and charts, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
