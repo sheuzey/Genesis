@@ -5,9 +5,11 @@ import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -39,6 +41,12 @@ public final class SchwabRest {
 
     public JsonNode equityHours() throws IOException, InterruptedException {
         return get("/marketdata/v1/markets?markets=equity");
+    }
+
+    /** One line per trading day for the last month, from regular hours only. */
+    public JsonNode dailyPrices(String symbol) throws IOException, InterruptedException {
+        return get("/marketdata/v1/pricehistory?symbol=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8)
+                + "&periodType=month&period=1&frequencyType=daily&frequency=1&needExtendedHoursData=false");
     }
 
     /** The account's positions. The hash comes from {@link #accountNumbers()}. */

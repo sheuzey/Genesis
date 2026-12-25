@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,16 +37,47 @@ class SchwabHoursTest {
     void borrowFieldsMergeAndUnknownStaysUnknown() {
         SchwabMessages.TopMerger m = new SchwabMessages.TopMerger();
         m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"3\":95,\"11\":0,\"12\":100}"), Arrival.now());
-        assertEquals(Borrow.UNKNOWN, m.shorting("X").borrow());
-        assertEquals(false, m.shorting("X").restricted());
+        assertEquals(Borrow.UNKNOWN, m.shorting("X", false).borrow());
+        assertEquals(false, m.shorting("X", false).restricted());
         m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"47\":12.5,\"48\":1,\"49\":1}"), Arrival.now());
-        assertEquals(Borrow.HARD, m.shorting("X").borrow());
+        assertEquals(Borrow.HARD, m.shorting("X", false).borrow());
         m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"48\":0,\"11\":90}"), Arrival.now());
-        assertEquals(Borrow.EASY, m.shorting("X").borrow());
-        assertEquals(true, m.shorting("X").restricted());
+        assertEquals(Borrow.EASY, m.shorting("X", false).borrow());
+        assertEquals(true, m.shorting("X", false).restricted());
         m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"49\":0}"), Arrival.now());
-        assertEquals(Borrow.NONE, m.shorting("X").borrow());
+        assertEquals(Borrow.NONE, m.shorting("X", false).borrow());
         m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"49\":-1}"), Arrival.now());
-        assertEquals(Borrow.UNKNOWN, m.shorting("X").borrow());
+        assertEquals(Borrow.UNKNOWN, m.shorting("X", false).borrow());
+    }
+
+    @Test
+    void onlyRegularHoursStartTheShortSaleRestriction() {
+        SchwabMessages.TopMerger m = new SchwabMessages.TopMerger();
+        assertNull(m.shorting("X", false).restricted());
+        m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"3\":80,\"11\":0,\"12\":100}"), Arrival.now());
+        assertEquals(false, m.shorting("X", false).restricted(), "down 20% before the open");
+        m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"3\":95,\"11\":90.01}"), Arrival.now());
+        assertEquals(false, m.shorting("X", false).restricted());
+        m.merge(Json.MAPPER.readTree("{\"key\":\"X\",\"3\":80}"), Arrival.now());
+        assertEquals(false, m.shorting("X", false).restricted(), "down 20% after the close");
+        assertNull(m.shorting("X", null).restricted(), "the day before is not known yet");
+        assertEquals(true, m.shorting("X", true).restricted(), "carried over");
+    }
+
+    @Test
+    void aRestrictionLastsThroughTheNextTradingDay() {
+        // Thursday falls 10% below Wednesday's close. Friday is a holiday, so Monday is the next trading day.
+        var prices = Json.MAPPER.readTree("{\"candles\":[" + day("2026-12-22", 99, 100) + "," + day("2026-12-23", 98, 100) + ","
+                + day("2026-12-24", 90, 97) + "," + day("2026-12-28", 96, 98) + "," + day("2026-12-29", 95, 96) + "]}");
+        assertEquals(false, SchwabMessages.carriedOver(prices, DATE));
+        assertEquals(true, SchwabMessages.carriedOver(prices, LocalDate.of(2026, 12, 28)));
+        assertEquals(false, SchwabMessages.carriedOver(prices, LocalDate.of(2026, 12, 29)));
+        assertNull(SchwabMessages.carriedOver(prices, LocalDate.of(2026, 12, 23)));
+        assertNull(SchwabMessages.carriedOver(Json.MAPPER.readTree("{\"candles\":[],\"empty\":true}"), DATE));
+    }
+
+    static String day(String date, double low, double close) {
+        long at = LocalDate.parse(date).atStartOfDay(ZoneId.of("America/Chicago")).toInstant().toEpochMilli();
+        return "{\"open\":" + close + ",\"high\":" + close + ",\"low\":" + low + ",\"close\":" + close + ",\"volume\":1,\"datetime\":" + at + "}";
     }
 }

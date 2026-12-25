@@ -127,7 +127,7 @@ public class GenesisApp extends Application {
         SchwabHours hours = new SchwabHours(rest, Clock.systemUTC());
         SessionClock clock = new SessionClock(Clock.systemUTC(), hours);
         SchwabDepthFeed.Connector connector = listener -> SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener);
-        SchwabDepthFeed depth = new SchwabDepthFeed(connector, account::refresh);
+        SchwabDepthFeed depth = new SchwabDepthFeed(connector, rest, account::refresh);
         Connections connections = new Connections(secrets, auth, new SchwabLogin(auth, browser), new Connections.Provider(depth::connection, () -> {
             // The new login can be for another account, so ask for it again before anything reads or trades.
             number.forget();

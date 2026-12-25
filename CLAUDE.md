@@ -16,7 +16,7 @@ JavaFX desktop app for trading US stocks through Schwab: a price ladder plus Tim
 ## Stack
 
 - Java 25 LTS, set as the Gradle toolchain. Gradle downloads it if it is missing.
-- JavaFX 25 for the UI, with the AtlantaFX 3 `PrimerDark` theme. AtlantaFX 3 needs Java 25.
+- JavaFX 27 for the UI, with the AtlantaFX 3 `PrimerDark` theme. AtlantaFX 3 needs Java 25 and brings JavaFX 27 with it, so the version in `build.gradle` cannot be older.
 - Gradle 9.9.4 through the wrapper, JUnit 6 for tests.
 - ZGC, with its settings and the reasons for them in `build.gradle`. Changing `SoftMaxHeapSize` needs a run of several busy replay windows past 4 minutes: too small a target multiplies the CPU use.
 - Do not add JFoenix (unmaintained, crashes on current JavaFX).

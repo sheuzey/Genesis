@@ -164,6 +164,12 @@ public final class MeasureCli {
         readHours(rest.equityHours(), hours);
         System.out.println("Session times: " + (hours.sessionHours.isEmpty() ? "none returned, market may be closed today"
                 : String.join("; ", hours.sessionHours)));
+        long latest = 0;
+        for (JsonNode day : rest.dailyPrices("SPY").path("candles")) {
+            latest = Math.max(latest, day.path("datetime").asLong());
+        }
+        System.out.println("Daily prices: " + (latest == 0 ? "MISSING"
+                : "OK, latest day " + Instant.ofEpochMilli(latest).atZone(FeedInfo.MARKET).toLocalDate()));
         System.out.println("Alpaca keys: " + (secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
                 ? "stored (tested when you run a measurement)" : "MISSING"));
     }
@@ -253,7 +259,7 @@ public final class MeasureCli {
                         lost("Schwab", reason, m, stop);
                     }
                 });
-                subscribe(schwab, "LEVELONE_EQUITIES", symbol, "0,1,2,3,4,5,8,9,34,35,46,47,48,49", m);
+                subscribe(schwab, "LEVELONE_EQUITIES", symbol, "0,1,2,3,4,5,8,9,11,12,34,35,46,47,48,49", m);
                 subscribe(schwab, "NYSE_BOOK", symbol, "0,1,2,3", m);
                 subscribe(schwab, "NASDAQ_BOOK", symbol, "0,1,2,3", m);
             }

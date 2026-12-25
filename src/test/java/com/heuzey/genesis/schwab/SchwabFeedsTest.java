@@ -50,6 +50,8 @@ class SchwabFeedsTest {
     private final AtomicInteger activity = new AtomicInteger();
     private volatile String accounts = "[{\"accountNumber\":\"12345678\",\"hashValue\":\"HASH\"}]";
     private volatile int orderStatus = 200;
+    private volatile int priceStatus = 200;
+    private volatile String prices = "{\"candles\":[" + SchwabHoursTest.day("2020-01-02", 99, 100) + "," + SchwabHoursTest.day("2020-01-03", 90, 95) + "]}";
     private volatile Connection connection;
     private FakeWebSocketServer server;
     private FakeHttp rest;
@@ -76,11 +78,12 @@ class SchwabFeedsTest {
         rest = new FakeHttp("/", x -> {
             String path = x.getRequestURI().getPath();
             http.add(x.getRequestMethod() + " " + path);
-            int status = path.endsWith("/orders") ? orderStatus : 200;
+            int status = path.endsWith("/orders") ? orderStatus : path.endsWith("/pricehistory") ? priceStatus : 200;
             FakeHttp.answer(x, status, path.endsWith("/userPreference")
                     ? "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + server.uri("/ws") + "\",\"schwabClientCorrelId\":\"CORREL\"}]}"
                     : path.endsWith("/accountNumbers") ? accounts
                     : path.endsWith("/orders") ? ORDERS
+                    : path.endsWith("/pricehistory") ? prices
                     : "{\"securitiesAccount\":{\"positions\":[{\"shortQuantity\":50,\"longQuantity\":0,\"averagePrice\":10.10,"
                     + "\"currentDayProfitLoss\":-3.5,\"instrument\":{\"symbol\":\"TEST\"}}]}}");
         });
@@ -91,7 +94,7 @@ class SchwabFeedsTest {
         SchwabRest reader = new SchwabRest(client, api, auth);
         account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
         depth = new SchwabDepthFeed(l -> SchwabStream.connect(client, reader.userPreference(), auth.accessToken(), l),
-                activity::incrementAndGet, Duration.ofMillis(50));
+                reader, activity::incrementAndGet, Duration.ofMillis(50));
     }
 
     @AfterEach
@@ -104,6 +107,34 @@ class SchwabFeedsTest {
 
     private static String data(String service, String content) {
         return "{\"data\":[{\"service\":\"" + service + "\",\"content\":[" + content + "]}]}";
+    }
+
+    @Test
+    void showsAShortSaleRestrictionFromTheDayBefore() throws Exception {
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":94,\"2\":95,\"3\":95,\"11\":94,\"12\":95,\"48\":0,\"49\":1}"));
+        until("the restriction", () -> m.shorting() != null && Boolean.TRUE.equals(m.shorting().restricted()));
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"3\":96}"));
+        until("the next quote", () -> m.top().last() == 960_000);
+        assertEquals(true, m.shorting().restricted());
+        MarketState second = new MarketState();
+        depth.subscribe("TEST", second);
+        assertEquals(true, second.shorting().restricted());
+        assertEquals(1, http.stream().filter(r -> r.endsWith("/pricehistory")).count());
+    }
+
+    @Test
+    void withoutDailyPricesOnlyTodayCounts() throws Exception {
+        priceStatus = 500;
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":94,\"2\":95,\"3\":95,\"11\":94,\"12\":95,\"48\":0,\"49\":1}"));
+        until("an answer", () -> m.shorting() != null && Boolean.FALSE.equals(m.shorting().restricted()));
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"11\":85}"));
+        until("the restriction", () -> Boolean.TRUE.equals(m.shorting().restricted()));
     }
 
     @Test
