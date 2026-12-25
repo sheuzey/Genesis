@@ -5,6 +5,7 @@ import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.orders.OrderRequest;
@@ -13,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /** Turns Schwab's JSON into feed types. VERIFY: field numbers and names come from open-source clients. */
@@ -79,17 +82,28 @@ final class SchwabMessages {
 
         /**
          * VERIFY: fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown.
-         * The restriction is an estimate from today's low, and misses one carried over from the day before.
+         *
+         * @param carried whether a short sale restriction from the trading day before still holds, or null while unknown
          */
-        DepthListener.Shorting shorting(String symbol) {
+        DepthListener.Shorting shorting(String symbol, Boolean carried) {
             DepthListener.Borrow borrow = shortable == null ? DepthListener.Borrow.UNKNOWN
                     : !shortable ? DepthListener.Borrow.NONE
                     : hard == null ? DepthListener.Borrow.UNKNOWN
                     : hard ? DepthListener.Borrow.HARD : DepthListener.Borrow.EASY;
+            Boolean today = startedToday();
+            Boolean restricted = Boolean.TRUE.equals(carried) || Boolean.TRUE.equals(today) ? Boolean.TRUE
+                    : carried == null || today == null ? null : Boolean.FALSE;
+            return new DepthListener.Shorting(symbol, borrow, fields.get("47"), restricted);
+        }
+
+        /**
+         * Only regular hours can start a restriction. VERIFY: field 11, the day's low, leaves out the other sessions and
+         * is 0 before the open. If Schwab does not send it, the last price has to do.
+         */
+        private Boolean startedToday() {
             long close = price("12");
-            long last = price("3");
-            long low = price("11") > 0 ? Math.min(price("11"), last) : last;
-            return new DepthListener.Shorting(symbol, borrow, fields.get("47"), close > 0 && last > 0 ? low * 10 <= close * 9 : null);
+            long low = price(fields.containsKey("11") ? "11" : "3");
+            return close <= 0 || low <= 0 && !fields.containsKey("11") ? null : low > 0 && startsRestriction(low, close);
         }
 
         private static Boolean flag(JsonNode n) {
@@ -103,6 +117,30 @@ final class SchwabMessages {
         private long price(String field) {
             return Math.max(0, Px.of(fields.getOrDefault(field, BigDecimal.ZERO)));
         }
+    }
+
+    /** A stock that falls 10% or more below the previous close may only be shorted above the bid, that day and the next. */
+    private static boolean startsRestriction(long low, long previousClose) {
+        return low * 10 <= previousClose * 9;
+    }
+
+    /**
+     * Whether a short sale restriction began on the last trading day before this date, so that it still holds.
+     * Null if the daily prices do not say.
+     */
+    static Boolean carriedOver(JsonNode dailyPrices, LocalDate today) {
+        TreeMap<LocalDate, JsonNode> days = new TreeMap<>();
+        for (JsonNode day : dailyPrices.path("candles")) {
+            days.put(Instant.ofEpochMilli(day.path("datetime").asLong()).atZone(FeedInfo.MARKET).toLocalDate(), day);
+        }
+        Map.Entry<LocalDate, JsonNode> last = days.lowerEntry(today);
+        Map.Entry<LocalDate, JsonNode> before = last == null ? null : days.lowerEntry(last.getKey());
+        if (before == null) {
+            return null;
+        }
+        long low = Px.of(number(last.getValue(), "low"));
+        long close = Px.of(number(before.getValue(), "close"));
+        return low <= 0 || close <= 0 ? null : startsRestriction(low, close);
     }
 
     static Position position(JsonNode account, String symbol) {

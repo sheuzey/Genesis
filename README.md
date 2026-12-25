@@ -162,7 +162,7 @@ Click **Go live** at the top right. There is no further question: that window tu
 ./gradlew jlink    # standalone app: build/image/bin/Genesis
 ```
 
-Built with Java 25, JavaFX 25 and AtlantaFX. It runs on the ZGC garbage collector, so memory cleanup never holds up the ladder; the settings are in `build.gradle`. The code is in `src/main/java/com/heuzey/genesis`:
+Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collector, so memory cleanup never holds up the ladder; the settings are in `build.gradle`. The code is in `src/main/java/com/heuzey/genesis`:
 
 | Package | Contents |
 |---|---|

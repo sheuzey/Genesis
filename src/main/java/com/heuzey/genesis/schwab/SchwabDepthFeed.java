@@ -3,12 +3,14 @@ package com.heuzey.genesis.schwab;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,13 +27,18 @@ public final class SchwabDepthFeed implements DepthFeed {
     }
 
     /** Everyone who follows one symbol, and what is known about it. */
-    private static final class Route {
+    private final class Route {
         private final String symbol;
         private final List<DepthListener> listeners = new ArrayList<>();
         private final Map<String, DepthListener.Book> books = new HashMap<>();
         private SchwabMessages.TopMerger merger = new SchwabMessages.TopMerger();
         private DepthListener.Top top;
         private FeedEvent.State state;
+        /** The day that {@link #carried} is about. */
+        private LocalDate day;
+        private Boolean carried;
+        /** When to ask again, in nanoseconds, or null if there is no need. */
+        private Long askAgain;
 
         Route(String symbol) {
             this.symbol = symbol;
@@ -46,7 +53,7 @@ public final class SchwabDepthFeed implements DepthFeed {
             books.values().forEach(listener::onBook);
             if (top != null) {
                 listener.onTop(top);
-                listener.onShorting(merger.shorting(symbol));
+                listener.onShorting(merger.shorting(symbol, carried));
             }
         }
 
@@ -69,7 +76,8 @@ public final class SchwabDepthFeed implements DepthFeed {
         synchronized void onData(String service, JsonNode content, Arrival at) {
             if (service.equals("LEVELONE_EQUITIES")) {
                 top = merger.merge(content, at);
-                DepthListener.Shorting shorting = merger.shorting(symbol);
+                checkDayBefore(at.wall().atZone(FeedInfo.MARKET).toLocalDate());
+                DepthListener.Shorting shorting = merger.shorting(symbol, carried);
                 listeners.forEach(l -> {
                     l.onTop(top);
                     l.onShorting(shorting);
@@ -80,22 +88,60 @@ public final class SchwabDepthFeed implements DepthFeed {
                 listeners.forEach(l -> l.onBook(book));
             }
         }
+
+        /** Asks once a day whether the short sale restriction of the day before still holds. */
+        private void checkDayBefore(LocalDate today) {
+            if (today.equals(day) && (askAgain == null || System.nanoTime() - askAgain < 0)) {
+                return;
+            }
+            if (!today.equals(day)) {
+                day = today;
+                carried = null;
+            }
+            askAgain = null;
+            Thread.ofVirtual().start(() -> {
+                Boolean answer = null;
+                try {
+                    answer = SchwabMessages.carriedOver(rest.dailyPrices(symbol), today);
+                } catch (Exception e) {
+                    // Handled below, like an answer that does not say.
+                }
+                onDayBefore(today, answer);
+            });
+        }
+
+        private synchronized void onDayBefore(LocalDate asked, Boolean answer) {
+            if (!asked.equals(day)) {
+                return;
+            }
+            // Schwab still checks every short sale, so a missing answer does not stop them all.
+            carried = answer != null && answer;
+            askAgain = answer == null ? System.nanoTime() + ASK_AGAIN.toNanos() : null;
+            if (top != null) {
+                DepthListener.Shorting shorting = merger.shorting(symbol, carried);
+                listeners.forEach(l -> l.onShorting(shorting));
+            }
+        }
     }
+
+    private static final Duration ASK_AGAIN = Duration.ofMinutes(1);
 
     private static final String[] BOOKS = {"NYSE_BOOK", "NASDAQ_BOOK"};
 
     private final Connector connector;
+    private final SchwabRest rest;
     private final Runnable onAccountActivity;
     private final KeptConnection<SchwabStream> connection;
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
     /** @param onAccountActivity called when Schwab reports any change to an order */
-    public SchwabDepthFeed(Connector connector, Runnable onAccountActivity) {
-        this(connector, onAccountActivity, Duration.ofSeconds(1));
+    public SchwabDepthFeed(Connector connector, SchwabRest rest, Runnable onAccountActivity) {
+        this(connector, rest, onAccountActivity, Duration.ofSeconds(1));
     }
 
-    SchwabDepthFeed(Connector connector, Runnable onAccountActivity, Duration firstRetry) {
+    SchwabDepthFeed(Connector connector, SchwabRest rest, Runnable onAccountActivity, Duration firstRetry) {
         this.connector = connector;
+        this.rest = rest;
         this.onAccountActivity = onAccountActivity;
         this.connection = new KeptConnection<>("schwab-control", new Link(), firstRetry);
     }
