@@ -4,11 +4,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -92,15 +90,16 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
     private final Link<S> link;
     private final Duration firstRetry;
     private final ScheduledExecutorService control;
-    private final Map<String, Wanted> wanted = new ConcurrentHashMap<>();
+    /** Sorted, because they are subscribed in this order. */
+    private final Map<String, Wanted> wanted = new ConcurrentSkipListMap<>();
     private volatile int connection;
     private volatile FeedEvent.State overall;
 
     // Used on the control thread only.
     private S stream;
     private final Map<String, Wanted> subscribed = new HashMap<>();
-    /** Symbols that stay refused until someone asks for them again. */
-    private final Set<String> refused = new HashSet<>();
+    /** Symbols that stay refused until someone asks for them again, and since when. */
+    private final Map<String, Long> refused = new HashMap<>();
     private int failures;
     /** Stay connected without a symbol. */
     private boolean idle;
@@ -115,8 +114,10 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
     /** Follows a symbol as well as any others, reporting to the first caller until it is unfollowed. Also retries after a permanent failure. */
     public void follow(String symbol, Consumer<FeedEvent.State> states) {
         wanted.putIfAbsent(symbol, new Wanted(symbol, states));
+        long asked = System.nanoTime();
         control.execute(() -> {
-            refused.remove(symbol);
+            // While this waited for its turn, the symbol may have been tried already.
+            refused.computeIfPresent(symbol, (s, since) -> since - asked < 0 ? null : since);
             sync();
         });
     }
@@ -179,7 +180,7 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
                 overall = new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now());
             }
             for (Wanted w : wanted.values()) {
-                if (!subscribed.containsKey(w.symbol) && !refused.contains(w.symbol)) {
+                if (!subscribed.containsKey(w.symbol) && !refused.containsKey(w.symbol)) {
                     subscribe(w);
                 }
             }
@@ -204,7 +205,7 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
             // Only this symbol has a problem, so the others keep their stream.
             boolean permanent = link.isPermanent(e);
             if (permanent) {
-                refused.add(w.symbol);
+                refused.put(w.symbol, System.nanoTime());
             } else {
                 control.schedule(this::sync, firstRetry.toMillis() * 10, TimeUnit.MILLISECONDS);
             }

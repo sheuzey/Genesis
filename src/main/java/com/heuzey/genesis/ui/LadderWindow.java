@@ -1,8 +1,8 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
-import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.orders.OrderManager;
@@ -17,6 +17,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
@@ -43,10 +44,11 @@ final class LadderWindow {
     private final ModeSwitch mode;
     /** The ladder and the tape. */
     private final SplitPane views;
-    /** The charts, if there are any, and then the other views. */
+    /** The charts and the news, if there are any, and then the other views. */
     private final SplitPane all = new SplitPane();
     private final ChartArea charts;
-    /** All of these, and in front of them a chart that fills the window. */
+    private final ToggleButton news = new ToggleButton("News");
+    /** All of these, and in front of them a view that fills the window. */
     private final StackPane content = new StackPane(all);
     private final ResourceBadge resources = new ResourceBadge();
     /** Null on the simulated market, which connects to nothing. */
@@ -103,7 +105,7 @@ final class LadderWindow {
         another.setTooltip(new Tooltip("Open another ladder (Cmd+N)"));
         another.setOnAction(e -> windows.openBeside(this));
         name.setMinWidth(Region.USE_PREF_SIZE);
-        HBox top = new HBox(14, name, symbol, another);
+        HBox top = new HBox(name, symbol, another);
         top.setAlignment(Pos.CENTER_LEFT);
         top.setPadding(new Insets(10, 14, 10, 14));
         top.setStyle("-fx-border-color: transparent transparent " + Look.LINE + " transparent;");
@@ -112,15 +114,18 @@ final class LadderWindow {
         views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
         divider = place.divider();
         all.getItems().add(views);
-        charts = new ChartArea(services.depth(), services.history(), ladder::orders, services.browser(), this::cover, this::withoutCharts);
+        charts = new ChartArea(services.depth(), services.history(), services.news(), ladder::orders, services.browser(), this::cover, this::withoutCharts);
         ladder.onHint(() -> charts.expand(-1));
         ladder.restore(place.settings().step(), place.settings().quantity());
         tape.restore(place.settings().minimumSize(), place.settings().columns());
         Button chart = new Button();
         Look.small(chart);
         chart.setTooltip(new Tooltip("Add a chart at the left of the ladder"));
-        chart.setOnAction(e -> addChart());
-        top.getChildren().add(chart);
+        chart.setOnAction(e -> addView(charts::addChart));
+        Look.small(news);
+        news.setTooltip(new Tooltip("Show or hide the news of this stock"));
+        news.setOnAction(e -> addView(charts::toggleNews));
+        top.getChildren().addAll(chart, news);
         BorderPane root = new BorderPane(content, top, null, null, null);
         if (services.connect() != null) {
             mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
@@ -144,6 +149,7 @@ final class LadderWindow {
         // The title bar has the name too, so it is the first to go when space runs short.
         another.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("New window").otherwise("+"));
         chart.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("Add chart").otherwise("+ Chart"));
+        top.spacingProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then(14).otherwise(7));
         name.visibleProperty().bind(top.widthProperty().greaterThan(780));
         name.managedProperty().bind(name.visibleProperty());
         Scene scene = new Scene(root);
@@ -191,7 +197,7 @@ final class LadderWindow {
         }
     }
 
-    // The charts
+    // The charts and the news
 
     private void showCharts(double part) {
         share = part;
@@ -200,12 +206,12 @@ final class LadderWindow {
     }
 
     /** The views behind it stay as they are, but nothing there can be seen, clicked or reached with Tab. */
-    private void cover(ChartPane chart) {
+    private void cover(DockedPane view) {
         content.getChildren().setAll(all);
-        if (chart != null) {
-            content.getChildren().add(chart);
+        if (view != null) {
+            content.getChildren().add(view);
         }
-        all.setVisible(chart == null);
+        all.setVisible(view == null);
     }
 
     private boolean isFree() {
@@ -213,15 +219,15 @@ final class LadderWindow {
     }
 
     /** The first one widens the window at the left, so the ladder stays under the mouse. */
-    private void addChart() {
+    private void addView(Runnable add) {
         if (!charts.isEmpty()) {
-            charts.add();
+            add.run();
             return;
         }
         Saved before = state();
         divider = before.divider();
         Saved wider = SavedWindows.withChart(before, LadderWindows.screens());
-        charts.add();
+        add.run();
         showCharts(wider.share());
         if (isFree()) {
             stage.setX(wider.x());
@@ -266,6 +272,7 @@ final class LadderWindow {
         ladder.frame(now);
         tape.frame(now);
         charts.frame(now);
+        news.setSelected(charts.hasNews());
     }
 
     void show(Connections c) {
@@ -284,7 +291,7 @@ final class LadderWindow {
     Saved state() {
         double split = settling > 0 ? divider : views.getDividerPositions()[0];
         double part = charts.isEmpty() ? 0 : settling > 0 ? share : all.getDividerPositions()[0];
-        Dock<ChartSetup> layout = charts.setups();
+        Dock<PaneSetup> layout = charts.setups();
         String symbol = context.symbol().orElse(null);
         Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), tape.minimumSize(), tape.columns());
         if (!stage.isIconified() && !stage.isFullScreen()) {

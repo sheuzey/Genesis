@@ -13,6 +13,7 @@ import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabLogin;
+import com.heuzey.genesis.schwab.SchwabNews;
 import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
@@ -35,10 +36,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -57,10 +61,14 @@ public final class MeasureCli {
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
                 --alpaca FEED  iex (default), sip or test
+              news SYMBOL      List what Schwab's news feed sends for one symbol
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
             """;
+
+    private static final String SYMBOL = "[A-Z][A-Z0-9./]{0,9}";
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET);
 
     private final SecretStore secrets;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -100,6 +108,7 @@ public final class MeasureCli {
             case "login" -> login();
             case "check" -> check();
             case "run" -> run(args);
+            case "news" -> news(args, Duration.ofSeconds(15));
             case "preview" -> preview(args);
             case "logout" -> {
                 auth.logout();
@@ -204,6 +213,51 @@ public final class MeasureCli {
         }
     }
 
+    /** Schwab's docs do not have its news feed, so this shows whether it works and what is in it. */
+    void news(String[] args, Duration wait) throws Exception {
+        String symbol = args.length == 2 ? args[1].toUpperCase(Locale.ROOT) : "";
+        if (!symbol.matches(SYMBOL)) {
+            throw new IllegalArgumentException("Check the options.\n" + USAGE);
+        }
+        // Genesis asks for a second symbol with another command, so that is tried as well.
+        String second = symbol.equals("AAPL") ? "MSFT" : "AAPL";
+        Map<String, List<JsonNode>> received = new ConcurrentHashMap<>();
+        Path capture = root.resolve("local/captures/NEWS-" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + STAMP.format(Instant.now()) + ".jsonl");
+        Files.createDirectories(capture.getParent());
+        SchwabStream stream = SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), new SchwabStream.Listener() {
+            @Override
+            public void onData(String service, JsonNode content, Arrival at) {
+                received.computeIfAbsent(content.path("key").asString("?"), k -> new CopyOnWriteArrayList<>()).add(content);
+            }
+
+            @Override
+            public void onLost(String reason) {
+                System.out.println("Connection lost: " + reason);
+            }
+        });
+        try {
+            for (String s : List.of(symbol, second)) {
+                try {
+                    stream.subscribe(SchwabNews.SERVICE, s, SchwabNews.FIELDS);
+                    System.out.println("Schwab accepted the request for " + s + ". Listening for " + wait.toSeconds() + " seconds.");
+                    Thread.sleep(wait);
+                } catch (IOException e) {
+                    System.out.println("No news for " + s + ": " + e.getMessage());
+                }
+            }
+        } finally {
+            stream.close();
+        }
+        List<String> raw = new ArrayList<>();
+        for (String s : List.of(symbol, second)) {
+            List<JsonNode> all = received.getOrDefault(s, List.of());
+            all.forEach(c -> raw.add(c.toString()));
+            System.out.println("\n" + NewsReport.of(s, all));
+        }
+        Files.write(capture, raw);
+        System.out.println("Raw messages: " + capture);
+    }
+
     private void run(String[] args) throws Exception {
         String symbol = null;
         double minutes = 10;
@@ -220,7 +274,7 @@ public final class MeasureCli {
                 default -> symbol = args[i].toUpperCase(Locale.ROOT);
             }
         }
-        if (symbol == null || !symbol.matches("[A-Z][A-Z0-9./]{0,9}") || !(minutes > 0 && minutes <= 480)
+        if (symbol == null || !symbol.matches(SYMBOL) || !(minutes > 0 && minutes <= 480)
                 || !only.matches("|schwab|alpaca") || !feed.matches("iex|sip|test")) {
             throw new IllegalArgumentException("Check the options.\n" + USAGE);
         }
@@ -231,8 +285,7 @@ public final class MeasureCli {
     void measure(String symbol, Duration length, boolean useSchwab, boolean useAlpaca, String feed) throws Exception {
         Instant started = Instant.now();
         Measurement m = new Measurement(symbol, started);
-        String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET).format(started);
-        Path capture = root.resolve("local/captures/" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + stamp + ".jsonl");
+        Path capture = root.resolve("local/captures/" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + STAMP.format(started) + ".jsonl");
         Files.createDirectories(capture.getParent());
         CountDownLatch stop = new CountDownLatch(1);
         CountDownLatch written = new CountDownLatch(1);

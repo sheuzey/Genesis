@@ -12,17 +12,11 @@ import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
 import javafx.application.Platform;
 import javafx.concurrent.Worker;
-import javafx.geometry.Insets;
-import javafx.scene.Cursor;
-import javafx.scene.control.Button;
+import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
-import javafx.scene.paint.Color;
-import javafx.scene.shape.SVGPath;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import tools.jackson.databind.node.ArrayNode;
@@ -33,6 +27,7 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -40,7 +35,7 @@ import java.util.function.Consumer;
  * One chart, with its own timeframe and studies. TradingView's Lightweight Charts draws it in a web view, from chart.html
  * and chart.js, which load nothing from the internet. All numbers are worked out here, not there.
  */
-final class ChartPane extends BorderPane {
+final class ChartPane extends DockedPane {
 
     /** Drawing costs far more processor time than the ladder does. */
     private static final long DRAW_EVERY = 250_000_000L;
@@ -50,12 +45,6 @@ final class ChartPane extends BorderPane {
     private static final String PAGE = resource("chart.html").replace("/*LIBRARY*/", resource("lightweight-charts.js"))
             .replace("/*CHART*/", resource("chart.js"));
 
-    /** Two arrows to opposite corners. A letter for this is far too small. */
-    private static final String OUTWARD = "M7 1 H11 V5 M11 1 L7.2 4.8 M5 11 H1 V7 M1 11 L4.8 7.2";
-    private static final String INWARD = "M11 5 H7 V1 M7 5 L11 1 M1 7 H5 V11 M5 7 L1 11";
-
-    private final FlowBar header;
-    private final Button size = new Button();
     private final WebEngine engine;
     private final Label message = new Label();
     private boolean ready;
@@ -90,15 +79,11 @@ final class ChartPane extends BorderPane {
     /** A new symbol or timeframe begins at the newest candle. Otherwise the view stays where the user put it. */
     private boolean jump = true;
 
-    /** @param expand makes this chart fill the window, or puts it back */
-    ChartPane(ChartSetup setup, Consumer<ChartPane> expand, Consumer<ChartPane> close, Consumer<URI> browser) {
+    ChartPane(ChartSetup setup, Consumer<DockedPane> expand, Consumer<DockedPane> close, Consumer<URI> browser) {
+        super("this chart", expand, close);
         this.setup = setup;
         macd = setup.macd();
-        Label grip = new Label("⠿");
-        grip.setPadding(new Insets(0, 4, 0, 0));
-        grip.setStyle(Look.textFill(Look.MUTED));
-        grip.setTooltip(new Tooltip("Drag to move this chart next to another one"));
-        header = new FlowBar(4, new Insets(8, 10, 8, 10)).left(grip);
+        List<Node> controls = new ArrayList<>();
         ToggleGroup group = new ToggleGroup();
         for (Timeframe t : Timeframe.values()) {
             ToggleButton b = new ToggleButton(t.label());
@@ -110,17 +95,10 @@ final class ChartPane extends BorderPane {
                 b.setSelected(true);
                 choose(new ChartSetup(t, this.setup.studies()));
             });
-            header.left(b);
+            controls.add(b);
         }
-        Button shut = new Button("×");
-        Look.small(size, shut);
-        size.setOnAction(e -> expand.accept(this));
-        expanded(false);
-        shut.setTooltip(new Tooltip("Close this chart"));
-        shut.setOnAction(e -> close.accept(this));
-        header.left(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s)))).right(size, shut);
-        header.setCursor(Cursor.OPEN_HAND);
-        setTop(header);
+        controls.add(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s))));
+        header(controls.toArray(Node[]::new));
 
         WebView view = new WebView();
         view.setContextMenuEnabled(false);
@@ -145,8 +123,6 @@ final class ChartPane extends BorderPane {
         message.setStyle("-fx-background-color: " + Look.PANEL + "; -fx-background-radius: 6; -fx-padding: 6 12 6 12;" + Look.textFill(Look.MUTED));
         message.visibleProperty().bind(message.textProperty().isNotEmpty());
         setCenter(new StackPane(view, message));
-        setMinSize(0, 0);
-        setStyle("-fx-background-color: " + Look.BACKGROUND + ";");
     }
 
     private static String resource(String name) {
@@ -157,26 +133,9 @@ final class ChartPane extends BorderPane {
         }
     }
 
-    /** Drag it to move the chart. */
-    FlowBar header() {
-        return header;
-    }
-
+    @Override
     ChartSetup setup() {
         return new ChartSetup(setup.timeframe(), setup.studies(), macd);
-    }
-
-    /** Whether it fills the window now. */
-    void expanded(boolean on) {
-        String help = on ? "Back to the ladder and the other charts" : "Fill the window with this chart";
-        size.setTooltip(new Tooltip(help));
-        size.setAccessibleText(help);
-        SVGPath arrows = new SVGPath();
-        arrows.setContent(on ? INWARD : OUTWARD);
-        arrows.setFill(null);
-        arrows.setStroke(Color.web(Look.TEXT));
-        arrows.setStrokeWidth(1.3);
-        size.setGraphic(arrows);
     }
 
     /** @param newCandles null to show nothing */
@@ -199,7 +158,7 @@ final class ChartPane extends BorderPane {
         nextDraw = 0;
     }
 
-    /** For when it is gone for good. */
+    @Override
     void close() {
         ready = false;
         engine.load(null);

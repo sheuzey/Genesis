@@ -60,6 +60,14 @@ class MeasureEndToEndTest {
                 if (!ok || service.equals("ADMIN")) {
                     return;
                 }
+                if (service.equals("NEWS_HEADLINE")) {
+                    String symbol = r.path("parameters").path("keys").asString();
+                    for (String id : List.of("1", "2", "2")) {
+                        c.send("{\"data\":[{\"service\":\"NEWS_HEADLINE\",\"content\":[{\"key\":\"" + symbol + "\",\"1\":176762346000" + id + ",\"2\":\"" + id
+                                + "\",\"3\":\"A\",\"4\":\"Headline " + id + "\",\"9\":\"Wire\",\"10\":\"" + (id.equals("1") ? "" : "<p>Story</p>") + "\"}]}]}");
+                    }
+                    return;
+                }
                 for (int i = 0; i < 5; i++) {
                     long now = Instant.now().toEpochMilli();
                     String content = service.equals("LEVELONE_EQUITIES")
@@ -140,6 +148,23 @@ class MeasureEndToEndTest {
         for (String secret : List.of("ACCESSTOKEN", "REFRESHTOKEN", "APPKEY", "APPSECRET", "ALPACAID", "ALPACASECRET", "CUSTOMERID")) {
             assertFalse(report.contains(secret) || capture.contains(secret), secret);
         }
+        assertEquals(Set.of("GET"), Set.copyOf(httpMethods));
+    }
+
+    @Test
+    void newsIsListedForTwoSymbols() throws Exception {
+        new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), dir).news(new String[]{"news", "test"}, Duration.ofMillis(300));
+        String capture = capture();
+        assertEquals(6, capture.lines().count());
+        assertEquals(3, capture.lines().filter(l -> l.contains("\"key\":\"AAPL\"")).count());
+        List<JsonNode> messages = capture.lines().limit(3).map(Json.MAPPER::readTree).toList();
+        String report = NewsReport.of("TEST", messages);
+        assertTrue(report.startsWith("TEST: 3 messages, 2 different headlines"), report);
+        assertTrue(report.contains("With a story: 1, with web page markup: 2"), report);
+        assertTrue(report.contains("Sources: {Wire=3}"), report);
+        assertTrue(report.contains("Headline 2 (Wire)"), report);
+        assertEquals("X: 0 messages, no headlines", NewsReport.of("X", List.of()));
+        assertEquals(Set.of("ADMIN", "NEWS_HEADLINE"), services);
         assertEquals(Set.of("GET"), Set.copyOf(httpMethods));
     }
 

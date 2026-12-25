@@ -9,9 +9,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Made-up markets for testing the display, one per symbol. Every ten seconds, 5,000 trades arrive within one second. */
 public final class ReplayFeed implements TradeFeed {
@@ -23,6 +26,8 @@ public final class ReplayFeed implements TradeFeed {
     private static final int DEPTH_TICKS = 50 / TICK_MS;
     private static final int LEVELS = 40;
     private static final String[] EXCHANGES = {"V", "Q", "P", "N", "K", "Z", "D"};
+
+    private static final long NEWS_EVERY_MS = 30_000;
 
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("replay").factory());
@@ -93,6 +98,35 @@ public final class ReplayFeed implements TradeFeed {
             @Override
             public void close() {
                 // The timer stops with the feed.
+            }
+        };
+    }
+
+    /** Made-up headlines, with a new one now and then. */
+    public NewsFeed news() {
+        return new NewsFeed() {
+            private final Map<Listener, ScheduledFuture<?>> listeners = new ConcurrentHashMap<>();
+
+            @Override
+            public void subscribe(String symbol, Listener listener) {
+                AtomicInteger count = new AtomicInteger();
+                listeners.put(listener, timer.scheduleAtFixedRate(() -> {
+                    int i = count.getAndIncrement();
+                    if (i == 0) {
+                        listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+                        MadeUpNews.recent(symbol, Instant.now()).forEach(listener::onHeadline);
+                    } else {
+                        listener.onHeadline(MadeUpNews.one(symbol, "new-" + i, i, Instant.now()));
+                    }
+                }, 0, NEWS_EVERY_MS, TimeUnit.MILLISECONDS));
+            }
+
+            @Override
+            public void unsubscribe(Listener listener) {
+                ScheduledFuture<?> running = listeners.remove(listener);
+                if (running != null) {
+                    running.cancel(false);
+                }
             }
         };
     }

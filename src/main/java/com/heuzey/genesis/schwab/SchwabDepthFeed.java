@@ -6,6 +6,7 @@ import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.KeptConnection;
+import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
@@ -18,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Schwab depth from both books, plus level one, for any number of symbols. Owns the one stream connection Schwab allows. */
+/** Schwab depth from both books, plus level one, for any number of symbols. Owns the one stream connection Schwab allows, news included. */
 public final class SchwabDepthFeed implements DepthFeed {
 
     /** Opens a logged-in stream. Runs off the UI thread. */
@@ -139,6 +140,7 @@ public final class SchwabDepthFeed implements DepthFeed {
     private final SchwabRest rest;
     private final Runnable onAccountActivity;
     private final KeptConnection<SchwabStream> connection;
+    private final SchwabNews news;
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
     /** @param onAccountActivity called when Schwab reports any change to an order */
@@ -151,6 +153,7 @@ public final class SchwabDepthFeed implements DepthFeed {
         this.rest = rest;
         this.onAccountActivity = onAccountActivity;
         this.connection = new KeptConnection<>("schwab-control", new Link(), firstRetry);
+        this.news = new SchwabNews(connection);
     }
 
     @Override
@@ -158,6 +161,10 @@ public final class SchwabDepthFeed implements DepthFeed {
         Route route = routes.computeIfAbsent(symbol, Route::new);
         route.add(listener);
         connection.follow(symbol, route::onState);
+    }
+
+    public NewsFeed news() {
+        return news;
     }
 
     /** How the connection is doing, or null before it was needed. */
@@ -188,6 +195,10 @@ public final class SchwabDepthFeed implements DepthFeed {
     private void deliver(String service, JsonNode content, Arrival at) {
         if (service.equals("ACCT_ACTIVITY")) {
             onAccountActivity.run();
+            return;
+        }
+        if (service.equals(SchwabNews.SERVICE)) {
+            news.deliver(content, at);
             return;
         }
         Route route = routes.get(content.path("key").asString(""));
@@ -223,6 +234,10 @@ public final class SchwabDepthFeed implements DepthFeed {
 
         @Override
         public void subscribe(SchwabStream stream, String symbol) throws Exception {
+            if (SchwabNews.owns(symbol)) {
+                SchwabNews.subscribe(stream, symbol);
+                return;
+            }
             stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,46,47,48,49");
             for (String book : BOOKS) {
                 stream.subscribe(book, symbol, "0,1,2,3");
@@ -236,6 +251,10 @@ public final class SchwabDepthFeed implements DepthFeed {
 
         @Override
         public void unsubscribe(SchwabStream stream, String symbol) throws Exception {
+            if (SchwabNews.owns(symbol)) {
+                SchwabNews.unsubscribe(stream, symbol);
+                return;
+            }
             stream.unsubscribe("LEVELONE_EQUITIES", symbol);
             for (String book : BOOKS) {
                 stream.unsubscribe(book, symbol);
@@ -245,7 +264,8 @@ public final class SchwabDepthFeed implements DepthFeed {
 
         @Override
         public boolean isPermanent(Exception e) {
-            return e instanceof SchwabAuth.LoginRequired;
+            // Asking again and again for something that gets no answer would hold up the ladder each time.
+            return e instanceof SchwabAuth.LoginRequired || e instanceof SchwabStream.NoAnswer;
         }
 
         @Override

@@ -23,6 +23,25 @@ class FeedTest {
     }
 
     @Test
+    void newsIsListedNewestFirstAndOnlyOnce() {
+        NewsList news = new NewsList();
+        Instant now = Instant.parse("2026-01-05T13:00:00Z");
+        MadeUpNews.recent("DEMO", now).forEach(news::onHeadline);
+        long version = news.version();
+        MadeUpNews.recent("DEMO", now).forEach(news::onHeadline);
+        assertEquals(version, news.version());
+        Headline fresh = MadeUpNews.one("DEMO", "new", 1, now);
+        news.onHeadline(fresh);
+        List<Headline> all = news.newestFirst();
+        assertEquals(fresh, all.getFirst());
+        assertEquals(15, all.size());
+        for (int i = 1; i < all.size(); i++) {
+            assertTrue(all.get(i).time().isBefore(all.get(i - 1).time()));
+        }
+        assertTrue(all.stream().allMatch(h -> h.title().startsWith("Made-up")));
+    }
+
+    @Test
     void theContextCleansSymbolsAndTellsEveryView() {
         SymbolContext c = new SymbolContext();
         List<String> seen = new ArrayList<>();

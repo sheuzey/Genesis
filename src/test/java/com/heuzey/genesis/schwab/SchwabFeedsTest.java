@@ -8,7 +8,9 @@ import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
+import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.MarketState;
+import com.heuzey.genesis.feed.NewsList;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.testing.FakeHttp;
@@ -55,6 +57,9 @@ class SchwabFeedsTest {
     private volatile String accounts = "[{\"accountNumber\":\"12345678\",\"hashValue\":\"HASH\"}]";
     private final List<String> queries = new CopyOnWriteArrayList<>();
     private volatile boolean refuseMinutes;
+    /** Schwab's answer to a request for news: 0 for yes, -1 for none at all. */
+    private volatile int newsAnswer;
+    private final AtomicInteger connections = new AtomicInteger();
     private volatile int orderStatus = 200;
     private volatile int priceStatus = 200;
     private volatile String prices = "{\"candles\":[" + SchwabHoursTest.day("2020-01-02", 99, 100) + "," + SchwabHoursTest.day("2020-01-03", 90, 95) + "]}";
@@ -71,6 +76,7 @@ class SchwabFeedsTest {
             @Override
             public void connected(Connection c, String head) {
                 connection = c;
+                connections.incrementAndGet();
             }
 
             @Override
@@ -80,6 +86,12 @@ class SchwabFeedsTest {
                         + r.path("parameters").path("keys").asString(""));
                 int code = r.path("parameters").path("keys").asString("").equals("REFUSED")
                         || refuseMinutes && r.path("service").asString().equals("CHART_EQUITY") ? 19 : 0;
+                if (r.path("service").asString().equals("NEWS_HEADLINE")) {
+                    code = newsAnswer;
+                }
+                if (code < 0) {
+                    return;
+                }
                 c.send("{\"response\":[{\"requestid\":\"" + r.path("requestid").asString() + "\",\"content\":{\"code\":" + code + "}}]}");
             }
         });
@@ -177,6 +189,73 @@ class SchwabFeedsTest {
         connection.send(data("CHART_EQUITY", "{\"key\":\"TEST\",\"1\":530,\"2\":10,\"3\":12,\"4\":9,\"5\":11,\"6\":1500,\"7\":1767623460000,\"8\":20458}"));
         until("the minute", () -> !minutes.isEmpty());
         assertEquals(List.of(Bar.of(1_767_623_460, 100_000, 120_000, 90_000, 110_000, 1_500)), minutes);
+    }
+
+    private static String headline(String symbol, String id, String title) {
+        return data("NEWS_HEADLINE", "{\"key\":\"" + symbol + "\",\"1\":1767623460000,\"2\":\"" + id + "\",\"4\":\"" + title + "\",\"9\":\"Wire\"}");
+    }
+
+    private static List<String> titles(NewsList news) {
+        return news.newestFirst().stream().map(Headline::title).toList();
+    }
+
+    @Test
+    void newsComesOverTheLaddersConnectionAndAfterIt() throws Exception {
+        NewsList news = new NewsList();
+        MarketState m = new MarketState();
+        // Even if it was asked for first.
+        depth.news().subscribe("ZZZ", news);
+        until("live", () -> news.state() != null && news.state().status() == Status.LIVE);
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(headline("ZZZ", "1", "First"));
+        connection.send(headline("ZZZ", "1", "First"));
+        connection.send(headline("OTHER", "2", "Not asked for"));
+        connection.send(headline("ZZZ", "1", "First, corrected"));
+        connection.send(headline("ZZZ", "3", "Second"));
+        until("both", () -> titles(news).equals(List.of("First, corrected", "Second")));
+        NewsList later = new NewsList();
+        depth.news().subscribe("ZZZ", later);
+        assertEquals(titles(news), titles(later));
+        connection.drop();
+        until("a new connection", () -> connections.get() == 2 && requests.getLast().startsWith("NEWS_HEADLINE"));
+        assertEquals(List.of("CHART_EQUITY SUBS TEST", "NEWS_HEADLINE SUBS ZZZ"), requests.subList(requests.size() - 2, requests.size()));
+        assertEquals(2, titles(news).size());
+        depth.news().unsubscribe(news);
+        depth.news().unsubscribe(later);
+        until("nobody follows it", () -> requests.contains("NEWS_HEADLINE UNSUBS ZZZ"));
+        assertEquals(2, connections.get());
+        assertEquals(Status.LIVE, m.state().status());
+    }
+
+    @Test
+    void refusedNewsLeavesTheLadderAloneAndIsAskedForAgain() throws Exception {
+        newsAnswer = 11;
+        MarketState m = new MarketState();
+        NewsList news = new NewsList();
+        depth.subscribe("TEST", m);
+        depth.news().subscribe("TEST", news);
+        until("refused", () -> news.state() != null && news.state().detail().contains("code 11"));
+        assertEquals(Status.LIVE, m.state().status());
+        newsAnswer = 0;
+        until("live", () -> news.state().status() == Status.LIVE);
+        assertEquals(1, connections.get());
+    }
+
+    @Test
+    void newsWithoutAnAnswerStopsAndTheLadderGoesOn() throws Exception {
+        newsAnswer = -1;
+        MarketState m = new MarketState();
+        NewsList news = new NewsList();
+        depth.subscribe("TEST", m);
+        depth.news().subscribe("TEST", news);
+        until("given up", () -> news.state() != null && news.state().status() == Status.FAILED);
+        assertEquals(Status.LIVE, m.state().status());
+        MarketState other = new MarketState();
+        depth.subscribe("OTHER", other);
+        until("another symbol", () -> other.state().status() == Status.LIVE);
+        assertEquals(1, requests.stream().filter(r -> r.startsWith("NEWS_HEADLINE")).count());
+        assertEquals(1, connections.get());
     }
 
     @Test

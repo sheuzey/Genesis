@@ -2,6 +2,7 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
+import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.orders.OrderDesk;
@@ -25,13 +26,14 @@ public final class LadderWindows {
      * What the windows share.
      *
      * @param history      for the charts
+     * @param news         the news of each stock
      * @param orders       simulated orders, or none for view-only use
      * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
      * @param connections  keys and logins, or null on the simulated market
      * @param onLoad       runs whenever a window loads a symbol
      * @param browser      opens a web page
      */
-    public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, OrderDesk orders, Supplier<OrderDesk> connect,
+    public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, OrderDesk orders, Supplier<OrderDesk> connect,
                            Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug) {
     }
 

@@ -7,7 +7,7 @@ import java.util.List;
  *
  * @param macd the MACD's part of the height, from 0 to 1. It counts whenever the chart shows one.
  */
-public record ChartSetup(Timeframe timeframe, List<Study> studies, double macd) {
+public record ChartSetup(Timeframe timeframe, List<Study> studies, double macd) implements PaneSetup {
 
     public static final double MACD = 0.25;
     public static final ChartSetup DEFAULT = new ChartSetup(Timeframe.M1, Study.DEFAULT);

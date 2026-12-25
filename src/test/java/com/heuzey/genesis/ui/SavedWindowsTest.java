@@ -2,6 +2,8 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.NewsSetup;
+import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
@@ -22,11 +24,11 @@ class SavedWindowsTest {
     private static final Rectangle2D LEFT = new Rectangle2D(-1920, 0, 1920, 1080);
 
     private static final List<Rectangle2D> SCREENS = List.of(MAIN, LEFT);
-    private static final Dock<ChartSetup> CHARTS = Dock.split(true, List.of(new Dock.Part<>(0.25, new Dock.Leaf<>(ChartSetup.DEFAULT)),
+    private static final Dock<PaneSetup> CHARTS = Dock.split(true, List.of(new Dock.Part<>(0.25, new Dock.Leaf<>(ChartSetup.DEFAULT)),
             new Dock.Part<>(0.75, Dock.split(false, List.of(new Dock.Part<>(0.5, chart(Timeframe.DAY, Study.ema(50), Study.VWAP)),
-                    new Dock.Part<>(0.5, chart(Timeframe.M5)))))));
+                    new Dock.Part<>(0.25, chart(Timeframe.M5)), new Dock.Part<>(0.25, new Dock.Leaf<>(new NewsSetup())))))));
 
-    private static Dock<ChartSetup> chart(Timeframe t, Study... studies) {
+    private static Dock<PaneSetup> chart(Timeframe t, Study... studies) {
         return new Dock.Leaf<>(new ChartSetup(t, List.of(studies)));
     }
 
@@ -76,7 +78,7 @@ class SavedWindowsTest {
 
     @Test
     void everythingTheUserSetComesBack() {
-        Dock<ChartSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.MACD), 0.4));
+        Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.MACD), 0.4));
         Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 200, List.of(0.5, 0.3, 0.2)));
         new SavedWindows(file(), "real").save(List.of(s));
         assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));

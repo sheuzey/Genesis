@@ -6,6 +6,7 @@ import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.ReplayFeed;
 import com.heuzey.genesis.feed.TradeFeed;
@@ -103,7 +104,7 @@ public class GenesisApp extends Application {
     private static Setup connect(String choice, boolean viewOnly, LocalTime replayTime, boolean debug, Consumer<URI> browser) {
         if (choice.equals("replay")) {
             ReplayFeed replay = new ReplayFeed();
-            return simulated(replay, replay.depth(), replay.history(), SessionClock.weekdays(startingAt(replayTime)), null, null, () -> {
+            return simulated(replay, replay.depth(), replay.history(), replay.news(), SessionClock.weekdays(startingAt(replayTime)), null, null, () -> {
             }, browser, debug, new CopyOnWriteArrayList<>());
         }
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -118,7 +119,7 @@ public class GenesisApp extends Application {
         Connections.Provider alpaca = new Connections.Provider(trades::connection, () -> trades.connect(true));
         if (!info.isReal()) {
             Connections connections = new Connections(secrets, null, null, null, alpaca, Clock.systemUTC(), ZoneId.systemDefault());
-            return simulated(trades, DepthFeed.none("The test feed has trades only"), null, SessionClock.weekdays(Clock.systemUTC()), null,
+            return simulated(trades, DepthFeed.none("The test feed has trades only"), null, NewsFeed.none("The test feed has trades only"), SessionClock.weekdays(Clock.systemUTC()), null,
                     connections, () -> {
                     }, browser, debug, new CopyOnWriteArrayList<>(List.of(connections)));
         }
@@ -142,7 +143,7 @@ public class GenesisApp extends Application {
         if (viewOnly) {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
-            return new Setup(new LadderWindows.Services(trades, depth, prices, desk, null, connections, hours::refresh, browser, debug),
+            return new Setup(new LadderWindows.Services(trades, depth, prices, depth.news(), desk, null, connections, hours::refresh, browser, debug),
                     List.of(connections, trades, depth, desk, account, hours));
         }
         List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, account, hours));
@@ -161,7 +162,7 @@ public class GenesisApp extends Application {
                 return desk;
             }
         };
-        return simulated(trades, depth, prices, clock, live, connections, hours::refresh, browser, debug, closing);
+        return simulated(trades, depth, prices, depth.news(), clock, live, connections, hours::refresh, browser, debug, closing);
     }
 
     private static Path logs() {
@@ -169,14 +170,14 @@ public class GenesisApp extends Application {
     }
 
     /** Real or made-up prices, starting with pretend orders. */
-    private static Setup simulated(TradeFeed trades, DepthFeed depth, PriceHistory history, SessionClock clock, Supplier<OrderDesk> live,
-                                   Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug, List<AutoCloseable> closing) {
+    private static Setup simulated(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, SessionClock clock,
+                                   Supplier<OrderDesk> live, Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug, List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
         DepthFeed watched = broker.watching(depth);
         closing.addAll(0, List.of(trades, watched, desk, broker));
-        return new Setup(new LadderWindows.Services(trades, watched, history, desk, live, connections, onLoad, browser, debug), closing);
+        return new Setup(new LadderWindows.Services(trades, watched, history, news, desk, live, connections, onLoad, browser, debug), closing);
     }
 
     /** A clock that reads this time in New York now, on a weekday, and runs at normal speed. */
