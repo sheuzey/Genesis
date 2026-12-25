@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
@@ -86,6 +87,11 @@ public final class SchwabDepthFeed implements DepthFeed {
                 DepthListener.Book book = SchwabMessages.book(service, content, at);
                 books.put(service, book);
                 listeners.forEach(l -> l.onBook(book));
+            } else if (service.equals(MINUTES)) {
+                Bar minute = SchwabMessages.minute(content);
+                if (minute != null) {
+                    listeners.forEach(l -> l.onMinute(minute));
+                }
             }
         }
 
@@ -102,7 +108,7 @@ public final class SchwabDepthFeed implements DepthFeed {
             Thread.ofVirtual().start(() -> {
                 Boolean answer = null;
                 try {
-                    answer = SchwabMessages.carriedOver(rest.dailyPrices(symbol), today);
+                    answer = SchwabMessages.carriedOver(rest.dailyPrices(symbol, "month", 1), today);
                 } catch (Exception e) {
                     // Handled below, like an answer that does not say.
                 }
@@ -126,6 +132,7 @@ public final class SchwabDepthFeed implements DepthFeed {
 
     private static final Duration ASK_AGAIN = Duration.ofMinutes(1);
 
+    private static final String MINUTES = "CHART_EQUITY";
     private static final String[] BOOKS = {"NYSE_BOOK", "NASDAQ_BOOK"};
 
     private final Connector connector;
@@ -220,6 +227,11 @@ public final class SchwabDepthFeed implements DepthFeed {
             for (String book : BOOKS) {
                 stream.subscribe(book, symbol, "0,1,2,3");
             }
+            try {
+                stream.subscribe(MINUTES, symbol, "0,1,2,3,4,5,6,7,8");
+            } catch (SchwabStream.Refused e) {
+                // The ladder matters more. The chart still gets its candles from the quotes and the price history.
+            }
         }
 
         @Override
@@ -228,6 +240,7 @@ public final class SchwabDepthFeed implements DepthFeed {
             for (String book : BOOKS) {
                 stream.unsubscribe(book, symbol);
             }
+            stream.unsubscribe(MINUTES, symbol);
         }
 
         @Override

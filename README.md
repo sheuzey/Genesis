@@ -1,8 +1,8 @@
 # Genesis
 
-A desktop app for trading US stocks through Charles Schwab. It shows a price ladder with click-to-trade orders next to a live Time & Sales tape, both for the same symbol. Open one window for each stock you follow.
+A desktop app for trading US stocks through Charles Schwab. Each window shows charts, a price ladder with click-to-trade orders, and a live Time & Sales tape, all for the same symbol. Open one window for each stock you follow.
 
-![The ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
+![Charts, the ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
 
 > **Not yet tested with real money.** Orders are simulated at every launch. Real orders through Schwab are written, but have only been tested against a fake Schwab server so far, and so have the live data connections.
 
@@ -16,6 +16,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 | 4. Simulated trading | Done |
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
 | 6. Login screen | Done; not yet tried with a real Schwab login |
+| Charts | Built; not yet tried with live Schwab data |
 | Later | Hotkeys, more saved settings |
 
 ## What it does
@@ -35,6 +36,14 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 - Long and short positions, with checks for borrow status and the short sale restriction
 - Pre-market, regular and after-hours sessions
 
+**Charts**
+- As many as you like to the left of the ladder, always on the window's symbol. **Add chart** adds one, × closes it.
+- Drag a chart by its top bar to dock it: at any side of another chart, along a whole edge, or on the middle of another chart to swap the two. Drag the lines between them to resize.
+- 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
+- **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
+- Your average price and open orders as lines
+- Prices come from Schwab. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
+
 **Time & Sales**
 - Trades at or above the ask in green, at or below the bid in red
 - Minimum size filter
@@ -42,7 +51,7 @@ A desktop app for trading US stocks through Charles Schwab. It shows a price lad
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
-- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes and symbols, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols and charts, always with simulated orders. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
@@ -166,7 +175,8 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 
 | Package | Contents |
 |---|---|
-| `ui` | The windows, with their ladder and tape views |
+| `ui` | The windows, with their chart, ladder and tape views |
+| `chart` | Candles, studies and the layout of the charts, without UI code |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
 | `feed` | Feed interfaces, the newest market and account state, reconnecting, the simulated market |
@@ -177,3 +187,5 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `measure` | The `./measure` tool |
 
 Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.
+
+The charts are drawn by [Lightweight Charts](https://www.tradingview.com/lightweight-charts/) from TradingView, which is included under the Apache License 2.0. Its [license](src/main/resources/com/heuzey/genesis/ui/lightweight-charts.LICENSE.txt) is next to it.

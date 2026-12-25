@@ -1,6 +1,7 @@
 package com.heuzey.genesis.orders;
 
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
@@ -113,6 +114,11 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                         synchronized (SimulatedGateway.this) {
                             shorting.put(s.symbol(), s);
                         }
+                    }
+
+                    @Override
+                    public void onMinute(Bar minute) {
+                        listener.onMinute(minute);
                     }
 
                     @Override

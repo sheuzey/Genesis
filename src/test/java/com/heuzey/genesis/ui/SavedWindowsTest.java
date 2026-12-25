@@ -1,5 +1,9 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.chart.ChartSetup;
+import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.Study;
+import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.geometry.Rectangle2D;
 import org.junit.jupiter.api.Test;
@@ -16,6 +20,19 @@ class SavedWindowsTest {
     private static final Rectangle2D MAIN = new Rectangle2D(0, 25, 1500, 900);
     private static final Rectangle2D LEFT = new Rectangle2D(-1920, 0, 1920, 1080);
 
+    private static final List<Rectangle2D> SCREENS = List.of(MAIN, LEFT);
+    private static final Dock<ChartSetup> CHARTS = Dock.split(true, List.of(new Dock.Part<>(0.25, new Dock.Leaf<>(ChartSetup.DEFAULT)),
+            new Dock.Part<>(0.75, Dock.split(false, List.of(new Dock.Part<>(0.5, chart(Timeframe.DAY, Study.ema(50), Study.VWAP)),
+                    new Dock.Part<>(0.5, chart(Timeframe.M5)))))));
+
+    private static Dock<ChartSetup> chart(Timeframe t, Study... studies) {
+        return new Dock.Leaf<>(new ChartSetup(t, List.of(studies)));
+    }
+
+    private static Saved saved(double x, double y, double width, double height, double divider, String symbol) {
+        return new Saved(x, y, width, height, divider, 0, null, symbol);
+    }
+
     @TempDir
     private Path folder;
 
@@ -25,50 +42,87 @@ class SavedWindowsTest {
 
     @Test
     void theLastSetComesBackInOrder() {
-        List<Saved> windows = List.of(new Saved(10, 30, 900, 700, 0.55, "AAPL"), new Saved(-800, 40, 660, 560, 0.7, null));
+        List<Saved> windows = List.of(saved(10, 30, 900, 700, 0.55, "AAPL"), new Saved(-1200, 40, 1100, 700, 0.7, 0.4, CHARTS, null));
         new SavedWindows(file(), "real").save(windows);
-        assertEquals(windows, new SavedWindows(file(), "real").load());
+        assertEquals(windows, new SavedWindows(file(), "real").load(SCREENS));
         new SavedWindows(file(), "real").save(windows.subList(0, 1));
-        assertEquals(windows.subList(0, 1), new SavedWindows(file(), "real").load());
+        assertEquals(windows.subList(0, 1), new SavedWindows(file(), "real").load(SCREENS));
     }
 
     @Test
     void practiceWindowsAreKeptApart() {
-        Saved a = new Saved(1, 30, 900, 700, 0.5, "AAPL");
-        Saved b = new Saved(2, 30, 900, 700, 0.5, "DEMO");
+        Saved a = saved(1, 30, 900, 700, 0.5, "AAPL");
+        Saved b = saved(2, 30, 900, 700, 0.5, "DEMO");
         new SavedWindows(file(), "real").save(List.of(a));
         new SavedWindows(file(), "replay").save(List.of(b));
-        assertEquals(List.of(a), new SavedWindows(file(), "real").load());
-        assertEquals(List.of(b), new SavedWindows(file(), "replay").load());
+        assertEquals(List.of(a), new SavedWindows(file(), "real").load(SCREENS));
+        assertEquals(List.of(b), new SavedWindows(file(), "replay").load(SCREENS));
     }
 
     @Test
     void aMissingOrDamagedFileCostsOnlyTheLayout() throws Exception {
         SavedWindows s = new SavedWindows(file(), "real");
-        assertEquals(List.of(), s.load());
+        assertEquals(List.of(), s.load(SCREENS));
         Files.createDirectories(file().getParent());
         for (String text : List.of("", "{\"real\":[{\"x\":", "[]", "{\"real\":7}", "{\"real\":[{\"x\":1},3]}",
                 "{\"real\":[{\"x\":1,\"y\":1,\"width\":900,\"height\":700,\"divider\":7}]}")) {
             Files.writeString(file(), text);
-            assertEquals(List.of(), s.load(), text);
+            assertEquals(List.of(), s.load(SCREENS), text);
         }
-        s.save(List.of(new Saved(1, 30, 900, 700, 0.5, "AAPL")));
-        assertEquals(1, s.load().size());
+        s.save(List.of(saved(1, 30, 900, 700, 0.5, "AAPL")));
+        assertEquals(1, s.load(SCREENS).size());
+    }
+
+    @Test
+    void aWindowFromBeforeThereWereChartsGetsOneAtItsLeft() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), "{\"real\":[{\"x\":700,\"y\":60,\"width\":800,\"height\":700,\"divider\":0.5,\"symbol\":\"A\"}]}");
+        Saved s = new SavedWindows(file(), "real").load(SCREENS).getFirst();
+        assertEquals(new Dock.Leaf<>(ChartSetup.DEFAULT), s.charts());
+        // The right edge, and so the ladder, stays where it was.
+        assertEquals(1500, s.x() + s.width());
+        assertEquals(1440, s.width());
+        assertEquals(640.0 / 1440, s.share());
+        new SavedWindows(file(), "real").save(List.of(s));
+        assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));
+    }
+
+    @Test
+    void aChartNeverMakesAWindowWiderThanItsScreen() {
+        Saved s = SavedWindows.withChart(saved(100, 60, 1200, 700, 0.5, "A"), SCREENS);
+        assertEquals(0, s.x());
+        assertEquals(1500, s.width());
+        assertEquals(0.35, s.share());
+        Saved first = SavedWindows.first(SCREENS);
+        assertEquals(first, SavedWindows.onScreen(first, SCREENS));
+        assertNotNull(first.charts());
+    }
+
+    @Test
+    void chartsThatCannotBeReadAreLeftOut() throws Exception {
+        Files.createDirectories(file().getParent());
+        String window = "{\"real\":[{\"x\":1,\"y\":60,\"width\":1000,\"height\":700,\"divider\":0.5,\"share\":0.4,\"charts\":%s}]}";
+        for (String none : List.of("7", "{}", "{\"parts\":[]}", "{\"parts\":[{},7]}")) {
+            Files.writeString(file(), window.formatted(none));
+            assertNull(new SavedWindows(file(), "real").load(SCREENS).getFirst().charts(), none);
+        }
+        Files.writeString(file(), window.formatted("{\"parts\":[{},{\"share\":-3,\"timeframe\":\"9m\",\"studies\":[\"MACD\",\"RSI\",3]}]}"));
+        assertEquals(chart(Timeframe.M1, Study.MACD), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
     }
 
     @Test
     void aWindowOnAScreenStaysExactlyThere() {
-        Saved right = new Saved(700, 60, 900, 700, 0.5, "A");
-        Saved left = new Saved(-1500, 60, 900, 700, 0.5, "A");
+        Saved right = saved(700, 60, 900, 700, 0.5, "A");
+        Saved left = saved(-1500, 60, 900, 700, 0.5, "A");
         assertEquals(right, SavedWindows.onScreen(right, List.of(MAIN, LEFT)));
         assertEquals(left, SavedWindows.onScreen(left, List.of(MAIN, LEFT)));
     }
 
     @Test
     void aWindowOnAMissingScreenMovesToTheMainOne() {
-        assertEquals(new Saved(300, 125, 900, 700, 0.5, "A"),
-                SavedWindows.onScreen(new Saved(-1500, 60, 900, 700, 0.5, "A"), List.of(MAIN)));
-        assertEquals(new Saved(0, 25, 1500, 900, 0.5, "A"),
-                SavedWindows.onScreen(new Saved(0, 5000, 4000, 3000, 0.5, "A"), List.of(MAIN)));
+        assertEquals(saved(300, 125, 900, 700, 0.5, "A"),
+                SavedWindows.onScreen(saved(-1500, 60, 900, 700, 0.5, "A"), List.of(MAIN)));
+        assertEquals(saved(0, 25, 1500, 900, 0.5, "A"),
+                SavedWindows.onScreen(saved(0, 5000, 4000, 3000, 0.5, "A"), List.of(MAIN)));
     }
 }

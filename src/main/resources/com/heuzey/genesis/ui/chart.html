@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; -webkit-user-select: none; cursor: default; }
+    #chart { position: absolute; inset: 0; }
+    .legend { position: absolute; left: 10px; right: 74px; z-index: 5; pointer-events: none; color: #8b949e; font: 11px/17px -apple-system, sans-serif;
+        font-variant-numeric: tabular-nums; }
+    .legend b { color: #c9d1d9; font-weight: 500; }
+    .legend span { display: inline-block; margin-right: 10px; white-space: nowrap; }
+    .legend i { display: inline-block; width: 10px; height: 2px; margin: 0 5px 3px 0; vertical-align: middle; }
+    #latest { position: absolute; right: 84px; bottom: 40px; z-index: 5; display: none; padding: 3px 9px; border: 1px solid #30363d;
+        border-radius: 6px; background: #161b22; color: #c9d1d9; font: 11px -apple-system, sans-serif; }
+    #latest:hover { background: #30363d; }
+</style>
+<div id="chart"></div>
+<div id="prices" class="legend" style="top: 6px"></div>
+<div id="macd" class="legend"></div>
+<div id="latest">Latest »</div>
+<script>/*LIBRARY*/</script>
+<script>/*CHART*/</script>

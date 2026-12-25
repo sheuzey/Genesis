@@ -38,6 +38,7 @@ final class Measurement {
         feeds.put("L1", new FeedStats("LEVELONE_EQUITIES, all", true));
         feeds.put("L1 quote", new FeedStats("LEVELONE_EQUITIES, bid or ask", true));
         feeds.put("L1 last", new FeedStats("LEVELONE_EQUITIES, last trade", true));
+        feeds.put("CHART_EQUITY", new FeedStats("CHART_EQUITY, after the minute ended", true));
     }
 
     synchronized void expectAlpaca(String feed) {
@@ -63,6 +64,10 @@ final class Measurement {
                     feeds.get("L1 last").record(at, millis(c.path("35")));
                 }
                 BORROW_FIELDS.keySet().stream().filter(c::has).forEach(f -> borrow.put(f, c.path(f).toString()));
+            }
+            case "CHART_EQUITY" -> {
+                Instant began = millis(c.path("7"));
+                feeds.get(service).record(at, began == null ? null : began.plusSeconds(60));
             }
             default -> {
             }

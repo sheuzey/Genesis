@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener.Borrow;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
@@ -74,6 +75,15 @@ class SchwabHoursTest {
         assertEquals(false, SchwabMessages.carriedOver(prices, LocalDate.of(2026, 12, 29)));
         assertNull(SchwabMessages.carriedOver(prices, LocalDate.of(2026, 12, 23)));
         assertNull(SchwabMessages.carriedOver(Json.MAPPER.readTree("{\"candles\":[],\"empty\":true}"), DATE));
+    }
+
+    @Test
+    void aMinuteIsReadWhicheverFieldItsPricesStartAt() {
+        Bar expected = Bar.of(1_767_623_460, 100_000, 120_000, 90_000, 110_000, 1_500);
+        assertEquals(expected, SchwabMessages.minute(Json.MAPPER.readTree("{\"1\":530,\"2\":10,\"3\":12,\"4\":9,\"5\":11,\"6\":1500,\"7\":1767623460000}")));
+        assertEquals(expected, SchwabMessages.minute(Json.MAPPER.readTree("{\"1\":10,\"2\":12,\"3\":9,\"4\":11,\"5\":1500,\"6\":530,\"7\":1767623460000}")));
+        assertNull(SchwabMessages.minute(Json.MAPPER.readTree("{\"1\":530,\"7\":1767623460000}")));
+        assertNull(SchwabMessages.minute(Json.MAPPER.readTree("{\"1\":530,\"2\":10,\"3\":12,\"4\":9,\"5\":11,\"6\":1500}")));
     }
 
     static String day(String date, double low, double close) {

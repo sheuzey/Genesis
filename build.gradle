@@ -19,7 +19,7 @@ java {
 
 javafx {
     version = '27'
-    modules = ['javafx.controls']
+    modules = ['javafx.controls', 'javafx.web']
 }
 
 dependencies {
@@ -33,7 +33,7 @@ dependencies {
 
 // ZGC never stops the ladder for a noticeable time. By itself it lets memory fill up before it cleans, so it gets
 // a size to aim for. It goes past that on a busy day, up to the high limit. Too small a target costs processor time.
-def jvmFlags = ['--enable-native-access=javafx.graphics,com.heuzey.genesis',
+def jvmFlags = ['--enable-native-access=javafx.graphics,javafx.media,javafx.web,com.heuzey.genesis',
                 '-XX:+UseZGC', '-Xms32m', '-XX:SoftMaxHeapSize=256m', '-Xmx2g', '-XX:ZUncommitDelay=30',
                 '-XX:+UseCompactObjectHeaders']
 

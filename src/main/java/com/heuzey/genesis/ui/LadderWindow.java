@@ -1,6 +1,8 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
+import com.heuzey.genesis.chart.ChartSetup;
+import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.orders.OrderManager;
@@ -26,23 +28,31 @@ import javafx.scene.layout.Region;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 
-/** One window: a ladder and a tape for one symbol, with its own choice between simulated and real orders. */
+/** One window: charts, a ladder and a tape for one symbol, with its own choice between simulated and real orders. */
 final class LadderWindow {
+
+    /** How many frames a window needs at most to get its size. */
+    private static final int SETTLING = 30;
 
     private final Stage stage;
     private final SymbolContext context = new SymbolContext();
     private final LadderPane ladder;
     private final TapePane tape;
     private final ModeSwitch mode;
+    /** The ladder and the tape. */
     private final SplitPane views;
+    /** The charts, if there are any, and then the other views. */
+    private final SplitPane all = new SplitPane();
+    private final ChartArea charts;
     private final ResourceBadge resources = new ResourceBadge();
     /** Null on the simulated market, which connects to nothing. */
     private final ConnectionsButton connections;
     private Saved bounds;
     private long refusedAt;
-    /** Where the divider belongs. It moves while a new window gets its size, so the first frames put it back. */
-    private final double divider;
-    private int settling = 30;
+    /** Where the dividers belong. They move while a window gets its size, so the next few frames put them back. */
+    private double divider;
+    private double share;
+    private int settling = SETTLING;
 
     LadderWindow(Stage stage, Saved place, LadderWindows windows, LadderWindows.Services services) {
         this.stage = stage;
@@ -93,9 +103,16 @@ final class LadderWindow {
         top.setStyle("-fx-border-color: transparent transparent " + Look.LINE + " transparent;");
 
         views = new SplitPane(ladder, tape);
-        divider = place == null ? 0.6 : place.divider();
-        views.setDividerPositions(divider);
-        BorderPane root = new BorderPane(views, top, null, null, null);
+        views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
+        divider = place.divider();
+        all.getItems().add(views);
+        charts = new ChartArea(services.depth(), services.history(), ladder::orders, services.browser(), this::withoutCharts);
+        Button chart = new Button();
+        Look.small(chart);
+        chart.setTooltip(new Tooltip("Add a chart at the left of the ladder"));
+        chart.setOnAction(e -> addChart());
+        top.getChildren().add(chart);
+        BorderPane root = new BorderPane(all, top, null, null, null);
         if (services.connect() != null) {
             mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
             mode.setMinWidth(Region.USE_PREF_SIZE);
@@ -117,9 +134,10 @@ final class LadderWindow {
         top.getChildren().add(resources);
         // The title bar has the name too, so it is the first to go when space runs short.
         another.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("New window").otherwise("+"));
+        chart.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("Add chart").otherwise("+ Chart"));
         name.visibleProperty().bind(top.widthProperty().greaterThan(780));
         name.managedProperty().bind(name.visibleProperty());
-        Scene scene = new Scene(root, 1300, 880);
+        Scene scene = new Scene(root);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN), tape::toggleDebug);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), () -> windows.openBeside(this));
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.SHORTCUT_DOWN),
@@ -130,13 +148,15 @@ final class LadderWindow {
 
         stage.setTitle("Genesis");
         stage.setScene(scene);
-        stage.setMinWidth(SavedWindows.MIN_WIDTH);
+        stage.setMinWidth(place.minWidth());
         stage.setMinHeight(SavedWindows.MIN_HEIGHT);
-        if (place != null) {
-            stage.setX(place.x());
-            stage.setY(place.y());
-            stage.setWidth(place.width());
-            stage.setHeight(place.height());
+        stage.setX(place.x());
+        stage.setY(place.y());
+        stage.setWidth(place.width());
+        stage.setHeight(place.height());
+        if (place.charts() != null) {
+            charts.open(place.charts());
+            showCharts(place.share());
         }
         stage.setOnCloseRequest(e -> {
             windows.save();
@@ -155,9 +175,53 @@ final class LadderWindow {
         });
         stage.show();
         symbol.requestFocus();
-        if (place != null && place.symbol() != null) {
+        context.onChange(charts::load);
+        if (place.symbol() != null) {
             context.load(place.symbol());
         }
+    }
+
+    // The charts
+
+    private void showCharts(double part) {
+        share = part;
+        all.getItems().addFirst(charts);
+        settling = SETTLING;
+    }
+
+    private boolean isFree() {
+        return !stage.isFullScreen() && !stage.isMaximized();
+    }
+
+    /** The first one widens the window at the left, so the ladder stays under the mouse. */
+    private void addChart() {
+        if (!charts.isEmpty()) {
+            charts.add();
+            return;
+        }
+        Saved before = state();
+        divider = before.divider();
+        Saved wider = SavedWindows.withChart(before, LadderWindows.screens());
+        charts.add();
+        showCharts(wider.share());
+        if (isFree()) {
+            stage.setX(wider.x());
+            stage.setWidth(wider.width());
+        }
+        stage.setMinWidth(wider.minWidth());
+    }
+
+    /** The opposite, after the last one was closed. */
+    private void withoutCharts() {
+        divider = views.getDividerPositions()[0];
+        double width = Math.max(SavedWindows.MIN_WIDTH, stage.getWidth() * (1 - all.getDividerPositions()[0]));
+        all.getItems().remove(charts);
+        stage.setMinWidth(SavedWindows.MIN_WIDTH);
+        if (isFree()) {
+            stage.setX(stage.getX() + stage.getWidth() - width);
+            stage.setWidth(width);
+        }
+        settling = SETTLING;
     }
 
     /** Holds a window back once if a real order or Flatten is under way, because closing would hide how it ends. */
@@ -176,9 +240,13 @@ final class LadderWindow {
         if (settling > 0) {
             settling--;
             views.setDividerPositions(divider);
+            if (!charts.isEmpty()) {
+                all.setDividerPositions(share);
+            }
         }
         ladder.frame(now);
         tape.frame(now);
+        charts.frame(now);
     }
 
     void show(Connections c) {
@@ -196,11 +264,13 @@ final class LadderWindow {
     /** Where the window is now. While minimized or full screen, where it was before. */
     Saved state() {
         double split = settling > 0 ? divider : views.getDividerPositions()[0];
+        double part = charts.isEmpty() ? 0 : settling > 0 ? share : all.getDividerPositions()[0];
+        Dock<ChartSetup> layout = charts.setups();
         String symbol = context.symbol().orElse(null);
         if (bounds == null || !stage.isIconified() && !stage.isFullScreen()) {
-            bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, symbol);
+            bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, part, layout, symbol);
         }
-        return new Saved(bounds.x(), bounds.y(), bounds.width(), bounds.height(), split, symbol);
+        return new Saved(bounds.x(), bounds.y(), bounds.width(), bounds.height(), split, part, layout, symbol);
     }
 
     private void close() {
@@ -209,5 +279,6 @@ final class LadderWindow {
         }
         ladder.close();
         tape.close();
+        charts.close();
     }
 }

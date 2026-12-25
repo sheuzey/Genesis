@@ -114,7 +114,7 @@ public final class LadderPane extends BorderPane {
     }
 
     /** Whoever this ladder trades with now, simulated or real. */
-    private OrderManager orders() {
+    OrderManager orders() {
         return ticket.orders();
     }
 

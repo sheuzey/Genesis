@@ -1,6 +1,7 @@
 package com.heuzey.genesis.measure;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
@@ -12,6 +13,7 @@ import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabLogin;
+import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
 import com.heuzey.genesis.secrets.KeychainSecretStore;
@@ -34,6 +36,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -165,11 +168,14 @@ public final class MeasureCli {
         System.out.println("Session times: " + (hours.sessionHours.isEmpty() ? "none returned, market may be closed today"
                 : String.join("; ", hours.sessionHours)));
         long latest = 0;
-        for (JsonNode day : rest.dailyPrices("SPY").path("candles")) {
+        for (JsonNode day : rest.dailyPrices("SPY", "month", 1).path("candles")) {
             latest = Math.max(latest, day.path("datetime").asLong());
         }
         System.out.println("Daily prices: " + (latest == 0 ? "MISSING"
                 : "OK, latest day " + Instant.ofEpochMilli(latest).atZone(FeedInfo.MARKET).toLocalDate()));
+        List<Bar> minutes = new SchwabPrices(rest).minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
+        System.out.println("One-minute prices: " + (minutes.isEmpty() ? "MISSING"
+                : "OK, newest from " + local(Instant.ofEpochSecond(minutes.getLast().time())) + ", now " + local(Instant.now())));
         System.out.println("Alpaca keys: " + (secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
                 ? "stored (tested when you run a measurement)" : "MISSING"));
     }
@@ -262,6 +268,7 @@ public final class MeasureCli {
                 subscribe(schwab, "LEVELONE_EQUITIES", symbol, "0,1,2,3,4,5,8,9,11,12,34,35,46,47,48,49", m);
                 subscribe(schwab, "NYSE_BOOK", symbol, "0,1,2,3", m);
                 subscribe(schwab, "NASDAQ_BOOK", symbol, "0,1,2,3", m);
+                subscribe(schwab, "CHART_EQUITY", symbol, "0,1,2,3,4,5,6,7,8", m);
             }
             if (useAlpaca) {
                 m.expectAlpaca(feed);

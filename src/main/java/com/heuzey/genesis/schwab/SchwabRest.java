@@ -43,10 +43,27 @@ public final class SchwabRest {
         return get("/marketdata/v1/markets?markets=equity");
     }
 
-    /** One line per trading day for the last month, from regular hours only. */
-    public JsonNode dailyPrices(String symbol) throws IOException, InterruptedException {
-        return get("/marketdata/v1/pricehistory?symbol=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8)
-                + "&periodType=month&period=1&frequencyType=daily&frequency=1&needExtendedHoursData=false");
+    /**
+     * One line per trading day, from regular hours only.
+     *
+     * @param unit month or year, and how many of them to go back
+     */
+    public JsonNode dailyPrices(String symbol, String unit, int count) throws IOException, InterruptedException {
+        return prices(symbol, "periodType=" + unit + "&period=" + count + "&frequencyType=daily&frequency=1&needExtendedHoursData=false");
+    }
+
+    /**
+     * Pre-market and after hours too.
+     *
+     * @param size 1, 5, 10, 15 or 30 minutes
+     */
+    public JsonNode minutePrices(String symbol, int size, Instant from, Instant to) throws IOException, InterruptedException {
+        return prices(symbol, "periodType=day&period=1&frequencyType=minute&frequency=" + size + "&startDate=" + from.toEpochMilli()
+                + "&endDate=" + to.toEpochMilli() + "&needExtendedHoursData=true");
+    }
+
+    private JsonNode prices(String symbol, String query) throws IOException, InterruptedException {
+        return get("/marketdata/v1/pricehistory?symbol=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8) + "&" + query, "the price history");
     }
 
     /** The account's positions. The hash comes from {@link #accountNumbers()}. */

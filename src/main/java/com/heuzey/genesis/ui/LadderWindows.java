@@ -2,6 +2,7 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
+import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
@@ -11,8 +12,10 @@ import javafx.geometry.Rectangle2D;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Every open window. It draws them all from one timer, and reopens the same ones at the next launch. */
@@ -21,13 +24,15 @@ public final class LadderWindows {
     /**
      * What the windows share.
      *
+     * @param history      for the charts
      * @param orders       simulated orders, or none for view-only use
      * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
      * @param connections  keys and logins, or null on the simulated market
      * @param onLoad       runs whenever a window loads a symbol
+     * @param browser      opens a web page
      */
-    public record Services(TradeFeed trades, DepthFeed depth, OrderDesk orders, Supplier<OrderDesk> connect,
-                           Connections connections, Runnable onLoad, boolean debug) {
+    public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, OrderDesk orders, Supplier<OrderDesk> connect,
+                           Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug) {
     }
 
     private static final double STEP = 30;
@@ -84,9 +89,9 @@ public final class LadderWindows {
      * @param symbol loaded in that one window, or null
      */
     public void start(Stage first, String symbol) {
-        List<Saved> last = store.load();
+        List<Saved> last = store.load(screens());
         if (last.isEmpty()) {
-            LadderWindow w = open(first, null);
+            LadderWindow w = open(first, SavedWindows.first(screens()));
             if (symbol != null) {
                 w.load(symbol);
             }
@@ -110,11 +115,11 @@ public final class LadderWindows {
 
     void openBeside(LadderWindow from) {
         Saved s = from.state();
-        open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), null));
+        open(new Stage(), new Saved(s.x() + STEP, s.y() + STEP, s.width(), s.height(), s.divider(), s.share(), s.charts(), null));
     }
 
     private LadderWindow open(Stage stage, Saved place) {
-        LadderWindow w = new LadderWindow(stage, place == null ? null : SavedWindows.onScreen(place, screens()), this, services);
+        LadderWindow w = new LadderWindow(stage, SavedWindows.onScreen(place, screens()), this, services);
         // Showing it can already have brought it to the front.
         if (!windows.contains(w)) {
             windows.add(w);
@@ -126,7 +131,7 @@ public final class LadderWindows {
         return w;
     }
 
-    private static List<Rectangle2D> screens() {
+    static List<Rectangle2D> screens() {
         List<Rectangle2D> result = new ArrayList<>();
         result.add(Screen.getPrimary().getVisualBounds());
         Screen.getScreens().forEach(s -> result.add(s.getVisualBounds()));
