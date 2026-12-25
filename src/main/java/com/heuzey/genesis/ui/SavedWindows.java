@@ -1,5 +1,9 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.chart.ChartSetup;
+import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.Study;
+import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.net.Json;
 import javafx.geometry.Rectangle2D;
 import tools.jackson.databind.JsonNode;
@@ -15,22 +19,57 @@ import java.util.List;
 
 /**
  * Remembers the open windows between launches. The real, replay and test feeds each have their own set.
- * It never holds whether orders were live: every window starts simulated.
+ * It never holds whether orders were live or Auto Send was on: every window starts simulated, and asks before it sends.
  */
 public final class SavedWindows {
 
     static final double MIN_WIDTH = 660;
     static final double MIN_HEIGHT = 680;
+    /** What a chart adds to the width of a window. */
+    private static final double CHART = 640;
+    private static final double FIRST_WIDTH = 1240;
+    private static final double FIRST_HEIGHT = 880;
     /** How much of the top edge must be on a screen, so the window can be grabbed. */
     private static final double GRIP = 120;
 
     /**
+     * What the user set in a window, apart from its place and its charts.
+     *
+     * @param expanded    which chart fills the window, counted as in {@link Dock#items}, or -1
+     * @param step        how many price steps one ladder row covers
+     * @param quantity    shares per order
+     * @param minimumSize the smallest trade on the tape
+     * @param columns     each tape column's part of the width, or empty for the usual ones
+     */
+    public record Settings(int expanded, int step, long quantity, long minimumSize, List<Double> columns) {
+
+        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, List.of());
+
+        /** For another window that opens beside this one, with another symbol. */
+        Settings another() {
+            return new Settings(-1, 1, DEFAULT.quantity, minimumSize, columns);
+        }
+    }
+
+    /**
      * One window.
      *
-     * @param divider the ladder's part of the width, from 0 to 1
+     * @param divider the ladder's part of the width that it shares with the tape, from 0 to 1
+     * @param share   the charts' part of the whole width, or 0 without a chart
+     * @param charts  null without a chart
      * @param symbol  null if none was loaded
      */
-    public record Saved(double x, double y, double width, double height, double divider, String symbol) {
+    public record Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol,
+                        Settings settings) {
+
+        Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol) {
+            this(x, y, width, height, divider, share, charts, symbol, Settings.DEFAULT);
+        }
+
+        /** The narrowest that this window can be. */
+        double minWidth() {
+            return MIN_WIDTH + (charts != null ? ChartArea.MIN_WIDTH : 0);
+        }
     }
 
     private final Path file;
@@ -41,14 +80,21 @@ public final class SavedWindows {
         this.set = set;
     }
 
-    /** The windows of the last run, back to front. Empty if there are none, or the file cannot be used. */
-    public List<Saved> load() {
+    /**
+     * The windows of the last run, back to front. Empty if there are none, or the file cannot be used.
+     *
+     * @param screens as in {@link #onScreen}
+     */
+    List<Saved> load(List<Rectangle2D> screens) {
         List<Saved> result = new ArrayList<>();
         for (JsonNode w : all().path(set)) {
             Saved s = new Saved(number(w, "x"), number(w, "y"), number(w, "width"), number(w, "height"), number(w, "divider"),
-                    w.path("symbol").asString(null));
-            if (Double.isFinite(s.x + s.y + s.width + s.height + s.divider) && s.divider >= 0 && s.divider <= 1) {
-                result.add(s);
+                    w.path("share").asDouble(0), charts(w.path("charts")), w.path("symbol").asString(null), settings(w));
+            if (Double.isFinite(s.x + s.y + s.width + s.height + s.divider + s.share) && s.divider >= 0 && s.divider <= 1
+                    && s.share >= 0 && s.share < 1) {
+                s = onScreen(s, screens);
+                // Saved before there were charts.
+                result.add(w.has("share") ? s : withChart(s, screens));
             }
         }
         return result;
@@ -58,10 +104,18 @@ public final class SavedWindows {
         ObjectNode root = all();
         ArrayNode list = root.putArray(set);
         for (Saved s : windows) {
-            ObjectNode w = list.addObject().put("x", s.x).put("y", s.y).put("width", s.width).put("height", s.height).put("divider", s.divider);
+            ObjectNode w = list.addObject().put("x", s.x).put("y", s.y).put("width", s.width).put("height", s.height).put("divider", s.divider)
+                    .put("share", s.share);
+            if (s.charts != null) {
+                write(s.charts, w.putObject("charts"));
+            }
             if (s.symbol != null) {
                 w.put("symbol", s.symbol);
             }
+            Settings t = s.settings;
+            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity)
+                    .put("minimumSize", t.minimumSize).putArray("columns");
+            t.columns.forEach(columns::add);
         }
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
@@ -85,6 +139,78 @@ public final class SavedWindows {
         return Json.MAPPER.createObjectNode();
     }
 
+    /** Whatever is missing or makes no sense gets its usual value. The views check the step and the columns themselves. */
+    private static Settings settings(JsonNode w) {
+        Settings usual = Settings.DEFAULT;
+        List<Double> columns = new ArrayList<>();
+        w.path("columns").forEach(c -> columns.add(c.asDouble(0)));
+        return new Settings(w.path("expanded").asInt(usual.expanded), w.path("step").asInt(usual.step),
+                Math.clamp(w.path("quantity").asLong(usual.quantity), 0, OrderBar.MOST_SHARES),
+                Math.clamp(w.path("minimumSize").asLong(usual.minimumSize), 0, TapePane.MOST_MINIMUM), List.copyOf(columns));
+    }
+
+    private static void write(Dock<ChartSetup> dock, ObjectNode to) {
+        switch (dock) {
+            case Dock.Leaf<ChartSetup>(ChartSetup chart) -> {
+                ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("macd", chart.macd()).putArray("studies");
+                chart.studies().forEach(s -> studies.add(s.label()));
+            }
+            case Dock.Split<ChartSetup> split -> {
+                ArrayNode parts = to.put("stacked", split.stacked()).putArray("parts");
+                split.parts().forEach(p -> write(p.dock(), parts.addObject().put("share", p.share())));
+            }
+        }
+    }
+
+    /** Null if there are none. Whatever cannot be read is left out. */
+    private static Dock<ChartSetup> charts(JsonNode n) {
+        if (n.has("parts")) {
+            List<Dock.Part<ChartSetup>> parts = new ArrayList<>();
+            for (JsonNode p : n.path("parts")) {
+                Dock<ChartSetup> dock = charts(p);
+                if (dock != null) {
+                    parts.add(new Dock.Part<>(Math.clamp(p.path("share").asDouble(1), 0.05, 1), dock));
+                }
+            }
+            return Dock.split(n.path("stacked").asBoolean(false), parts);
+        }
+        if (!n.has("timeframe")) {
+            return null;
+        }
+        List<Study> studies = new ArrayList<>();
+        for (JsonNode s : n.path("studies")) {
+            Study study = Study.of(s.asString(""));
+            if (study != null) {
+                studies.add(study);
+            }
+        }
+        return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), List.copyOf(studies),
+                Math.clamp(n.path("macd").asDouble(ChartSetup.MACD), 0.05, 0.9)));
+    }
+
+    /** For the very first launch: in the middle of the main screen. */
+    static Saved first(List<Rectangle2D> screens) {
+        Rectangle2D main = screens.getFirst();
+        double width = Math.min(FIRST_WIDTH, main.getWidth());
+        double height = Math.min(FIRST_HEIGHT, main.getHeight());
+        double wide = Math.min(width + CHART, main.getWidth());
+        return withChart(new Saved(main.getMinX() + (main.getWidth() + wide) / 2 - width, main.getMinY() + (main.getHeight() - height) / 2,
+                width, height, 0.6, 0, null, null), screens);
+    }
+
+    /** Adds a chart at the left. The ladder stays where it is as long as the screen has room beside it. */
+    static Saved withChart(Saved s, List<Rectangle2D> screens) {
+        Rectangle2D screen = screens.stream().filter(r -> seen(s, r) >= GRIP).findFirst().orElse(screens.getFirst());
+        double width = Math.max(s.width, Math.min(s.width + CHART, screen.getWidth()));
+        double x = Math.max(Math.min(s.x, screen.getMinX()), s.x + s.width - width);
+        return new Saved(x, s.y, width, s.height, s.divider, Math.clamp((width - s.width) / width, 0.35, 0.6),
+                new Dock.Leaf<>(ChartSetup.DEFAULT), s.symbol, s.settings);
+    }
+
+    private static double seen(Saved s, Rectangle2D screen) {
+        return Math.min(s.x + s.width, screen.getMaxX()) - Math.max(s.x, screen.getMinX());
+    }
+
     private static double number(JsonNode n, String field) {
         return n.path(field).asDouble(Double.NaN);
     }
@@ -96,17 +222,18 @@ public final class SavedWindows {
      */
     static Saved onScreen(Saved s, List<Rectangle2D> screens) {
         for (Rectangle2D screen : screens) {
-            double seen = Math.min(s.x + s.width, screen.getMaxX()) - Math.max(s.x, screen.getMinX());
-            if (seen >= GRIP && s.y >= screen.getMinY() - 1 && s.y <= screen.getMaxY() - 40) {
-                return new Saved(s.x, s.y, size(s.width, MIN_WIDTH, screen.getWidth()), size(s.height, MIN_HEIGHT, screen.getHeight()),
-                        s.divider, s.symbol);
+            if (seen(s, screen) >= GRIP && s.y >= screen.getMinY() - 1 && s.y <= screen.getMaxY() - 40) {
+                return place(s, s.x, s.y, size(s.width, s.minWidth(), screen.getWidth()), size(s.height, MIN_HEIGHT, screen.getHeight()));
             }
         }
         Rectangle2D main = screens.getFirst();
-        double width = size(s.width, MIN_WIDTH, main.getWidth());
+        double width = size(s.width, s.minWidth(), main.getWidth());
         double height = size(s.height, MIN_HEIGHT, main.getHeight());
-        return new Saved(main.getMinX() + (main.getWidth() - width) / 2, main.getMinY() + (main.getHeight() - height) / 2, width, height,
-                s.divider, s.symbol);
+        return place(s, main.getMinX() + (main.getWidth() - width) / 2, main.getMinY() + (main.getHeight() - height) / 2, width, height);
+    }
+
+    private static Saved place(Saved s, double x, double y, double width, double height) {
+        return new Saved(x, y, width, height, s.divider, s.share, s.charts, s.symbol, s.settings);
     }
 
     private static double size(double wanted, double least, double most) {

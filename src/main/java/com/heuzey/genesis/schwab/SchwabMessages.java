@@ -4,6 +4,7 @@ import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
+import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
@@ -141,6 +142,39 @@ final class SchwabMessages {
         long low = Px.of(number(last.getValue(), "low"));
         long close = Px.of(number(before.getValue(), "close"));
         return low <= 0 || close <= 0 ? null : startsRestriction(low, close);
+    }
+
+    static List<Bar> candles(JsonNode prices) {
+        List<Bar> result = new ArrayList<>();
+        for (JsonNode c : prices.path("candles")) {
+            Bar bar = candle(c.path("datetime"), c, List.of("open", "high", "low", "close", "volume"));
+            if (bar != null) {
+                result.add(bar);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * A finished minute from the stream, or null if it makes no sense. VERIFY: schwab-py has a sequence number in field 1
+     * and the prices in 2 to 5, while Schwab's own table is said to start the prices at 1. Only one of the two fits,
+     * because the high must be the highest and the low the lowest.
+     */
+    static Bar minute(JsonNode c) {
+        Bar bar = candle(c.path("7"), c, List.of("2", "3", "4", "5", "6"));
+        return bar != null ? bar : candle(c.path("7"), c, List.of("1", "2", "3", "4", "5"));
+    }
+
+    /** @param fields open, high, low, close and volume */
+    private static Bar candle(JsonNode millis, JsonNode c, List<String> fields) {
+        long[] price = new long[4];
+        for (int i = 0; i < 4; i++) {
+            price[i] = Px.of(number(c, fields.get(i)));
+        }
+        long high = price[1];
+        long low = price[2];
+        return millis.asLong(0) <= 0 || low <= 0 || low > Math.min(price[0], price[3]) || high < Math.max(price[0], price[3]) ? null
+                : Bar.of(millis.asLong() / 1000, price[0], high, low, price[3], number(c, fields.get(4)).longValue());
     }
 
     static Position position(JsonNode account, String symbol) {

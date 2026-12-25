@@ -58,6 +58,8 @@ public final class LadderPane extends BorderPane {
     private final Depth depth = new Depth();
     private final LatencyWindow drawTimes = new LatencyWindow(1_000);
 
+    private Runnable onHint = () -> {
+    };
     private String symbol;
     private MarketState market = new MarketState();
     private long drawnMarket = -1;
@@ -114,7 +116,7 @@ public final class LadderPane extends BorderPane {
     }
 
     /** Whoever this ladder trades with now, simulated or real. */
-    private OrderManager orders() {
+    OrderManager orders() {
         return ticket.orders();
     }
 
@@ -137,8 +139,30 @@ public final class LadderPane extends BorderPane {
         }
     }
 
+    /** For a message from outside the ladder. */
     void hint(String text) {
+        onHint.run();
         ticket.hint(text);
+    }
+
+    /** @param show makes the ladder visible, because nobody would read a message on one that a chart covers */
+    void onHint(Runnable show) {
+        onHint = show;
+    }
+
+    int step() {
+        return grid.step();
+    }
+
+    long quantity() {
+        return orderBar.quantity();
+    }
+
+    /** Puts back what the user had set. */
+    void restore(int step, long quantity) {
+        grid.step(step);
+        titleBar.zoom(grid);
+        orderBar.quantity(quantity);
     }
 
     // Symbol and view
@@ -409,7 +433,7 @@ public final class LadderPane extends BorderPane {
             flashRow = -1;
             dirty = true;
         }
-        if (dirty || fresh || ordersVersion != drawnOrders) {
+        if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
             depth.rebuild(market.books(), grid);
             AccountFeed.Snapshot account = orders().account();
             canvas.draw(grid, depth, top, orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,

@@ -5,7 +5,7 @@ import com.heuzey.genesis.net.Arrival;
 import java.math.BigDecimal;
 import java.util.List;
 
-/** Receives market state on a feed thread. Each message replaces the one before it. */
+/** Receives market state on a feed thread. Except for the candles, each message replaces the one before it. */
 public interface DepthListener {
 
     /** Shares offered at one price. Prices are in {@link Px} units. */
@@ -38,6 +38,10 @@ public interface DepthListener {
     void onTop(Top top);
 
     void onShorting(Shorting shorting);
+
+    /** A one-minute candle, sent once that minute is over. */
+    default void onMinute(Bar minute) {
+    }
 
     void onState(FeedEvent.State state);
 }

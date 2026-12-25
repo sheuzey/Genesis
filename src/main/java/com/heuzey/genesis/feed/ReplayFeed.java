@@ -97,6 +97,28 @@ public final class ReplayFeed implements TradeFeed {
         };
     }
 
+    /** Made-up candles that end at the price where the market began, and go on with its own trades. */
+    public PriceHistory history() {
+        return new PriceHistory() {
+            @Override
+            public List<Bar> minutes(String symbol, int size, Instant from) throws Exception {
+                return read(symbol).stream().filter(b -> b.time() >= from.getEpochSecond()).toList();
+            }
+
+            @Override
+            public List<Bar> days(String symbol) throws Exception {
+                List<Bar> minutes = read(symbol);
+                List<Bar> days = MadeUpHistory.days(minutes.getFirst());
+                days.addAll(minutes);
+                return days;
+            }
+
+            private List<Bar> read(String symbol) throws Exception {
+                return timer.submit(() -> markets.computeIfAbsent(symbol, Market::new).minutes()).get();
+            }
+        };
+    }
+
     private final class Market {
         private final String symbol;
         private final List<TradeListener> listeners = new ArrayList<>();
@@ -109,9 +131,35 @@ public final class ReplayFeed implements TradeFeed {
         private long lastCents = cents;
         private long volume;
         private long depthTick;
+        /** Null until a chart asks. */
+        private List<Bar> older;
+        private final List<Bar> minutes = new ArrayList<>();
 
         Market(String symbol) {
             this.symbol = symbol;
+        }
+
+        private List<Bar> minutes() {
+            if (older == null) {
+                older = MadeUpHistory.minutes(symbol, minutes.isEmpty() ? Instant.now().getEpochSecond() : minutes.getFirst().time(),
+                        minutes.isEmpty() ? cents * 100 : minutes.getFirst().open());
+            }
+            List<Bar> all = new ArrayList<>(older);
+            all.addAll(minutes);
+            return all;
+        }
+
+        private void addToMinute(long price, long shares) {
+            long time = Instant.now().getEpochSecond() / 60 * 60;
+            Bar last = minutes.isEmpty() ? null : minutes.getLast();
+            if (last != null && last.time() == time) {
+                minutes.set(minutes.size() - 1, last.trade(price, shares));
+                return;
+            }
+            minutes.add(Bar.first(time, price, shares));
+            if (last != null) {
+                depthListeners.forEach(l -> l.onMinute(last));
+            }
         }
 
         private void depthTick() {
@@ -161,6 +209,7 @@ public final class ReplayFeed implements TradeFeed {
                 BigDecimal size = BigDecimal.valueOf(random.nextInt(5) == 0 ? 1 + random.nextInt(99) : 100L * (1 + random.nextInt(20)));
                 lastCents = cents + random.nextInt(3) - 1;
                 volume += size.longValue();
+                addToMinute(lastCents * 100, size.longValue());
                 send(new FeedEvent.Trade(symbol, ++id, exchange, price(lastCents), size,
                         Instant.now(), Arrival.now()));
                 if (id % 97 == 0) {

@@ -1,5 +1,6 @@
 module com.heuzey.genesis {
     requires javafx.controls;
+    requires javafx.web;
     requires atlantafx.base;
     requires java.desktop;
     requires java.net.http;

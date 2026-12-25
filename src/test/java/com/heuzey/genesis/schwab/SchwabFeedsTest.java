@@ -4,6 +4,9 @@ import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.AccountState;
+import com.heuzey.genesis.feed.Bar;
+import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
@@ -22,6 +25,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,12 +53,15 @@ class SchwabFeedsTest {
     private final List<String> http = new CopyOnWriteArrayList<>();
     private final AtomicInteger activity = new AtomicInteger();
     private volatile String accounts = "[{\"accountNumber\":\"12345678\",\"hashValue\":\"HASH\"}]";
+    private final List<String> queries = new CopyOnWriteArrayList<>();
+    private volatile boolean refuseMinutes;
     private volatile int orderStatus = 200;
     private volatile int priceStatus = 200;
     private volatile String prices = "{\"candles\":[" + SchwabHoursTest.day("2020-01-02", 99, 100) + "," + SchwabHoursTest.day("2020-01-03", 90, 95) + "]}";
     private volatile Connection connection;
     private FakeWebSocketServer server;
     private FakeHttp rest;
+    private SchwabRest reader;
     private SchwabDepthFeed depth;
     private SchwabAccountFeed account;
 
@@ -71,13 +78,15 @@ class SchwabFeedsTest {
                 JsonNode r = Json.MAPPER.readTree(text).path("requests").path(0);
                 requests.add(r.path("service").asString() + " " + r.path("command").asString() + " "
                         + r.path("parameters").path("keys").asString(""));
-                int code = r.path("parameters").path("keys").asString("").equals("REFUSED") ? 19 : 0;
+                int code = r.path("parameters").path("keys").asString("").equals("REFUSED")
+                        || refuseMinutes && r.path("service").asString().equals("CHART_EQUITY") ? 19 : 0;
                 c.send("{\"response\":[{\"requestid\":\"" + r.path("requestid").asString() + "\",\"content\":{\"code\":" + code + "}}]}");
             }
         });
         rest = new FakeHttp("/", x -> {
             String path = x.getRequestURI().getPath();
             http.add(x.getRequestMethod() + " " + path);
+            queries.add(String.valueOf(x.getRequestURI().getRawQuery()));
             int status = path.endsWith("/orders") ? orderStatus : path.endsWith("/pricehistory") ? priceStatus : 200;
             FakeHttp.answer(x, status, path.endsWith("/userPreference")
                     ? "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + server.uri("/ws") + "\",\"schwabClientCorrelId\":\"CORREL\"}]}"
@@ -91,7 +100,7 @@ class SchwabFeedsTest {
         HttpClient client = HttpClient.newHttpClient();
         URI api = rest.uri();
         SchwabAuth auth = new SchwabAuth(client, api, secrets, Clock.systemUTC());
-        SchwabRest reader = new SchwabRest(client, api, auth);
+        reader = new SchwabRest(client, api, auth);
         account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
         depth = new SchwabDepthFeed(l -> SchwabStream.connect(client, reader.userPreference(), auth.accessToken(), l),
                 reader, activity::incrementAndGet, Duration.ofMillis(50));
@@ -138,12 +147,68 @@ class SchwabFeedsTest {
     }
 
     @Test
+    void aFinishedMinuteReachesTheChart() throws Exception {
+        List<Bar> minutes = new CopyOnWriteArrayList<>();
+        List<Status> states = new CopyOnWriteArrayList<>();
+        depth.subscribe("TEST", new DepthListener() {
+            @Override
+            public void onMinute(Bar minute) {
+                minutes.add(minute);
+            }
+
+            @Override
+            public void onState(FeedEvent.State state) {
+                states.add(state.status());
+            }
+
+            @Override
+            public void onBook(Book book) {
+            }
+
+            @Override
+            public void onTop(Top top) {
+            }
+
+            @Override
+            public void onShorting(Shorting shorting) {
+            }
+        });
+        until("live", () -> states.contains(Status.LIVE));
+        connection.send(data("CHART_EQUITY", "{\"key\":\"TEST\",\"1\":530,\"2\":10,\"3\":12,\"4\":9,\"5\":11,\"6\":1500,\"7\":1767623460000,\"8\":20458}"));
+        until("the minute", () -> !minutes.isEmpty());
+        assertEquals(List.of(Bar.of(1_767_623_460, 100_000, 120_000, 90_000, 110_000, 1_500)), minutes);
+    }
+
+    @Test
+    void theLadderWorksWithoutMinutes() throws Exception {
+        refuseMinutes = true;
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        assertTrue(requests.contains("CHART_EQUITY SUBS TEST"));
+    }
+
+    @Test
+    void readsCandlesOfAnySize() throws Exception {
+        prices = "{\"candles\":[{\"open\":10,\"high\":12.5,\"low\":9,\"close\":11,\"volume\":1500,\"datetime\":1767623460000},"
+                + "{\"open\":10,\"high\":9,\"low\":8,\"close\":9,\"volume\":5,\"datetime\":1767623520000}]}";
+        Bar good = Bar.of(1_767_623_460, 100_000, 125_000, 90_000, 110_000, 1_500);
+        SchwabPrices history = new SchwabPrices(reader);
+        assertEquals(List.of(good), history.minutes("BRK/B", 5, Instant.ofEpochSecond(1_767_000_000)));
+        assertTrue(queries.getLast().startsWith("symbol=BRK%2FB&periodType=day&period=1&frequencyType=minute&frequency=5&startDate=1767000000000&endDate="),
+                queries.getLast());
+        assertTrue(queries.getLast().endsWith("&needExtendedHoursData=true"));
+        assertEquals(List.of(good), history.days("TEST"));
+        assertEquals("symbol=TEST&periodType=year&period=2&frequencyType=daily&frequency=1&needExtendedHoursData=false", queries.getLast());
+    }
+
+    @Test
     void readsBothBooksAndMergesPartialQuotes() throws Exception {
         MarketState m = new MarketState();
         depth.subscribe("TEST", m);
         until("live", () -> m.state().status() == Status.LIVE);
         assertEquals(List.of("ADMIN LOGIN ", "ACCT_ACTIVITY SUBS CORREL", "LEVELONE_EQUITIES SUBS TEST",
-                "NYSE_BOOK SUBS TEST", "NASDAQ_BOOK SUBS TEST"), requests);
+                "NYSE_BOOK SUBS TEST", "NASDAQ_BOOK SUBS TEST", "CHART_EQUITY SUBS TEST"), requests);
         connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[{\"0\":10.03,\"1\":200},{\"0\":0,\"1\":5}]}"));
         connection.send(data("NASDAQ_BOOK", "{\"key\":\"OLD\",\"2\":[{\"0\":99,\"1\":1}],\"3\":[]}"));
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02,\"8\":5000}"));
@@ -228,7 +293,7 @@ class SchwabFeedsTest {
         requests.clear();
         depth.subscribe("OTHER", other);
         until("the other", () -> other.state().status() == Status.LIVE);
-        assertEquals(List.of("LEVELONE_EQUITIES ADD OTHER", "NYSE_BOOK ADD OTHER", "NASDAQ_BOOK ADD OTHER"), requests);
+        assertEquals(List.of("LEVELONE_EQUITIES ADD OTHER", "NYSE_BOOK ADD OTHER", "NASDAQ_BOOK ADD OTHER", "CHART_EQUITY ADD OTHER"), requests);
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02},{\"key\":\"OTHER\",\"1\":20.01,\"2\":20.03,\"3\":20.02}"));
         until("both quotes", () -> m.top() != null && other.top() != null);
         assertEquals(100_100, m.top().bid());
@@ -236,7 +301,7 @@ class SchwabFeedsTest {
 
         requests.clear();
         depth.unsubscribe(other);
-        until("the end", () -> requests.size() == 3);
+        until("the end", () -> requests.size() == 4);
         assertEquals("LEVELONE_EQUITIES UNSUBS OTHER", requests.getFirst());
         assertEquals(Status.LIVE, m.state().status());
     }

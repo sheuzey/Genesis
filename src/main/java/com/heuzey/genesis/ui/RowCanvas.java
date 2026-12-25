@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import javafx.scene.Node;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.layout.Region;
@@ -52,6 +53,16 @@ abstract class RowCanvas extends Region {
         boolean r = redraw;
         redraw = false;
         return r;
+    }
+
+    /** False while a chart covers it. Drawing would only cost time then. */
+    final boolean isShown() {
+        for (Node n = this; n != null; n = n.getParent()) {
+            if (!n.isVisible()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     final int visibleRows() {

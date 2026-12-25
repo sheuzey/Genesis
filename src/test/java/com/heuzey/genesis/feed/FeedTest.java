@@ -2,6 +2,7 @@ package com.heuzey.genesis.feed;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,5 +47,23 @@ class FeedTest {
         assertTrue(c.load(""));
         c.load("MSFT");
         assertEquals(Arrays.asList("AAPL", null, "MSFT"), seen);
+    }
+
+    @Test
+    void theReplayHistoryEndsWhereItsMarketBegins() throws Exception {
+        try (ReplayFeed feed = new ReplayFeed()) {
+            Instant from = Instant.now().minus(Duration.ofDays(5));
+            List<Bar> minutes = feed.history().minutes("TEST", 1, from);
+            assertEquals(100 * Px.DOLLAR, minutes.getLast().close());
+            assertTrue(minutes.getFirst().time() >= from.getEpochSecond());
+            for (int i = 0; i < minutes.size(); i++) {
+                Bar b = minutes.get(i);
+                assertTrue(b.low() <= Math.min(b.open(), b.close()) && b.high() >= Math.max(b.open(), b.close()) && b.volume() > 0, b.toString());
+                assertTrue(i == 0 || b.time() > minutes.get(i - 1).time() && b.open() == minutes.get(i - 1).close());
+            }
+            assertEquals(minutes, feed.history().minutes("TEST", 1, from));
+            List<Bar> days = feed.history().days("TEST");
+            assertTrue(days.getFirst().time() < from.minus(Duration.ofDays(365)).getEpochSecond());
+        }
     }
 }

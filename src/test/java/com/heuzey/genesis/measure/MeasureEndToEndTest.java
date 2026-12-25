@@ -128,7 +128,7 @@ class MeasureEndToEndTest {
     @Test
     void measuresEveryFeedReadOnlyAndLeaksNoSecrets() throws Exception {
         String report = measure(Duration.ofMillis(700), true, true);
-        assertEquals(Set.of("ADMIN", "LEVELONE_EQUITIES", "NYSE_BOOK", "NASDAQ_BOOK"), services);
+        assertEquals(Set.of("ADMIN", "LEVELONE_EQUITIES", "NYSE_BOOK", "NASDAQ_BOOK", "CHART_EQUITY"), services);
         assertTrue(report.contains("| NYSE_BOOK | 4 |"), report);
         assertTrue(report.contains("| LEVELONE_EQUITIES, bid or ask | 4 |"), report);
         assertTrue(report.contains("| Alpaca iex trades | 1 |"), report);
@@ -136,7 +136,7 @@ class MeasureEndToEndTest {
         assertTrue(report.contains("preMarket 07:00 to 09:30"), report);
         assertTrue(report.contains("Venues: X."), report);
         String capture = capture();
-        assertEquals(17, capture.lines().count());
+        assertEquals(22, capture.lines().count());
         for (String secret : List.of("ACCESSTOKEN", "REFRESHTOKEN", "APPKEY", "APPSECRET", "ALPACAID", "ALPACASECRET", "CUSTOMERID")) {
             assertFalse(report.contains(secret) || capture.contains(secret), secret);
         }

@@ -194,4 +194,18 @@ class LadderTest {
         assertEquals(0, new BigDecimal("-23").compareTo(
                 Profit.open(new Position(new BigDecimal("-100"), new BigDecimal("99.90"), null), px("100.13"))));
     }
+
+    @Test
+    void theStepComesBack() {
+        LadderGrid before = new LadderGrid();
+        before.zoom(1);
+        before.zoom(1);
+        assertEquals(5, before.step());
+        LadderGrid later = new LadderGrid();
+        later.step(before.step());
+        later.center(100 * Px.DOLLAR);
+        assertEquals(500, later.increment());
+        later.step(7);
+        assertEquals(1, later.step());
+    }
 }
