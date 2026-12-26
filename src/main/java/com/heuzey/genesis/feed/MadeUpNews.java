@@ -40,9 +40,16 @@ final class MadeUpNews {
 
     /** @param number picks the text. Every fourth only has a link, as from sources that send no stories */
     static Headline one(String symbol, int number, Instant time) {
+        if (number % 6 == 2) {
+            boolean minor = number % 4 == 0;
+            return new Headline(symbol + "-" + number, time, "Made-up filing " + number + ": " + (minor ? "Insider trade (Form 4)" : "Results; Investor information (8-K)"),
+                    "Test filings", "", List.of(symbol), PAGE, minor ? Headline.Kind.MINOR : Headline.Kind.FILING);
+        }
+        boolean release = number % 6 == 5;
         String title = TITLES[number % TITLES.length].formatted(number, symbol);
         boolean bare = number % 4 == 1;
         String story = bare ? "" : (title + ".\n\n" + "This text is part of the simulated market. ".repeat(8).strip() + "\n\n").repeat(3).strip();
-        return new Headline(symbol + "-" + number, time, title, SOURCES[number % SOURCES.length], story, List.of(symbol), bare ? PAGE : null);
+        return new Headline(symbol + "-" + number, time, title, SOURCES[number % SOURCES.length], story, List.of(symbol), bare ? PAGE : null,
+                release ? Headline.Kind.RELEASE : Headline.Kind.ARTICLE);
     }
 }

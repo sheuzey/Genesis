@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 
-/** Just enough of the WebSocket protocol to play Schwab or Alpaca for one client. */
+/** Just enough of the WebSocket protocol to play a stream for one client. */
 public final class FakeWebSocketServer implements AutoCloseable {
 
     public interface Script {
@@ -43,6 +43,12 @@ public final class FakeWebSocketServer implements AutoCloseable {
             }
             frame.write(data);
             out.write(frame.toByteArray());
+            out.flush();
+        }
+
+        /** Ends the connection with a reason. */
+        public synchronized void close(int code) throws IOException {
+            out.write(new byte[]{(byte) 0x88, 2, (byte) (code >> 8), (byte) code});
             out.flush();
         }
 

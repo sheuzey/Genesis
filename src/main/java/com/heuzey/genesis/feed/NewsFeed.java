@@ -1,6 +1,7 @@
 package com.heuzey.genesis.feed;
 
 import java.time.Instant;
+import java.util.Set;
 
 /** A source of news by stock. No call blocks. */
 public interface NewsFeed {
@@ -11,6 +12,14 @@ public interface NewsFeed {
         void onHeadline(Headline headline);
 
         void onState(FeedEvent.State state);
+
+        /**
+         * From this time on, everything that a source has of these kinds has come. Older ones follow after {@link #more}.
+         *
+         * @param since {@link Instant#MIN} if nothing older is left
+         */
+        default void onReach(Set<Headline.Kind> kinds, Instant since) {
+        }
     }
 
     /** Several listeners can follow the same symbol. Each first gets what is already known. */
@@ -19,8 +28,8 @@ public interface NewsFeed {
     /** The listener gets nothing more. */
     void unsubscribe(Listener listener);
 
-    /** Asks for the next older headlines of a symbol that someone follows. They come like all others, if there are any. */
-    default void more(String symbol) {
+    /** Asks for the next older headlines of a symbol that someone follows, from the sources that bring one of these kinds. */
+    default void more(String symbol, Set<Headline.Kind> kinds) {
     }
 
     /** A stand-in for feeds without news. */

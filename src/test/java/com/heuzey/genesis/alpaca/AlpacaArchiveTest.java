@@ -3,9 +3,12 @@ package com.heuzey.genesis.alpaca;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.Headline;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.NewsList;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.testing.FakeHttp;
+import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
+import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.MemorySecretStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import static com.heuzey.genesis.testing.Wait.until;
@@ -100,17 +104,17 @@ class AlpacaArchiveTest {
         NewsList second = new NewsList();
         try (AlpacaNews news = new AlpacaNews(rest, Duration.ofMillis(20))) {
             news.subscribe("TEST", list);
-            until("the first page", () -> list.newestFirst().size() == 2 && list.state().status() == Status.LIVE);
+            until("the first page", () -> list.newestFirst(Kind.ALL).size() == 2 && list.state().status() == Status.LIVE);
             assertEquals("GET /v1beta1/news?symbols=TEST&start=2015-01-01&sort=desc&limit=50&include_content=true", queries.getFirst());
             added.addFirst(article(10, "2026-01-05T15:30:00Z", ""));
-            until("a new one", () -> list.newestFirst().getFirst().title().equals("Article 10"));
+            until("a new one", () -> list.newestFirst(Kind.ALL).getFirst().title().equals("Article 10"));
             until("asking from there", () -> queries.getLast().contains("start=2026-01-05T15:30:00Z"));
-            news.more("TEST");
-            until("older ones", () -> list.newestFirst().size() == 4);
-            news.more("TEST");
-            news.more("OTHER");
+            news.more("TEST", Kind.ALL);
+            until("older ones", () -> list.newestFirst(Kind.ALL).size() == 4);
+            news.more("TEST", Kind.ALL);
+            news.more("OTHER", Kind.ALL);
             news.subscribe("TEST", second);
-            assertEquals(4, second.newestFirst().size());
+            assertEquals(4, second.newestFirst(Kind.ALL).size());
             until("another round", () -> queries.getLast().contains("start=2026"));
             assertEquals(1, queries.stream().filter(q -> q.contains("page_token=older=")).count(), "nothing is left after the last page");
             news.unsubscribe(list);
@@ -119,6 +123,59 @@ class AlpacaArchiveTest {
             int asked = queries.size();
             Thread.sleep(80);
             assertEquals(asked, queries.size(), "nobody listens any more");
+        }
+    }
+
+    @Test
+    void newArticlesComeFromTheStreamAndWithoutItByAsking() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        List<Connection> open = new CopyOnWriteArrayList<>();
+        AtomicBoolean allowed = new AtomicBoolean(true);
+        AtomicBoolean trades = new AtomicBoolean();
+        List<String> found = new CopyOnWriteArrayList<>();
+        answer = q -> page(null, found.toArray(String[]::new));
+        try (FakeWebSocketServer server = new FakeWebSocketServer(new FakeWebSocketServer.Script() {
+            @Override
+            public void connected(Connection c, String head) throws Exception {
+                requests.add(head.lines().findFirst().orElseThrow());
+                c.send("[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
+            }
+
+            @Override
+            public void received(Connection c, String text) throws Exception {
+                requests.add(text);
+                c.send(allowed.get() ? "[{\"T\":\"subscription\"}]" : "[{\"T\":\"error\",\"code\":409,\"msg\":\"insufficient subscription\"}]");
+                open.add(c);
+            }
+        })) {
+            HttpClient client = HttpClient.newHttpClient();
+            AlpacaTradeFeed.Connector connector = l -> AlpacaStream.news(client, server.uri("/v2/"), secrets, l);
+            NewsList list = new NewsList();
+            try (AlpacaNews news = new AlpacaNews(rest, Duration.ofHours(1), connector, trades::get, Duration.ofMillis(20))) {
+                news.subscribe("BRK/B", list);
+                until("the archive", () -> list.state().status() == Status.LIVE);
+                Thread.sleep(80);
+                assertEquals(List.of(), requests, "it waits for the trades, which matter more");
+                trades.set(true);
+                until("the stream", () -> !open.isEmpty());
+                assertEquals(List.of("GET /v1beta1/news HTTP/1.1", "{\"action\":\"subscribe\",\"news\":[\"BRK.B\"]}"), requests);
+                until("another look at the archive", () -> queries.size() == 2);
+                open.getFirst().send("[{\"T\":\"n\"," + article(4, "2026-01-05T15:00:00Z", ",\"symbols\":[\"OTHER\"]").substring(1) + "]");
+                open.getFirst().send("[{\"T\":\"n\"," + article(3, "2026-01-05T15:00:00Z", ",\"symbols\":[\"OTHER\",\"BRK.B\"]").substring(1) + "]");
+                until("the new one", () -> !list.newestFirst(Kind.ALL).isEmpty());
+                assertEquals(List.of("Article 3"), list.newestFirst(Kind.ALL).stream().map(Headline::title).toList());
+                assertEquals(2, queries.size(), "nobody asked for it");
+            }
+            allowed.set(false);
+            found.add(article(5, "2026-01-05T15:00:00Z", ""));
+            NewsList other = new NewsList();
+            try (AlpacaNews news = new AlpacaNews(rest, Duration.ofMillis(20), connector, trades::get, Duration.ofMillis(20))) {
+                news.subscribe("TEST", other);
+                until("the refusal", () -> open.size() == 2);
+                found.addFirst(article(6, "2026-01-05T16:00:00Z", ""));
+                until("the new one", () -> other.newestFirst(Kind.ALL).size() == 2);
+                assertEquals(Status.LIVE, other.state().status(), "nothing is missing");
+            }
         }
     }
 

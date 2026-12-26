@@ -35,9 +35,7 @@ final class StudyMenu extends MenuButton {
         super("Studies");
         this.chosen = new ArrayList<>(chosen);
         this.change = change;
-        Look.small(this);
-        // The theme has no small size for this kind of button.
-        setStyle("-fx-font-size: 11; -fx-padding: 0 2 0 0;");
+        Look.menu(this);
         chosen.stream().filter(s -> s.kind() == Study.Kind.EMA).forEach(s -> lengths.add(s.length()));
         fill();
     }

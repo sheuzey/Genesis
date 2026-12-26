@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
-/** Alpaca's trade and quote stream. Most accounts may hold one connection at a time. */
+/** One of Alpaca's streams: trades and quotes, or news. Most accounts may hold one connection to each at a time. */
 public final class AlpacaStream implements KeptConnection.Stream {
 
     public static final URI BASE = URI.create("wss://stream.data.alpaca.markets/v2/");
@@ -51,29 +52,40 @@ public final class AlpacaStream implements KeptConnection.Stream {
     }
 
     public interface Listener {
-        /** @param type Alpaca's message type: {@code t} trade, {@code q} quote, {@code c} correction, {@code x} cancel */
+        /** @param type Alpaca's message type: {@code t} trade, {@code q} quote, {@code c} correction, {@code x} cancel, {@code n} news */
         void onData(String type, JsonNode message, Arrival at);
 
         void onLost(String reason);
     }
 
+    private final List<String> channels;
     private final Listener listener;
     private final CompletableFuture<Void> authenticated = new CompletableFuture<>();
     private volatile CompletableFuture<Void> subscription = new CompletableFuture<>();
     private TextSocket socket;
 
-    private AlpacaStream(Listener listener) {
+    private AlpacaStream(List<String> channels, Listener listener) {
+        this.channels = channels;
         this.listener = listener;
     }
 
     /** @param feed {@code iex}, {@code sip} or {@code test} */
     public static AlpacaStream connect(HttpClient http, URI base, String feed, SecretStore secrets,
                                        Listener listener) throws Exception {
+        return connect(http, base.resolve(feed), List.of("trades", "quotes"), secrets, listener);
+    }
+
+    /** New articles as they are published. */
+    public static AlpacaStream news(HttpClient http, URI base, SecretStore secrets, Listener listener) throws Exception {
+        return connect(http, base.resolve("/v1beta1/news"), List.of("news"), secrets, listener);
+    }
+
+    private static AlpacaStream connect(HttpClient http, URI address, List<String> channels, SecretStore secrets, Listener listener) throws Exception {
         Supplier<SecretStore.Missing> missing = () -> new SecretStore.Missing("No Alpaca keys stored");
         String keyId = secrets.read(KEY_ID).orElseThrow(missing);
         String secret = secrets.read(SECRET).orElseThrow(missing);
-        AlpacaStream stream = new AlpacaStream(listener);
-        stream.socket = TextSocket.connect("alpaca-stream", http, base.resolve(feed),
+        AlpacaStream stream = new AlpacaStream(channels, listener);
+        stream.socket = TextSocket.connect("alpaca-" + channels.getFirst(), http, address,
                 Map.of("APCA-API-KEY-ID", keyId, "APCA-API-SECRET-KEY", secret), stream.new Receiver());
         try {
             await(stream.authenticated, "login");
@@ -84,7 +96,7 @@ public final class AlpacaStream implements KeptConnection.Stream {
         return stream;
     }
 
-    /** Trades and quotes. Alpaca adds corrections and cancels for the same symbol by itself. */
+    /** Alpaca adds corrections and cancels for a symbol's trades by itself. */
     public void subscribe(String symbol) throws Exception {
         change("subscribe", symbol);
     }
@@ -97,8 +109,7 @@ public final class AlpacaStream implements KeptConnection.Stream {
         CompletableFuture<Void> answer = new CompletableFuture<>();
         subscription = answer;
         ObjectNode request = Json.MAPPER.createObjectNode().put("action", action);
-        request.putArray("trades").add(symbol);
-        request.putArray("quotes").add(symbol);
+        channels.forEach(c -> request.putArray(c).add(symbol));
         socket.send(request.toString());
         await(answer, action);
     }
@@ -155,7 +166,7 @@ public final class AlpacaStream implements KeptConnection.Stream {
         }
 
         @Override
-        public void onLost(String reason) {
+        public void onLost(String reason, int code) {
             fail(new IOException(reason));
             listener.onLost(reason);
         }

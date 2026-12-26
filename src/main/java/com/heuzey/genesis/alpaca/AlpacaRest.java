@@ -81,8 +81,13 @@ public final class AlpacaRest {
         }
     }
 
-    /** For an address. Schwab writes BRK/B where Alpaca writes BRK.B. */
+    /** Schwab writes BRK/B where Alpaca writes BRK.B. */
+    static String plain(String symbol) {
+        return symbol.replace('/', '.');
+    }
+
+    /** For an address. */
     static String symbol(String symbol) {
-        return URLEncoder.encode(symbol.replace('/', '.'), StandardCharsets.UTF_8);
+        return URLEncoder.encode(plain(symbol), StandardCharsets.UTF_8);
     }
 }

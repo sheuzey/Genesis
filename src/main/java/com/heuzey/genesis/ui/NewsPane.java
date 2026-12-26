@@ -5,16 +5,20 @@ import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.NewsList;
 import javafx.geometry.Insets;
 import javafx.scene.Cursor;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.HBox;
@@ -27,7 +31,13 @@ import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /** The news of the window's stock, newest first. A click on a headline opens its story here. */
@@ -49,6 +59,7 @@ final class NewsPane extends DockedPane {
         private final HBox line = new HBox(10, time, new VBox(2, title, source), more);
 
         Row() {
+            rows.add(this);
             time.setStyle("-fx-font-family: Menlo; -fx-font-size: 12;" + Look.textFill(Look.MUTED));
             time.setPadding(new Insets(1, 0, 0, 0));
             time.setMinWidth(TIME_WIDTH);
@@ -89,17 +100,19 @@ final class NewsPane extends DockedPane {
                 boolean today = isToday(h.time());
                 time.setText(at(h.time(), today ? TIME : DAY));
                 title.setText(h.title());
-                source.setText((today ? "" : (isThisYear(h.time()) ? "" : at(h.time(), YEAR) + "  ") + at(h.time(), TIME) + "  ") + h.source());
+                source.setText((today ? "" : (isThisYear(h.time()) ? "" : at(h.time(), YEAR) + "  ") + at(h.time(), TIME) + "  ") + sourceOf(h));
                 more.setVisible(opens);
-                nearEnd |= getIndex() >= getListView().getItems().size() - 10;
             }
         }
     }
 
     private final NewsFeed feed;
+    private NewsSetup setup;
     private final Label status = new Label();
     private final Label message = new Label();
     private final ListView<Headline> list = new ListView<>();
+    /** All that the list has made. It uses each again and again, so there are only as many as fit on the screen. */
+    private final List<Row> rows = new ArrayList<>();
     private final Label storyTitle = new Label();
     private final Label storySource = new Label();
     private final TextArea storyText = new TextArea();
@@ -113,16 +126,15 @@ final class NewsPane extends DockedPane {
     /** Headlines from before today show their day. */
     private LocalDate day;
     private long nextDraw;
-    /** Whether the user has come close to the oldest headline. */
-    private boolean nearEnd;
 
-    NewsPane(NewsFeed feed, Consumer<DockedPane> expand, Consumer<DockedPane> close, Consumer<URI> browser) {
+    NewsPane(NewsSetup setup, NewsFeed feed, Consumer<DockedPane> expand, Consumer<DockedPane> close, Consumer<URI> browser) {
         super("the news", expand, close);
+        this.setup = setup;
         this.feed = feed;
         Label name = new Label("News");
         name.setStyle("-fx-font-weight: bold;" + Look.textFill(Look.TEXT));
         status.setStyle("-fx-font-size: 11;" + Look.textFill(Look.MUTED));
-        header(name, status);
+        header(name, menu(), status);
 
         // Typing belongs to the symbol and quantity boxes.
         list.setFocusTraversable(false);
@@ -170,7 +182,30 @@ final class NewsPane extends DockedPane {
 
     @Override
     PaneSetup setup() {
-        return new NewsSetup();
+        return setup;
+    }
+
+    /** Which kinds to list. It stays open for the next click. */
+    private MenuButton menu() {
+        MenuButton menu = new MenuButton("Show");
+        Look.menu(menu);
+        Map<Kind, String> names = new EnumMap<>(Map.of(Kind.ARTICLE, "Articles", Kind.RELEASE, "Press releases", Kind.FILING, "SEC filings", Kind.MINOR, "Insider trades and routine filings"));
+        names.forEach((kind, text) -> {
+            CheckBox box = new CheckBox(text);
+            box.setSelected(setup.kinds().contains(kind));
+            box.setOnAction(e -> {
+                Set<Kind> kinds = new HashSet<>(setup.kinds());
+                if (!kinds.remove(kind)) {
+                    kinds.add(kind);
+                }
+                setup = new NewsSetup(Set.copyOf(kinds));
+                drawn = -1;
+                nextDraw = 0;
+                list.scrollTo(0);
+            });
+            menu.getItems().add(new CustomMenuItem(box, false));
+        });
+        return menu;
     }
 
     /** @param newSymbol null to show nothing */
@@ -198,7 +233,7 @@ final class NewsPane extends DockedPane {
 
     private void open(Headline h) {
         storyTitle.setText(h.title());
-        storySource.setText((isToday(h.time()) ? "" : at(h.time(), DAY) + (isThisYear(h.time()) ? " " : ", " + at(h.time(), YEAR) + " ")) + at(h.time(), TIME) + " ET   " + h.source() + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
+        storySource.setText((isToday(h.time()) ? "" : at(h.time(), DAY) + (isThisYear(h.time()) ? " " : ", " + at(h.time(), YEAR) + " ")) + at(h.time(), TIME) + " ET   " + sourceOf(h) + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
         page.setUserData(h.link());
         page.setVisible(h.link() != null);
         storyText.setText(h.story());
@@ -218,14 +253,18 @@ final class NewsPane extends DockedPane {
             return;
         }
         nextDraw = now + DRAW_EVERY;
-        if (nearEnd && news != null) {
-            feed.more(symbol);
-        }
-        nearEnd = false;
         // Read the version first: a headline that lands during this is then drawn the next time.
         long version = news == null ? 0 : news.version();
         LocalDate today = LocalDate.now(FeedInfo.MARKET);
-        if (version == drawn && today.equals(day)) {
+        boolean nothingNew = version == drawn && today.equals(day);
+        // As long as the end is near, because the next ones can all be of other kinds.
+        if (news != null && nothingNew && isNearEnd()) {
+            Set<Kind> ending = news.ending(setup.kinds());
+            if (!ending.isEmpty()) {
+                feed.more(symbol, ending);
+            }
+        }
+        if (nothingNew) {
             return;
         }
         drawn = version;
@@ -236,21 +275,32 @@ final class NewsPane extends DockedPane {
         if (news == null) {
             list.getItems().clear();
         } else {
-            list.getItems().setAll(news.newestFirst());
+            list.getItems().setAll(news.newestFirst(setup.kinds()));
         }
         describe(news == null ? null : news.state());
+    }
+
+    /** Whether the user has come close to the oldest headline. */
+    private boolean isNearEnd() {
+        int size = list.getItems().size();
+        return size == 0 || rows.stream().anyMatch(r -> r.isVisible() && !r.isEmpty() && r.getIndex() >= size - 10);
     }
 
     /** In the middle while there is nothing else to see, and otherwise beside the name. */
     private void describe(FeedEvent.State state) {
         boolean live = state != null && state.status() == FeedEvent.Status.LIVE;
-        String text = symbol == null ? Look.NO_SYMBOL : live ? "No news for " + symbol
+        String text = symbol == null ? Look.NO_SYMBOL : setup.kinds().isEmpty() ? "Choose what to list under Show"
+                : live ? (setup.kinds().equals(Kind.ALL) ? "No news for " : "Nothing of the chosen kinds for ") + symbol + (state.detail().isEmpty() ? "" : ". " + state.detail())
                 : state == null || state.status() == FeedEvent.Status.CONNECTING ? "Connecting to the news"
                 : (state.status() == FeedEvent.Status.FAILED ? "No news: " : "No news yet, trying again: ") + state.detail();
         boolean empty = list.getItems().isEmpty();
         message.setText(text);
         message.setVisible(empty);
         status.setText(empty || live ? "" : state != null && state.status() == FeedEvent.Status.FAILED ? "some are missing: " + state.detail() : "reconnecting");
+    }
+
+    private static String sourceOf(Headline h) {
+        return h.source() + (h.kind() == Kind.RELEASE ? "  Press release" : "");
     }
 
     private static boolean isToday(Instant t) {

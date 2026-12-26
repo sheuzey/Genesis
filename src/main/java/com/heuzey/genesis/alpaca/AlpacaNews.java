@@ -1,10 +1,10 @@
 package com.heuzey.genesis.alpaca;
 
-import com.heuzey.genesis.feed.FeedEvent.State;
-import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.Headline;
-import com.heuzey.genesis.feed.NewsFeed;
+import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.PlainText;
+import com.heuzey.genesis.feed.WebNews;
+import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
@@ -16,185 +16,169 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
- * Alpaca's news archive: the newest articles about a stock, older ones on request, and new ones as they appear. It asks
- * every few seconds instead of opening a second stream, because Alpaca allows most accounts only one.
+ * Alpaca's news: the newest articles about a stock, older ones on request, and new ones from a stream as they are
+ * published. It also asks every few seconds, because not every account may have the stream, and nothing else would show it.
  */
-public final class AlpacaNews implements NewsFeed, AutoCloseable {
+public final class AlpacaNews extends WebNews {
 
     /** The most that Alpaca sends at once. */
     private static final int PAGE = 50;
     private static final Duration EVERY = Duration.ofSeconds(10);
-    private static final Duration AFTER_A_FAILURE = Duration.ofSeconds(30);
     /** Before its first article. Without a start Alpaca only sends today's. */
     private static final String BEGINNING = "2015-01-01";
 
-    /** @param next leads to the older ones, or is empty at the end */
-    public record Page(List<Headline> headlines, Instant newest, String next) {
+    /**
+     * @param newest when the last one changed, or null if there is none
+     * @param oldest the same for the first one
+     * @param next   leads to the older ones, or is empty at the end
+     */
+    public record Page(List<Headline> headlines, Instant newest, Instant oldest, String next) {
     }
 
-    /** Everyone who follows the news of one symbol, and what came so far. */
-    private final class Route {
+    private final class Articles implements Source {
         private final String symbol;
-        private final List<Listener> listeners = new ArrayList<>();
-        private final Map<String, Headline> headlines = new LinkedHashMap<>();
-        private State state = new State(Status.CONNECTING, "", Instant.now());
-        private final AtomicBoolean asking = new AtomicBoolean();
-        private ScheduledFuture<?> timer;
-        // For the worker thread only.
         private Instant newest;
         private String next = "";
-        private long notBefore = System.nanoTime();
 
-        Route(String symbol) {
+        Articles(String symbol) {
             this.symbol = symbol;
         }
 
-        synchronized void add(Listener listener) {
-            listeners.add(listener);
-            listener.onState(state);
-            headlines.values().forEach(listener::onHeadline);
-        }
-
-        /** Returns true if nobody is left. */
-        synchronized boolean remove(Listener listener) {
-            listeners.remove(listener);
-            return listeners.isEmpty();
-        }
-
-        private synchronized void onState(Status status, String detail) {
-            if (state.status() != status || !state.detail().equals(detail)) {
-                state = new State(status, detail, Instant.now());
-                listeners.forEach(l -> l.onState(state));
-            }
-        }
-
-        private synchronized void onHeadline(Headline h) {
-            if (!h.equals(headlines.put(h.id(), h))) {
-                listeners.forEach(l -> l.onHeadline(h));
-            }
-        }
-
-        /** The newest ones at first, and then what has come or changed since. */
-        void refresh() {
-            read(() -> {
-                boolean first = newest == null;
-                String start = first ? BEGINNING : newest.toString();
-                Page page = page(symbol, start, "");
-                take(page);
-                if (first) {
-                    next = page.next();
-                }
-                // After a night's sleep there can be more than one page.
-                while (!first && !page.next().isEmpty()) {
-                    page = page(symbol, start, page.next());
-                    take(page);
-                }
-            });
-        }
-
-        void more() {
-            asking.set(false);
-            read(() -> {
-                if (!next.isEmpty()) {
-                    Page page = page(symbol, BEGINNING, next);
-                    take(page);
-                    next = page.next();
-                }
-            });
-        }
-
-        private void take(Page page) {
-            page.headlines().forEach(this::onHeadline);
-            if (page.newest() != null && (newest == null || page.newest().isAfter(newest))) {
+        @Override
+        public Batch refresh() throws IOException, InterruptedException {
+            if (newest == null) {
+                Page page = page(symbol, BEGINNING, "");
                 newest = page.newest();
+                next = page.next();
+                return new Batch(page.headlines(), since(page));
             }
+            List<Headline> changed = new ArrayList<>();
+            String start = newest.toString();
+            String token = "";
+            // After a night's sleep there can be more than one page.
+            do {
+                Page page = page(symbol, start, token);
+                changed.addAll(page.headlines());
+                if (page.newest() != null && page.newest().isAfter(newest)) {
+                    newest = page.newest();
+                }
+                token = page.next();
+            } while (!token.isEmpty());
+            return new Batch(changed, null);
         }
 
-        private void read(Request request) {
-            if (routes.get(symbol) != this || System.nanoTime() < notBefore) {
-                return;
+        @Override
+        public Batch more() throws IOException, InterruptedException {
+            if (next.isEmpty()) {
+                return Batch.NOTHING;
             }
-            try {
-                request.run();
-                onState(Status.LIVE, "");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (Exception e) {
-                notBefore = System.nanoTime() + AFTER_A_FAILURE.toNanos();
-                boolean permanent = e instanceof SecretStore.Missing || e instanceof AlpacaRest.Refused r && r.permanent();
-                onState(permanent ? Status.FAILED : Status.RECONNECTING, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-            }
+            Page page = page(symbol, BEGINNING, next);
+            next = page.next();
+            return new Batch(page.headlines(), since(page));
+        }
+
+        /** The pages go by the last change, so every article that was written since then is there. */
+        private static Instant since(Page page) {
+            return page.next().isEmpty() ? Instant.MIN : page.oldest();
         }
     }
 
-    @FunctionalInterface
-    private interface Request {
-        void run() throws Exception;
+    /**
+     * Keeps the stream. It only connects while the trades are connected: if Alpaca counted both as one, the news would
+     * otherwise take the place of the tape.
+     */
+    private final class Link implements KeptConnection.Link<AlpacaStream> {
+        private final AlpacaTradeFeed.Connector connector;
+        private final BooleanSupplier tradesAreLive;
+
+        Link(AlpacaTradeFeed.Connector connector, BooleanSupplier tradesAreLive) {
+            this.connector = connector;
+            this.tradesAreLive = tradesAreLive;
+        }
+
+        @Override
+        public AlpacaStream connect(KeptConnection.Session session) throws Exception {
+            if (!tradesAreLive.getAsBoolean()) {
+                throw new IOException("waiting for the trades");
+            }
+            return connector.connect(new AlpacaStream.Listener() {
+                @Override
+                public void onData(String type, JsonNode message, Arrival at) {
+                    if (session.isCurrent() && type.equals("n")) {
+                        deliver(message);
+                    }
+                }
+
+                @Override
+                public void onLost(String reason) {
+                    session.lost(reason);
+                }
+            });
+        }
+
+        @Override
+        public void subscribe(AlpacaStream stream, String symbol) throws Exception {
+            stream.subscribe(AlpacaRest.plain(symbol));
+        }
+
+        @Override
+        public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
+            stream.unsubscribe(AlpacaRest.plain(symbol));
+        }
+
+        @Override
+        public boolean isPermanent(Exception e) {
+            return e instanceof SecretStore.Missing || isRefusal(e);
+        }
+
+        @Override
+        public boolean isRefusal(Exception e) {
+            return e instanceof AlpacaStream.Rejected r && r.permanent();
+        }
     }
 
     private final AlpacaRest rest;
-    private final Duration every;
-    private final Map<String, Route> routes = new ConcurrentHashMap<>();
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("alpaca-news").factory());
 
+    /** Without the stream. */
     public AlpacaNews(AlpacaRest rest) {
         this(rest, EVERY);
     }
 
     AlpacaNews(AlpacaRest rest, Duration every) {
+        super("alpaca-news", Set.of(Headline.Kind.ARTICLE), every);
         this.rest = rest;
-        this.every = every;
     }
 
-    @Override
-    public synchronized void subscribe(String symbol, Listener listener) {
-        Route known = routes.get(symbol);
-        if (known != null) {
-            known.add(listener);
-            return;
-        }
-        Route route = new Route(symbol);
-        routes.put(symbol, route);
-        route.add(listener);
-        route.timer = worker.scheduleWithFixedDelay(route::refresh, 0, every.toMillis(), TimeUnit.MILLISECONDS);
+    /** @param stream opens the news stream. Runs off the UI thread */
+    public AlpacaNews(AlpacaRest rest, AlpacaTradeFeed.Connector stream, BooleanSupplier tradesAreLive) {
+        this(rest, EVERY, stream, tradesAreLive, Duration.ofSeconds(1));
     }
 
-    @Override
-    public synchronized void unsubscribe(Listener listener) {
-        routes.values().removeIf(route -> {
-            boolean empty = route.remove(listener);
-            if (empty) {
-                route.timer.cancel(false);
-            }
-            return empty;
-        });
+    AlpacaNews(AlpacaRest rest, Duration every, AlpacaTradeFeed.Connector stream, BooleanSupplier tradesAreLive, Duration firstRetry) {
+        this(rest, every);
+        use(new KeptConnection<>("alpaca-news-control", new Link(stream, tradesAreLive), firstRetry), false);
     }
 
-    @Override
-    public void more(String symbol) {
-        Route route = routes.get(symbol);
-        // The list asks again and again while its end is in sight.
-        if (route != null && route.asking.compareAndSet(false, true)) {
-            worker.execute(route::more);
+    private void deliver(JsonNode message) {
+        Headline h = headline(message);
+        if (h != null) {
+            followed().stream().filter(s -> h.symbols().contains(AlpacaRest.plain(s))).forEach(s -> onStreamed(s, h));
         }
     }
 
     @Override
-    public void close() {
-        routes.clear();
-        worker.shutdownNow();
+    protected Source source(String symbol) {
+        return new Articles(symbol);
+    }
+
+    @Override
+    protected boolean isPermanent(Exception e) {
+        return e instanceof SecretStore.Missing || e instanceof AlpacaRest.Refused r && r.permanent();
     }
 
     /** Up to 50 articles, the last changed first. */
@@ -207,19 +191,21 @@ public final class AlpacaNews implements NewsFeed, AutoCloseable {
                 + "&include_content=true" + (token.isEmpty() ? "" : "&page_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)), "news");
         List<Headline> headlines = new ArrayList<>();
         Instant newest = null;
+        Instant oldest = null;
         for (JsonNode n : answer.path("news")) {
             Headline h = headline(n);
             if (h != null) {
                 headlines.add(h);
                 Instant changed = time(n, "updated_at", h.time());
                 newest = newest == null || changed.isAfter(newest) ? changed : newest;
+                oldest = oldest == null || changed.isBefore(oldest) ? changed : oldest;
             }
         }
-        return new Page(headlines, newest, answer.path("next_page_token").asString(""));
+        return new Page(headlines, newest, oldest, answer.path("next_page_token").asString(""));
     }
 
     /** Null without a headline or a time. */
-    static Headline headline(JsonNode n) {
+    public static Headline headline(JsonNode n) {
         String title = PlainText.of(n.path("headline").asString("")).replace('\n', ' ');
         Instant time = time(n, "created_at", null);
         if (title.isEmpty() || time == null) {
@@ -232,7 +218,7 @@ public final class AlpacaNews implements NewsFeed, AutoCloseable {
         n.path("symbols").forEach(s -> symbols.add(s.asString("")));
         // Schwab numbers its headlines too.
         return new Headline("alpaca-" + n.path("id").asString(title), time, title, source.equals("benzinga") ? "Benzinga" : source,
-                !story.isEmpty() ? story : summary.equals(title) ? "" : summary, List.copyOf(symbols), link(n.path("url").asString("")));
+                !story.isEmpty() ? story : summary.equals(title) ? "" : summary, List.copyOf(symbols), Headline.link(n.path("url").asString("")));
     }
 
     private static Instant time(JsonNode n, String field, Instant otherwise) {
@@ -240,15 +226,6 @@ public final class AlpacaNews implements NewsFeed, AutoCloseable {
             return Instant.parse(n.path(field).asString(""));
         } catch (DateTimeParseException e) {
             return otherwise;
-        }
-    }
-
-    /** Null for anything but a web page. */
-    private static URI link(String address) {
-        try {
-            return address.matches("https?://.+") ? URI.create(address) : null;
-        } catch (IllegalArgumentException e) {
-            return null;
         }
     }
 }
