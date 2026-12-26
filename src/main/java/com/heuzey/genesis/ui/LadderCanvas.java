@@ -45,6 +45,8 @@ final class LadderCanvas extends RowCanvas {
     private static final Color AVERAGE = Color.web("#f2cc60");
     /** Faint, so the sizes and prices under it stay readable. */
     private static final Color AVERAGE_ROW = Color.web("#f2cc60", 0.22);
+    private static final Color LEVEL = Color.web(Look.DRAWN);
+    private static final Color LEVEL_ROW = Color.web(Look.DRAWN, 0.22);
     private static final Font TAG = Font.font("System", FontWeight.BOLD, 9);
 
     private static final Color GHOST_BLOCKED = Color.web("#6e7681");
@@ -102,6 +104,7 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /**
+     * @param levels   prices that the user marked on a chart
      * @param position used to mark orders that no longer fit it, or null if unknown
      * @param flash   row to light up, or -1
      * @param ghost   the preview, or null
@@ -110,7 +113,7 @@ final class LadderCanvas extends RowCanvas {
      * @param hover   row under the mouse, or -1
      * @param message shown instead of prices while there are none
      */
-    void draw(LadderGrid grid, Depth depth, Top top, List<Order> orders, Position position, Session session, int hover,
+    void draw(LadderGrid grid, Depth depth, Top top, List<Long> levels, List<Order> orders, Position position, Session session, int hover,
               int flash, Ghost ghost, String dragged, String message) {
         GraphicsContext g = graphics();
         double w = getWidth();
@@ -134,6 +137,7 @@ final class LadderCanvas extends RowCanvas {
             if (held) {
                 average(g, grid, top, position, bidEnd, sellEnd, w);
             }
+            levels(g, grid, levels, bidEnd, priceEnd, sellEnd);
             if (flash >= 0) {
                 g.setFill(FLASH);
                 g.fillRect(0, HEADER + flash * ROW, w, ROW - 1);
@@ -233,6 +237,22 @@ final class LadderCanvas extends RowCanvas {
             boolean above = index < 0;
             text(g, TAG, AVERAGE, TextAlignment.LEFT, above ? "▲AVG" : "▼AVG", tag,
                     HEADER + (above ? 0.5 : grid.rows() - 0.5) * ROW, 29);
+        }
+    }
+
+    /** Highlights the rows of the user's price levels, with a frame that also shows on the market's row and the average cost. */
+    private static void levels(GraphicsContext g, LadderGrid grid, List<Long> levels, double bidEnd, double priceEnd, double to) {
+        // Zoomed out, several can share a row.
+        for (long index : levels.stream().map(price -> grid.indexOf(grid.rowOf(price))).distinct().toList()) {
+            if (index >= 0 && index < grid.rows()) {
+                double y = HEADER + index * ROW;
+                g.setFill(LEVEL_ROW);
+                g.fillRect(0, y, to, ROW - 1);
+                g.setStroke(LEVEL);
+                g.setLineWidth(2);
+                g.strokeRect(bidEnd + 1, y + 1, priceEnd - bidEnd - 2, ROW - 3);
+                g.setLineWidth(1);
+            }
         }
     }
 

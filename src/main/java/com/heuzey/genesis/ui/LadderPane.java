@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -47,6 +48,8 @@ public final class LadderPane extends BorderPane {
     }
 
     private final DepthFeed feed;
+    /** For the price levels, which the user draws on the charts. */
+    private final Drawings drawings;
     private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
     private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::hoursChosen);
     private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
@@ -64,6 +67,8 @@ public final class LadderPane extends BorderPane {
     private MarketState market = new MarketState();
     private long drawnMarket = -1;
     private long drawnOrders = -1;
+    private long drawnDrawings = -1;
+    private List<Long> levels = List.of();
     private Session session;
     /** When the parts around the ladder are due again. */
     private long nextRefresh;
@@ -78,8 +83,9 @@ public final class LadderPane extends BorderPane {
     private long flashUntil;
     private long glowUntil;
 
-    public LadderPane(SymbolContext context, DepthFeed feed, OrderManager orders) {
+    public LadderPane(SymbolContext context, DepthFeed feed, Drawings drawings, OrderManager orders) {
         this.feed = feed;
+        this.drawings = drawings;
         ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
         messageBar = new MessageBar(ticket);
         VBox top = new VBox(titleBar.view());
@@ -170,6 +176,7 @@ public final class LadderPane extends BorderPane {
     /** @param newSymbol null to show nothing */
     private void load(String newSymbol) {
         symbol = newSymbol;
+        drawnDrawings = -1;
         // A fresh mailbox: anything still arriving for the old symbol lands in the old one and is ignored.
         MarketState old = market;
         market = new MarketState();
@@ -433,10 +440,15 @@ public final class LadderPane extends BorderPane {
             flashRow = -1;
             dirty = true;
         }
+        if (drawings.version() != drawnDrawings) {
+            drawnDrawings = drawings.version();
+            levels = symbol == null ? List.of() : drawings.levels(symbol);
+            dirty = true;
+        }
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
             depth.rebuild(market.books(), grid);
             AccountFeed.Snapshot account = orders().account();
-            canvas.draw(grid, depth, top, orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
+            canvas.draw(grid, depth, top, levels, orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
                     ghost(), press instanceof DragPress d ? d.order.id() : null, message());
             if (ordersVersion != drawnOrders) {
                 nextRefresh = 0;

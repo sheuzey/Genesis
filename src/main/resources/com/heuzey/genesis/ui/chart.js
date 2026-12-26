@@ -454,6 +454,20 @@ function find(at) {
     return null;
 }
 
+/** Where a line's ends are while the mouse drags all of it. The part that the mouse holds goes to what it points at. */
+function moved(ends, e, at) {
+    const [place, price] = aim(e, at), [[p1, y1], [p2, y2]] = ends;
+    // Not further to the left than the candles go.
+    const left = Math.min(...ends.map(end => end[0]).filter(p => p >= 0), Infinity);
+    const by = Number.isFinite(left) ? Math.max((p1 === p2 && caught ? place : at.place) - drag.at.place, -left) : 0;
+    if (!caught) {
+        return ends.map(([p, y]) => [p + by, tidy(y + at.price - drag.at.price)]);
+    }
+    // Up or down until the line goes through that point of the candle. A line with both ends on one candle has only its length.
+    const now = p1 === p2 ? drag.at.price : y1 + (y2 - y1) * (place - by - p1) / (p2 - p1);
+    return ends.map(([p, y]) => [p + by, Math.max(0.0001, Number((y + price - now).toFixed(4)))]);
+}
+
 const words = ends => ends.map(([place, price]) => place + ' ' + price.toFixed(4)).join(' ');
 
 function finish() {
@@ -509,9 +523,7 @@ document.addEventListener('mousemove', e => {
         if (drag.part === 'level') {
             s.price = aim(e, at)[1];
         } else if (drag.part === 'both') {
-            // Not further to the left than the candles go.
-            const by = Math.max(at.place - drag.at.place, -Math.min(...was.ends.map(end => end[0]).filter(place => place >= 0), Infinity));
-            s.ends = was.ends.map(([place, price]) => [place + (Number.isFinite(by) ? by : 0), tidy(price + at.price - drag.at.price)]);
+            s.ends = moved(was.ends, e, at);
         } else {
             s.ends[drag.part === 'from' ? 0 : 1] = aim(e, at);
         }

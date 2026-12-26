@@ -17,6 +17,7 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -59,6 +60,11 @@ public final class Drawings {
 
     public Map<Long, Drawing> of(String symbol) {
         return Collections.unmodifiableMap(bySymbol.getOrDefault(symbol, Map.of()));
+    }
+
+    /** The price levels only, without the lines. */
+    public List<Long> levels(String symbol) {
+        return of(symbol).values().stream().filter(d -> d instanceof Level).map(d -> ((Level) d).price()).toList();
     }
 
     public void add(String symbol, Drawing d) {

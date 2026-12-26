@@ -27,6 +27,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - Row steps from $0.01 to $5.00
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
 - Your average price highlighted in yellow, and your profit or loss at every price
+- The price levels you mark on the charts highlighted in purple
 - A preview of each order before you send it, with the profit or loss if it fills
 
 **Orders** (simulated, or real after clicking **Go live**)
@@ -44,7 +45,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
 - Your average price and open orders as lines
-- **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and they are there again at the next launch.
+- **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch.
 - Daily charts go back as far as Schwab has prices, for older companies to the 1980s. The others load older candles as you scroll to the left, back to 2016. **Latest** returns to the newest candle.
 - Prices come from Schwab, and for the older minute candles from Alpaca, whose free plan is enough. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
 

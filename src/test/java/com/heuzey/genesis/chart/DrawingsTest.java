@@ -73,6 +73,16 @@ class DrawingsTest {
     }
 
     @Test
+    void theLadderGetsThePriceLevelsOnly() {
+        Drawings drawings = new Drawings(file, "real");
+        drawings.add("AAPL", LEVEL);
+        drawings.add("AAPL", LINE);
+        drawings.add("AAPL", new Level(1_900_000));
+        assertEquals(List.of(1_875_000L, 1_900_000L), drawings.levels("AAPL"));
+        assertEquals(List.of(), drawings.levels("MSFT"));
+    }
+
+    @Test
     void aDamagedFileIsKeptAside() throws Exception {
         Files.createDirectories(file.getParent());
         Files.writeString(file, "{\"real\": {\"AAPL\": [{\"lev");

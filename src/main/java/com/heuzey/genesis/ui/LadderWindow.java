@@ -65,7 +65,7 @@ final class LadderWindow {
         this.stage = stage;
         bounds = place;
         OrderManager simulated = services.orders().manager();
-        ladder = new LadderPane(context, services.depth(), simulated);
+        ladder = new LadderPane(context, services.depth(), services.drawings(), simulated);
         tape = new TapePane(context, services.trades());
         tape.alsoShow(ladder::timings);
         TextField symbol = new TextField();
