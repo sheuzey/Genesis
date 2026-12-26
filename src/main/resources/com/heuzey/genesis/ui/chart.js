@@ -1,10 +1,12 @@
 // Draws what ChartPane sends. A row is [time, open, high, low, close, volume, ...the numbers of each study], with null
 // where there is none. Times are New York time written as if it were UTC, because the library only shows UTC.
+// The app has more rows than it sends: this page tells it what the user looks at, and gets the rows around that.
 'use strict';
 
 const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
+const DRAWN = '#bc8cff';
 const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5;
 /** How many rows the live series begin with. */
 const LIVE = 60;
@@ -24,18 +26,62 @@ let marks = [];
 let lines = [];
 /** The view to go back to after a new setup, or null. */
 let back = null;
+/** True while the app has newer rows than these. */
+let cut = false;
+/** The timer that will tell the app about a new view, or null. */
+let telling = null;
 /** The MACD's part of the height, as the app knows it. */
 let lower = 0;
+/** What the user drew: an id with a price, or with two ends, each a place among the rows and a price. */
+let drawn = [];
+/** What the next clicks draw, level or line, or null. */
+let tool = null;
+/** The shape that is being drawn, or null. */
+let draft = null;
+/** What the mouse is dragging: the shape, which part of it, and where that began. Or null. */
+let drag = null;
+/** The shape under the mouse, or null, and where the mouse came to it. */
+let near = null;
+let touched = {x: 0, y: 0};
+
+/** The point of a candle that the mouse has caught, with its name, or null. */
+let caught = null;
+/** The points that can be caught, and how close the mouse must be, in pixels. */
+const POINTS = [[HIGH, 'High'], [LOW, 'Low'], [CLOSE, 'Close'], [OPEN, 'Open']];
+const CATCH = 9;
 
 const get = id => document.getElementById(id);
 const has = kind => studies.some(s => s.kind === kind);
+
+/** What the user looks at: the row in the middle, and how far the view goes. Null if there is nothing to see. */
+function look() {
+    const range = chart && rows.length ? chart.timeScale().getVisibleLogicalRange() : null;
+    if (!range) {
+        return null;
+    }
+    const middle = Math.min(rows.length - 1, Math.max(0, Math.round((range.from + range.to) / 2)));
+    return {middle, time: rows[middle][TIME], from: range.from, to: range.to, length: rows.length, newest: !cut && range.to >= rows.length - 1};
+}
+
+/** Tells the app, but not for every step of a drag. */
+function tell() {
+    if (telling === null) {
+        telling = setTimeout(() => {
+            telling = null;
+            const view = look();
+            if (view) {
+                alert('view ' + view.middle + ' ' + Math.ceil(view.to - view.from));
+            }
+        }, 80);
+    }
+}
 
 /**
  * Starts over with these studies. The rows must follow, because their columns belong to the studies.
  * The last number is the part of the height that the MACD gets.
  */
 function setup(chosen, macdShare) {
-    const range = chart && rows.length ? chart.timeScale().getVisibleLogicalRange() : null;
+    back = look() || back;
     if (chart) {
         chart.remove();
     }
@@ -106,18 +152,32 @@ function setup(chosen, macdShare) {
         legend();
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-        get('latest').style.display = rows.length > 0 && chart.timeScale().scrollPosition() < -1 ? 'block' : 'none';
+        get('latest').style.display = rows.length > 0 && (cut || chart.timeScale().scrollPosition() < -1) ? 'block' : 'none';
+        if (cut) {
+            legend();
+        }
+        pointAt(near);
+        tell();
     });
     mark(marks);
-    back = range;
+    tags = [];
+    candles.attachPrimitive(sketch);
 }
 
 const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd.column] - row[macd.column + 1];
 
 /** Replaces all rows. Jumping goes to the newest ones, and otherwise the view stays where it is. */
-function show(all, isIntraday, decimals, jump) {
+function show(all, isIntraday, decimals, jump, hasNewer) {
+    const view = back || look();
+    const under = pointed === null ? null : rows[pointed][TIME];
     rows = all;
+    cut = hasNewer;
+    caught = null;
     places = new Map(rows.map((r, i) => [r[TIME], i]));
+    pointed = under !== null && places.has(under) ? places.get(under) : null;
+    if (draft && draft.ends && view && places.has(view.time)) {
+        draft.ends.forEach(end => end[0] += places.get(view.time) - view.middle);
+    }
     digits = decimals;
     const format = precision => ({priceFormat: {type: 'price', precision, minMove: 1 / 10 ** precision}});
     parts.filter(p => !p.whole).forEach(p => [p.old, p.live].forEach(s => s.applyOptions(format(p.pane === 0 ? digits : digits + 1))));
@@ -129,13 +189,19 @@ function show(all, isIntraday, decimals, jump) {
         p.old.setData(values.slice(0, split + (p.joined && split > 0 ? 1 : 0)));
         p.live.setData(values.slice(split));
     }
+    // The last of these rows does not have the latest price.
+    candles.applyOptions({lastValueVisible: !cut, priceLineVisible: !cut});
     if (jump) {
         chart.panes().forEach((pane, i) => chart.priceScale('right', i).applyOptions({autoScale: true}));
         chart.timeScale().setVisibleLogicalRange({from: rows.length - get('chart').clientWidth / 6, to: rows.length + 5});
-    } else if (back) {
-        chart.timeScale().setVisibleLogicalRange(back);
+    } else if (view && (view.newest && !cut || places.has(view.time))) {
+        // Next to the newest candle the view follows it. Elsewhere it stays with the candle in the middle.
+        const by = view.newest && !cut ? rows.length - view.length : places.get(view.time) - view.middle;
+        chart.timeScale().setVisibleLogicalRange({from: view.from + by, to: view.to + by});
     }
     back = null;
+    refresh();
+    tell();
     legend();
 }
 
@@ -151,6 +217,7 @@ function update(changed) {
         rows[i] = row;
         parts.forEach(p => p.live.update(p.value(row, i), !newest));
     }
+    pointAt(near);
     legend();
 }
 
@@ -162,7 +229,370 @@ function mark(prices) {
         candles.createPriceLine({price, color, title, lineWidth: 1, lineStyle: L.LineStyle.Dashed, axisLabelVisible: true}));
 }
 
-// The numbers at the top left: of the candle under the mouse, or else the newest one.
+// What the user drew. The app keeps it, so each change goes there, and comes back with all shapes.
+
+/** The price of each level on the scale. */
+let tags = [];
+
+/** Draws all shapes in front of the candles. */
+const sketch = {
+    attached(to) {
+        this.redraw = to.requestUpdate;
+    },
+    detached() {
+        this.redraw = null;
+    },
+    paneViews: () => [{zOrder: () => 'top', renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context}) => {
+        for (const s of visible()) {
+            paint(context, s);
+        }
+        if (caught && rows.length) {
+            paintCaught(context);
+        }
+    })})}],
+};
+
+function refresh() {
+    // The library keeps these clear of the latest price and the orders, which it does not do for labels of our own.
+    const levels = visible().filter(s => !s.ends);
+    while (tags.length > levels.length) {
+        candles.removePriceLine(tags.pop());
+    }
+    levels.forEach(({price}, i) => {
+        if (i === tags.length) {
+            tags.push(candles.createPriceLine({price, color: DRAWN, axisLabelTextColor: '#0d1117', lineVisible: false, axisLabelVisible: true, title: ''}));
+        } else {
+            tags[i].applyOptions({price});
+        }
+    });
+    if (sketch.redraw) {
+        sketch.redraw();
+    }
+}
+
+const visible = () => rows.length === 0 ? [] : draft ? [...drawn, draft] : drawn;
+/** The library only knows whole places. */
+const across = place => {
+    const whole = Math.floor(place), x = chart.timeScale().logicalToCoordinate(whole);
+    return x + (place - whole) * (chart.timeScale().logicalToCoordinate(whole + 1) - x);
+};
+const spot = ([place, price]) => [across(place), candles.priceToCoordinate(price)];
+
+/**
+ * The part of a shape that is in view, from one edge of the chart to another, or null. A level and a line go on to both
+ * sides without end. Only a line whose ends are on the same candle has no direction to go on in.
+ */
+function reach(s) {
+    const width = chart.timeScale().width(), height = chart.panes()[0].getHeight();
+    if (!s.ends) {
+        const y = candles.priceToCoordinate(s.price);
+        return y === null || y < 0 || y > height ? null : [[0, y], [width, y]];
+    }
+    const [[x1, y1], [x2, y2]] = s.ends.map(spot);
+    if (y1 === null || y2 === null) {
+        return null;
+    }
+    const dx = x2 - x1, dy = y2 - y1, endless = Math.abs(dx) > 1e-6;
+    // Counted from the first end, which is at 0, with the other one at 1.
+    let from = endless ? -Infinity : 0, to = endless ? Infinity : 1;
+    for (const [at, step, most] of [[x1, dx, width], [y1, dy, height]]) {
+        if (Math.abs(step) <= 1e-6) {
+            if (at < 0 || at > most) {
+                return null;
+            }
+            continue;
+        }
+        const [a, b] = [-at / step, (most - at) / step];
+        from = Math.max(from, Math.min(a, b));
+        to = Math.min(to, Math.max(a, b));
+    }
+    return from >= to ? null : [[x1 + from * dx, y1 + from * dy], [x1 + to * dx, y1 + to * dy]];
+}
+
+/** The point of a shape in view that is nearest to another point, and how far that is. */
+function nearest([[x1, y1], [x2, y2]], {x, y}) {
+    const length = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+    const along = length === 0 ? 0 : Math.min(1, Math.max(0, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / length));
+    const at = {x: x1 + along * (x2 - x1), y: y1 + along * (y2 - y1)};
+    return {...at, far: Math.hypot(x - at.x, y - at.y)};
+}
+
+function paint(context, s) {
+    const span = reach(s);
+    if (!span) {
+        return;
+    }
+    const active = s === near || s === draft || drag && s === drag.shape;
+    context.strokeStyle = DRAWN;
+    context.lineWidth = active ? 2.5 : 1.5;
+    context.beginPath();
+    context.moveTo(...span[0]);
+    context.lineTo(...span[1]);
+    context.stroke();
+    if (active && s.ends) {
+        context.fillStyle = '#0d1117';
+        for (const [x, y] of s.ends.map(spot)) {
+            context.beginPath();
+            context.arc(x, y, 4, 0, 2 * Math.PI);
+            context.fill();
+            context.stroke();
+        }
+    }
+}
+
+function paintCaught(context) {
+    const [x, y] = spot(caught.end), text = caught.name + ' ' + caught.end[1].toFixed(digits);
+    context.fillStyle = '#ffffff';
+    context.strokeStyle = DRAWN;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(x, y, 4.5, 0, 2 * Math.PI);
+    context.fill();
+    context.stroke();
+    context.font = '11px -apple-system, sans-serif';
+    const wide = context.measureText(text).width + 10;
+    const left = x + 10 + wide > chart.timeScale().width() ? x - 10 - wide : x + 10, top = y < 28 ? y + 8 : y - 26;
+    context.fillStyle = '#21262d';
+    context.fillRect(left, top, wide, 18);
+    context.fillStyle = '#e6edf3';
+    context.textBaseline = 'middle';
+    context.fillText(text, left + 5, top + 9);
+}
+
+/** From the app: replaces all shapes. */
+function shapes(all) {
+    // The one that the mouse holds stays as the mouse has it.
+    drawn = all.map(s => drag && s.id === drag.shape.id ? drag.shape : s);
+    pointAt(near && drawn.find(s => s.id === near.id) || null);
+    refresh();
+}
+
+/** From the app: which tool to use. */
+function draw(kind) {
+    tool = kind;
+    draft = null;
+    caught = null;
+    pointAt(null);
+    get('chart').classList.toggle('drawing', tool !== null);
+    refresh();
+}
+
+/** Marks this shape, and shows the button that removes it next to where the mouse came to it. */
+function pointAt(s, mouseAt) {
+    near = s;
+    touched = mouseAt || touched;
+    const span = s && !drag && rows.length ? reach(s) : null;
+    const button = get('remove');
+    button.style.display = span ? 'block' : 'none';
+    if (span) {
+        const [[x1, y1], [x2, y2]] = span, at = nearest(span, touched);
+        // Beside the line and not on it, where the user takes hold of it to move it. Above it if there is room.
+        const length = Math.hypot(x2 - x1, y2 - y1) || 1, side = x2 >= x1 ? 1 : -1;
+        const right = (y2 - y1) / length * side, up = (x2 - x1) / length * side;
+        const place = by => [at.x + by * right, at.y - by * up];
+        const fits = ([x, y]) => x > 8 && y > 8 && x < chart.timeScale().width() - 8;
+        const [x, y] = fits(place(18)) ? place(18) : place(-18);
+        button.style.left = x - 8 + 'px';
+        button.style.top = y - 8 + 'px';
+    }
+}
+
+/** Where the mouse is, or null outside the candles: the place of the candle, the price, and the point in the chart. */
+function mouse(e, anywhere) {
+    const box = get('chart').getBoundingClientRect();
+    const width = chart.timeScale().width(), height = chart.panes()[0].getHeight();
+    let x = e.clientX - box.left, y = e.clientY - box.top;
+    if (!anywhere && (x < 0 || y < 0 || x > width || y > height) || rows.length === 0) {
+        return null;
+    }
+    x = Math.min(width, Math.max(0, x));
+    y = Math.min(height - 1, Math.max(0, y));
+    return {place: Math.max(0, Math.round(chart.timeScale().coordinateToLogical(x))), price: candles.coordinateToPrice(y), x, y};
+}
+
+// To a whole cent, or a hundredth of one below a dollar, like the ladder.
+const tidy = price => Math.max(0.0001, Number(price.toFixed(price < 1 ? 4 : 2)));
+
+/**
+ * What the mouse points at, as a place and a price. Close to the open, high, low or close of a candle it is exactly that,
+ * unless the user holds Option.
+ */
+function aim(e, at) {
+    caught = null;
+    if (!e.altKey) {
+        const scale = chart.timeScale(), half = scale.options().barSpacing / 2;
+        const middle = scale.coordinateToLogical(at.x), around = Math.ceil(CATCH / half / 2);
+        let best = CATCH;
+        for (let i = Math.max(0, middle - around); i <= Math.min(rows.length - 1, middle + around); i++) {
+            // Anywhere in the candle's own column counts as right above or below its points.
+            const aside = Math.max(0, Math.abs(at.x - scale.logicalToCoordinate(i)) - half);
+            for (const [column, name] of POINTS) {
+                const far = Math.hypot(aside, at.y - candles.priceToCoordinate(rows[i][column]));
+                if (far < best) {
+                    best = far;
+                    // Not to a whole cent: older prices can have more digits, after a split for example.
+                    caught = {end: [i, rows[i][column]], name};
+                }
+            }
+        }
+    }
+    return caught ? [...caught.end] : [at.place, tidy(at.price)];
+}
+
+/** The shape at this point and which part of it: from, to, both or level. Or null. */
+function find(at) {
+    for (const s of [...drawn].reverse()) {
+        const [from, to] = (s.ends || []).map(spot).map(([x, y]) => y !== null && Math.hypot(at.x - x, at.y - y) < 8);
+        if (from || to) {
+            return {shape: s, part: from ? 'from' : 'to'};
+        }
+        const span = reach(s);
+        if (span && nearest(span, at).far < 5) {
+            return {shape: s, part: s.ends ? 'both' : 'level'};
+        }
+    }
+    return null;
+}
+
+const words = ends => ends.map(([place, price]) => place + ' ' + price.toFixed(4)).join(' ');
+
+function finish() {
+    const done = draft;
+    draw(null);
+    alert('drawn');
+    alert('drawing add ' + (done.ends ? words(done.ends) : done.price.toFixed(4)));
+}
+
+/** Keeps the library from scrolling while the mouse draws or drags a shape. */
+const hold = e => {
+    e.preventDefault();
+    e.stopPropagation();
+};
+
+document.addEventListener('mousedown', e => {
+    const at = chart && e.target !== get('remove') ? mouse(e) : null;
+    if (!at || e.button !== 0) {
+        if (tool && e.button === 2) {
+            draw(null);
+            alert('drawn');
+        }
+        return;
+    }
+    if (tool) {
+        hold(e);
+        if (tool === 'level') {
+            draft = {price: aim(e, at)[1]};
+        } else if (!draft) {
+            draft = {ends: [aim(e, at), aim(e, at)], began: at};
+        }
+        refresh();
+        return;
+    }
+    const found = find(at);
+    if (found) {
+        hold(e);
+        drag = {...found, at, before: JSON.stringify(found.shape)};
+        pointAt(found.shape, at);
+    }
+}, true);
+
+document.addEventListener('mousemove', e => {
+    if (!chart || e.target === get('remove')) {
+        return;
+    }
+    const at = mouse(e, drag || draft);
+    if (rows.length === 0) {
+        return;
+    }
+    if (drag) {
+        const s = drag.shape, was = JSON.parse(drag.before);
+        if (drag.part === 'level') {
+            s.price = aim(e, at)[1];
+        } else if (drag.part === 'both') {
+            // Not further to the left than the candles go.
+            const by = Math.max(at.place - drag.at.place, -Math.min(...was.ends.map(end => end[0]).filter(place => place >= 0), Infinity));
+            s.ends = was.ends.map(([place, price]) => [place + (Number.isFinite(by) ? by : 0), tidy(price + at.price - drag.at.price)]);
+        } else {
+            s.ends[drag.part === 'from' ? 0 : 1] = aim(e, at);
+        }
+        refresh();
+    } else if (tool === 'level') {
+        caught = null;
+        draft = at && {price: aim(e, at)[1]};
+        refresh();
+    } else if (draft) {
+        draft.ends[1] = aim(e, at);
+        refresh();
+    } else if (tool) {
+        // Shows where the line would begin.
+        caught = null;
+        if (at) {
+            aim(e, at);
+        }
+        refresh();
+    } else if (e.buttons === 0) {
+        const found = at && find(at);
+        const box = get('remove').getBoundingClientRect();
+        const away = Math.hypot(e.clientX - box.left - 8, e.clientY - box.top - 8);
+        if (!found && near && away < 22) {
+            // On the way to the button.
+            return;
+        }
+        // The button comes along when the mouse follows a line.
+        if ((found ? found.shape : null) !== near || found && away > 45) {
+            pointAt(found ? found.shape : null, at);
+            refresh();
+        }
+        get('chart').classList.toggle('grab', !!found);
+    }
+}, true);
+
+document.addEventListener('mouseup', e => {
+    if (drag) {
+        const {shape, part, before} = drag;
+        drag = null;
+        caught = null;
+        if (JSON.stringify(shape) !== before) {
+            const end = shape.ends && shape.ends[part === 'from' ? 0 : 1];
+            alert('drawing ' + part + ' ' + shape.id + ' ' + (part === 'level' ? shape.price.toFixed(4) : words(part === 'both' ? shape.ends : [end])));
+        }
+        pointAt(shape, mouse(e, true));
+        refresh();
+    } else if (draft && tool === 'level') {
+        finish();
+    } else if (draft && draft.began) {
+        const at = mouse(e, true);
+        // Both ways work: a click for each end, or one drag from end to end.
+        if (at && Math.hypot(at.x - draft.began.x, at.y - draft.began.y) > 5) {
+            draft.ends[1] = aim(e, at);
+            finish();
+        }
+    }
+}, true);
+
+get('chart').addEventListener('mouseleave', e => {
+    if (e.relatedTarget !== get('remove') && !drag) {
+        pointAt(null);
+        caught = null;
+        if (tool === 'level') {
+            draft = null;
+        }
+        refresh();
+    }
+});
+
+get('remove').addEventListener('click', () => {
+    const gone = near;
+    pointAt(null);
+    drawn = drawn.filter(s => s !== gone);
+    refresh();
+    if (gone) {
+        alert('drawing remove ' + gone.id);
+    }
+});
+
+// The numbers at the top left: of the candle under the mouse, or else the newest one, or the last in view where these
+// rows do not reach the newest one.
 
 const text = (value, decimals) => value === null ? '–' : value.toFixed(decimals);
 const plain = (name, value) => `<span>${name} <b>${value}</b></span>`;
@@ -170,7 +600,8 @@ const entry = (color, name, value) => `<span><i style="background:${color}"></i>
 const short = v => v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : String(v);
 
 function legend() {
-    const r = rows[pointed === null ? rows.length - 1 : pointed];
+    const last = cut ? Math.min(rows.length - 1, Math.max(0, Math.floor(chart.timeScale().getVisibleLogicalRange()?.to ?? 0))) : rows.length - 1;
+    const r = rows[pointed === null ? last : pointed];
     // In a small chart only the studies, or the text would cover the candles.
     const small = get('chart').clientWidth < 420 || get('chart').clientHeight < 240;
     get('prices').innerHTML = !r ? '' : (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
@@ -185,7 +616,7 @@ function legend() {
     }
 }
 
-get('latest').addEventListener('click', () => chart.timeScale().scrollToRealTime());
+get('latest').addEventListener('click', () => cut ? alert('latest') : chart.timeScale().scrollToRealTime());
 new ResizeObserver(() => chart && legend()).observe(get('chart'));
 
 // The user can drag the line above the MACD. The app keeps where it ends up.

@@ -11,6 +11,7 @@ import com.heuzey.genesis.feed.NewsList;
 import javafx.geometry.Insets;
 import javafx.scene.Cursor;
 import javafx.scene.control.Button;
+import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
@@ -22,6 +23,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
+import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -35,6 +37,7 @@ final class NewsPane extends DockedPane {
     private static final long DRAW_EVERY = 250_000_000L;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.US);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("MMM d", Locale.US);
+    private static final DateTimeFormatter YEAR = DateTimeFormatter.ofPattern("yyyy", Locale.US);
     private static final double TIME_WIDTH = 46;
 
     /** One headline with its time and source. */
@@ -60,7 +63,7 @@ final class NewsPane extends DockedPane {
             setPrefWidth(0);
             setPadding(new Insets(7, 10, 7, 12));
             setOnMouseClicked(e -> {
-                if (e.getButton() == MouseButton.PRIMARY && !isEmpty() && !getItem().story().isEmpty()) {
+                if (e.getButton() == MouseButton.PRIMARY && !isEmpty() && getItem().hasMore()) {
                     open(getItem());
                 }
             });
@@ -77,8 +80,8 @@ final class NewsPane extends DockedPane {
         @Override
         protected void updateItem(Headline h, boolean empty) {
             super.updateItem(h, empty);
-            boolean story = !empty && !h.story().isEmpty();
-            setCursor(story ? Cursor.HAND : Cursor.DEFAULT);
+            boolean opens = !empty && h.hasMore();
+            setCursor(opens ? Cursor.HAND : Cursor.DEFAULT);
             // Stripes and the selection of a normal list would only distract here.
             setStyle("-fx-background-color: transparent;" + (empty ? "" : "-fx-border-color: transparent transparent " + Look.LINE + " transparent;"));
             setGraphic(empty ? null : line);
@@ -86,8 +89,9 @@ final class NewsPane extends DockedPane {
                 boolean today = isToday(h.time());
                 time.setText(at(h.time(), today ? TIME : DAY));
                 title.setText(h.title());
-                source.setText((today ? "" : at(h.time(), TIME) + "  ") + h.source());
-                more.setVisible(story);
+                source.setText((today ? "" : (isThisYear(h.time()) ? "" : at(h.time(), YEAR) + "  ") + at(h.time(), TIME) + "  ") + h.source());
+                more.setVisible(opens);
+                nearEnd |= getIndex() >= getListView().getItems().size() - 10;
             }
         }
     }
@@ -99,6 +103,7 @@ final class NewsPane extends DockedPane {
     private final Label storyTitle = new Label();
     private final Label storySource = new Label();
     private final TextArea storyText = new TextArea();
+    private final Hyperlink page = new Hyperlink("Open in browser");
     private final VBox story;
 
     private String symbol;
@@ -108,8 +113,10 @@ final class NewsPane extends DockedPane {
     /** Headlines from before today show their day. */
     private LocalDate day;
     private long nextDraw;
+    /** Whether the user has come close to the oldest headline. */
+    private boolean nearEnd;
 
-    NewsPane(NewsFeed feed, Consumer<DockedPane> expand, Consumer<DockedPane> close) {
+    NewsPane(NewsFeed feed, Consumer<DockedPane> expand, Consumer<DockedPane> close, Consumer<URI> browser) {
         super("the news", expand, close);
         this.feed = feed;
         Label name = new Label("News");
@@ -141,7 +148,15 @@ final class NewsPane extends DockedPane {
         VBox.setVgrow(storyText, Priority.ALWAYS);
         // It keeps a gap around its text, which would otherwise start further right than the title.
         VBox.setMargin(storyText, new Insets(0, -12, 0, -12));
-        story = new VBox(8, back, storyTitle, storySource, storyText);
+        page.setFocusTraversable(false);
+        page.setPadding(Insets.EMPTY);
+        page.setMinHeight(Region.USE_PREF_SIZE);
+        page.managedProperty().bind(page.visibleProperty());
+        page.setOnAction(e -> {
+            page.setVisited(false);
+            browser.accept((URI) page.getUserData());
+        });
+        story = new VBox(8, back, storyTitle, storySource, page, storyText);
         story.setPadding(new Insets(4, 12, 8, 12));
         // The story is above the list, and hides it.
         story.setStyle("-fx-background-color: " + Look.BACKGROUND + ";");
@@ -183,7 +198,9 @@ final class NewsPane extends DockedPane {
 
     private void open(Headline h) {
         storyTitle.setText(h.title());
-        storySource.setText((isToday(h.time()) ? "" : at(h.time(), DAY) + " ") + at(h.time(), TIME) + " ET   " + h.source() + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
+        storySource.setText((isToday(h.time()) ? "" : at(h.time(), DAY) + (isThisYear(h.time()) ? " " : ", " + at(h.time(), YEAR) + " ")) + at(h.time(), TIME) + " ET   " + h.source() + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
+        page.setUserData(h.link());
+        page.setVisible(h.link() != null);
         storyText.setText(h.story());
         storyText.setScrollTop(0);
         story.setVisible(true);
@@ -201,6 +218,10 @@ final class NewsPane extends DockedPane {
             return;
         }
         nextDraw = now + DRAW_EVERY;
+        if (nearEnd && news != null) {
+            feed.more(symbol);
+        }
+        nearEnd = false;
         // Read the version first: a headline that lands during this is then drawn the next time.
         long version = news == null ? 0 : news.version();
         LocalDate today = LocalDate.now(FeedInfo.MARKET);
@@ -229,11 +250,15 @@ final class NewsPane extends DockedPane {
         boolean empty = list.getItems().isEmpty();
         message.setText(text);
         message.setVisible(empty);
-        status.setText(empty || live ? "" : state != null && state.status() == FeedEvent.Status.FAILED ? "stopped: " + state.detail() : "reconnecting");
+        status.setText(empty || live ? "" : state != null && state.status() == FeedEvent.Status.FAILED ? "some are missing: " + state.detail() : "reconnecting");
     }
 
     private static boolean isToday(Instant t) {
         return t.atZone(FeedInfo.MARKET).toLocalDate().equals(LocalDate.now(FeedInfo.MARKET));
+    }
+
+    private static boolean isThisYear(Instant t) {
+        return t.atZone(FeedInfo.MARKET).getYear() == LocalDate.now(FeedInfo.MARKET).getYear();
     }
 
     /** New York time, like the tape. */

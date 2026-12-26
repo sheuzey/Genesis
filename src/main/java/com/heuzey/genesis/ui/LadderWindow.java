@@ -114,7 +114,7 @@ final class LadderWindow {
         views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
         divider = place.divider();
         all.getItems().add(views);
-        charts = new ChartArea(services.depth(), services.history(), services.news(), ladder::orders, services.browser(), this::cover, this::withoutCharts);
+        charts = new ChartArea(services, ladder::orders, this::cover, this::withoutCharts);
         ladder.onHint(() -> charts.expand(-1));
         ladder.restore(place.settings().step(), place.settings().quantity());
         tape.restore(place.settings().minimumSize(), place.settings().columns());

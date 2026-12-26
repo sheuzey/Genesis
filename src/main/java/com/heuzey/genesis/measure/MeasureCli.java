@@ -1,5 +1,8 @@
 package com.heuzey.genesis.measure;
 
+import com.heuzey.genesis.alpaca.AlpacaNews;
+import com.heuzey.genesis.alpaca.AlpacaPrices;
+import com.heuzey.genesis.alpaca.AlpacaRest;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
@@ -34,6 +37,7 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -61,7 +65,7 @@ public final class MeasureCli {
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
                 --alpaca FEED  iex (default), sip or test
-              news SYMBOL      List what Schwab's news feed sends for one symbol
+              news SYMBOL      List what Alpaca's archive and Schwab's news feed send for one symbol
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
@@ -75,20 +79,22 @@ public final class MeasureCli {
     private final SchwabAuth auth;
     private final SchwabRest rest;
     private final URI alpaca;
+    private final AlpacaRest archive;
     private final Path root;
     private final URI api;
 
-    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, Path root) {
+    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, URI alpacaData, Path root) {
         this.secrets = secrets;
         this.api = schwabApi;
         this.auth = new SchwabAuth(http, schwabApi, secrets, Clock.systemUTC());
         this.rest = new SchwabRest(http, schwabApi, auth);
         this.alpaca = alpaca;
+        this.archive = new AlpacaRest(http, alpacaData, secrets);
         this.root = root;
     }
 
     public static void main(String[] args) {
-        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, Path.of(""));
+        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE, Path.of(""));
         int exit;
         try {
             exit = cli.dispatch(args);
@@ -176,17 +182,28 @@ public final class MeasureCli {
         readHours(rest.equityHours(), hours);
         System.out.println("Session times: " + (hours.sessionHours.isEmpty() ? "none returned, market may be closed today"
                 : String.join("; ", hours.sessionHours)));
-        long latest = 0;
-        for (JsonNode day : rest.dailyPrices("SPY", "month", 1).path("candles")) {
-            latest = Math.max(latest, day.path("datetime").asLong());
-        }
-        System.out.println("Daily prices: " + (latest == 0 ? "MISSING"
-                : "OK, latest day " + Instant.ofEpochMilli(latest).atZone(FeedInfo.MARKET).toLocalDate()));
-        List<Bar> minutes = new SchwabPrices(rest).minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
+        SchwabPrices prices = new SchwabPrices(rest, new AlpacaPrices(archive));
+        List<Bar> days = prices.days("SPY");
+        System.out.println("Daily prices: " + (days.isEmpty() ? "MISSING" : "OK, " + days.size() + " days from " + day(days.getFirst()) + " to " + day(days.getLast())));
+        List<Bar> minutes = prices.minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
         System.out.println("One-minute prices: " + (minutes.isEmpty() ? "MISSING"
                 : "OK, newest from " + local(Instant.ofEpochSecond(minutes.getLast().time())) + ", now " + local(Instant.now())));
         System.out.println("Alpaca keys: " + (secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
                 ? "stored (tested when you run a measurement)" : "MISSING"));
+        try {
+            // Where it begins, and whether the candles before the ones from Schwab are there.
+            for (Instant before : List.of(Instant.now().minus(Duration.ofDays(5)), Instant.parse("2016-02-01T00:00:00Z"))) {
+                List<Bar> older = prices.older().older("SPY", 1, before);
+                System.out.println("Older one-minute prices: " + (older.isEmpty() ? "MISSING before " + before
+                        : "OK, " + older.size() + " from " + day(older.getFirst()) + " to " + day(older.getLast())));
+            }
+        } catch (IOException e) {
+            System.out.println("Older one-minute prices: " + e.getMessage());
+        }
+    }
+
+    private static LocalDate day(Bar bar) {
+        return Instant.ofEpochSecond(bar.time()).atZone(FeedInfo.MARKET).toLocalDate();
     }
 
     /** Uses only Schwab's preview call, which checks an order without placing it. */
@@ -213,11 +230,16 @@ public final class MeasureCli {
         }
     }
 
-    /** Schwab's docs do not have its news feed, so this shows whether it works and what is in it. */
+    /** What both sources have. Schwab's docs do not mention its news feed, so this shows whether it works and what is in it. */
     void news(String[] args, Duration wait) throws Exception {
         String symbol = args.length == 2 ? args[1].toUpperCase(Locale.ROOT) : "";
         if (!symbol.matches(SYMBOL)) {
             throw new IllegalArgumentException("Check the options.\n" + USAGE);
+        }
+        try (AlpacaNews articles = new AlpacaNews(archive)) {
+            System.out.println(NewsReport.of("Alpaca's newest page for " + symbol, articles.newest(symbol).headlines()));
+        } catch (IOException e) {
+            System.out.println("No news from Alpaca: " + e.getMessage() + "\n");
         }
         // Genesis asks for a second symbol with another command, so that is tried as well.
         String second = symbol.equals("AAPL") ? "MSFT" : "AAPL";
@@ -252,7 +274,7 @@ public final class MeasureCli {
         for (String s : List.of(symbol, second)) {
             List<JsonNode> all = received.getOrDefault(s, List.of());
             all.forEach(c -> raw.add(c.toString()));
-            System.out.println("\n" + NewsReport.of(s, all));
+            System.out.println("\n" + NewsReport.ofMessages("Schwab's feed for " + s, all));
         }
         Files.write(capture, raw);
         System.out.println("Raw messages: " + capture);

@@ -9,9 +9,6 @@ import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.AccountFeed;
-import com.heuzey.genesis.feed.DepthFeed;
-import com.heuzey.genesis.feed.NewsFeed;
-import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.OrderManager;
@@ -28,7 +25,6 @@ import javafx.scene.layout.StackPane;
 import tools.jackson.databind.node.ArrayNode;
 
 import java.math.BigDecimal;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -61,11 +57,8 @@ final class ChartArea extends StackPane {
     private record Drop(DockedPane beside, Side side, Bounds place) {
     }
 
-    private final DepthFeed feed;
-    private final PriceHistory history;
-    private final NewsFeed newsFeed;
+    private final LadderWindows.Services services;
     private final Supplier<OrderManager> orders;
-    private final Consumer<URI> browser;
     private final Consumer<DockedPane> onExpand;
     private final Runnable onEmpty;
     private final Region highlight = new Region();
@@ -101,13 +94,9 @@ final class ChartArea extends StackPane {
      * @param onExpand shows this view in front of everything, or null for none
      * @param onEmpty  runs when the last view was closed
      */
-    ChartArea(DepthFeed feed, PriceHistory history, NewsFeed newsFeed, Supplier<OrderManager> orders, Consumer<URI> browser,
-              Consumer<DockedPane> onExpand, Runnable onEmpty) {
-        this.feed = feed;
-        this.history = history;
-        this.newsFeed = newsFeed;
+    ChartArea(LadderWindows.Services services, Supplier<OrderManager> orders, Consumer<DockedPane> onExpand, Runnable onEmpty) {
+        this.services = services;
         this.orders = orders;
-        this.browser = browser;
         this.onExpand = onExpand;
         this.onEmpty = onEmpty;
         setMinWidth(MIN_WIDTH);
@@ -170,11 +159,11 @@ final class ChartArea extends StackPane {
     }
 
     private ChartPane chart(ChartSetup setup) {
-        return movable(new ChartPane(setup, this::toggle, this::remove, browser));
+        return movable(new ChartPane(setup, services.drawings(), this::toggle, this::remove, services.browser()));
     }
 
     private NewsPane news() {
-        return movable(new NewsPane(newsFeed, this::toggle, this::remove));
+        return movable(new NewsPane(services.news(), this::toggle, this::remove, services.browser()));
     }
 
     private <P extends DockedPane> P movable(P p) {
@@ -389,11 +378,11 @@ final class ChartArea extends StackPane {
         Candles old = candles;
         candles = null;
         if (symbol != null && !charts.isEmpty()) {
-            candles = new Candles(symbol, history);
-            feed.subscribe(symbol, candles);
+            candles = new Candles(symbol, services.history());
+            services.depth().subscribe(symbol, candles);
         }
         if (old != null) {
-            feed.unsubscribe(old);
+            services.depth().unsubscribe(old);
         }
         charts.forEach(c -> c.show(candles));
     }

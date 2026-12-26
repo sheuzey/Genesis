@@ -4,6 +4,7 @@ import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.NewsFeed;
+import com.heuzey.genesis.feed.PlainText;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
@@ -17,9 +18,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
- * News over the stream that {@link SchwabDepthFeed} owns. VERIFY: Schwab's own docs do not have this service. The schwab-py
- * project worked it out, so it can change or stop. The ladder must never suffer from that: news is asked for last,
- * only while a window shows it, and a missing answer does not count against the connection.
+ * News over the stream that {@link SchwabDepthFeed} owns. It begins with about one recent headline and then has each new
+ * one, but none of the older ones. VERIFY: Schwab's own docs do not have this service. The schwab-py project worked it
+ * out, so it can change or stop. The ladder must never suffer from that: news is asked for last, only while a window
+ * shows it, and a missing answer does not count against the connection.
  */
 public final class SchwabNews implements NewsFeed {
 
@@ -119,14 +121,14 @@ public final class SchwabNews implements NewsFeed {
 
     /** Null without a headline. */
     public static Headline headline(JsonNode c, Instant arrived) {
-        String title = plain(c.path("4").asString("")).replace('\n', ' ');
+        String title = PlainText.of(c.path("4").asString("")).replace('\n', ' ');
         if (title.isEmpty()) {
             return null;
         }
         long millis = c.path("1").asLong(0);
         String id = Stream.of("2", "5").map(f -> c.path(f).asString("")).filter(s -> !s.isEmpty()).findFirst().orElse(millis + title);
         return new Headline(id, millis > 0 ? Instant.ofEpochMilli(millis) : arrived, title, c.path("9").asString("").strip(),
-                plain(c.path("10").asString("")), symbols(c.path("7")));
+                PlainText.of(c.path("10").asString("")), symbols(c.path("7")), null);
     }
 
     /** A list, or one text with commas. */
@@ -134,14 +136,5 @@ public final class SchwabNews implements NewsFeed {
         List<String> all = new ArrayList<>();
         n.forEach(s -> all.add(s.asString("")));
         return (all.isEmpty() ? Stream.of(n.asString("").split(",")) : all.stream()).map(String::strip).filter(s -> !s.isEmpty()).toList();
-    }
-
-    /** Takes web page markup out of a text, if there is any. */
-    static String plain(String text) {
-        return text.replaceAll("(?is)<(script|style)\\b.*?</\\1>", "").replaceAll("(?i)</?(p|div|br|tr|li|ul|ol|table|h[1-6])\\b[^>]*>", "\n")
-                .replaceAll("</?[a-zA-Z][^>]*>", "")
-                .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
-                .replace("&apos;", "'").replace("&amp;", "&")
-                .replaceAll("[ \\t\\x0B\\f\\r\\u00a0]+", " ").replaceAll(" ?\\n ?", "\n").replaceAll("\\n{3,}", "\n\n").strip();
     }
 }

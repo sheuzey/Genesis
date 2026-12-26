@@ -11,10 +11,16 @@
     #latest { position: absolute; right: 84px; bottom: 40px; z-index: 5; display: none; padding: 3px 9px; border: 1px solid #30363d;
         border-radius: 6px; background: #161b22; color: #c9d1d9; font: 11px -apple-system, sans-serif; }
     #latest:hover { background: #30363d; }
+    #remove { position: absolute; z-index: 6; display: none; width: 16px; height: 16px; border-radius: 8px; background: #bc8cff; color: #0d1117;
+        font: bold 13px/15px -apple-system, sans-serif; text-align: center; cursor: pointer; }
+    #remove:hover { background: #e2c5ff; }
+    #chart.drawing * { cursor: crosshair !important; }
+    #chart.grab * { cursor: pointer !important; }
 </style>
 <div id="chart"></div>
 <div id="prices" class="legend" style="top: 6px"></div>
 <div id="macd" class="legend"></div>
 <div id="latest">Latest »</div>
+<div id="remove" title="Remove">×</div>
 <script>/*LIBRARY*/</script>
 <script>/*CHART*/</script>

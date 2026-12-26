@@ -43,13 +43,15 @@ public final class SchwabRest {
         return get("/marketdata/v1/markets?markets=equity");
     }
 
-    /**
-     * One line per trading day, from regular hours only.
-     *
-     * @param unit month or year, and how many of them to go back
-     */
-    public JsonNode dailyPrices(String symbol, String unit, int count) throws IOException, InterruptedException {
-        return prices(symbol, "periodType=" + unit + "&period=" + count + "&frequencyType=daily&frequency=1&needExtendedHoursData=false");
+    /** The last month, with one line per trading day, from regular hours only. */
+    JsonNode dailyPrices(String symbol) throws IOException, InterruptedException {
+        return prices(symbol, "periodType=month&period=1&frequencyType=daily&frequency=1&needExtendedHoursData=false");
+    }
+
+    /** The same between two moments. Schwab wants the period too, but the start decides, also when it is earlier than that. */
+    JsonNode dailyPrices(String symbol, Instant from, Instant to) throws IOException, InterruptedException {
+        return prices(symbol, "periodType=year&period=20&frequencyType=daily&frequency=1&startDate=" + from.toEpochMilli()
+                + "&endDate=" + to.toEpochMilli() + "&needExtendedHoursData=false");
     }
 
     /**

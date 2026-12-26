@@ -123,7 +123,7 @@ class MeasureEndToEndTest {
 
     private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
         URI api = http.uri();
-        new MeasureCli(secrets, api, alpaca.uri("/v2/"), dir).measure("TEST", length, useSchwab, useAlpaca, "iex");
+        new MeasureCli(secrets, api, alpaca.uri("/v2/"), api, dir).measure("TEST", length, useSchwab, useAlpaca, "iex");
         return Files.readString(dir.resolve("docs/feed-measurements.md"));
     }
 
@@ -153,17 +153,18 @@ class MeasureEndToEndTest {
 
     @Test
     void newsIsListedForTwoSymbols() throws Exception {
-        new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), dir).news(new String[]{"news", "test"}, Duration.ofMillis(300));
+        new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), dir).news(new String[]{"news", "test"}, Duration.ofMillis(300));
         String capture = capture();
         assertEquals(6, capture.lines().count());
         assertEquals(3, capture.lines().filter(l -> l.contains("\"key\":\"AAPL\"")).count());
         List<JsonNode> messages = capture.lines().limit(3).map(Json.MAPPER::readTree).toList();
-        String report = NewsReport.of("TEST", messages);
-        assertTrue(report.startsWith("TEST: 3 messages, 2 different headlines"), report);
-        assertTrue(report.contains("With a story: 1, with web page markup: 2"), report);
-        assertTrue(report.contains("Sources: {Wire=3}"), report);
+        String report = NewsReport.ofMessages("TEST", messages);
+        assertTrue(report.startsWith("TEST: 2 different headlines"), report);
+        assertTrue(report.contains("With a story: 1, with a link: 0"), report);
+        assertTrue(report.contains("Messages: 3, with web page markup: 2"), report);
+        assertTrue(report.contains("Sources: {Wire=2}"), report);
         assertTrue(report.contains("Headline 2 (Wire)"), report);
-        assertEquals("X: 0 messages, no headlines", NewsReport.of("X", List.of()));
+        assertEquals("X: no headlines", NewsReport.of("X", List.of()));
         assertEquals(Set.of("ADMIN", "NEWS_HEADLINE"), services);
         assertEquals(Set.of("GET"), Set.copyOf(httpMethods));
     }
@@ -196,7 +197,7 @@ class MeasureEndToEndTest {
     @Test
     void previewChecksOrdersWithoutPlacingAny() throws Exception {
         try (FakeSchwab fake = new FakeSchwab()) {
-            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), Path.of(""));
+            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), URI.create("http://127.0.0.1:1"), Path.of(""));
             assertEquals(0, cli.dispatch(new String[]{"preview", "test", "99.90"}));
             assertEquals(10, fake.writes.size());
             assertTrue(fake.writes.stream().allMatch(w -> w.startsWith("POST /previewOrder ") && w.contains("\"quantity\":1,")));

@@ -12,24 +12,34 @@ import java.util.Random;
 final class MadeUpHistory {
 
     private static final int DAYS = 60;
-    private static final int OLDER_DAYS = 400;
+    /** Weekdays, so 30 years. */
+    private static final int OLDER_DAYS = 7_800;
+    /** How much further back the older candles go, in seconds: two years. */
+    static final long OLDEST_MINUTES = 2 * 365 * 86_400L;
 
     private MadeUpHistory() {
     }
 
     /** One-minute candles between 4 AM and 8 PM on weekdays, up to a time and a price. The same for a symbol every time. */
     static List<Bar> minutes(String symbol, long until, long price) {
-        Random random = new Random(symbol.hashCode());
-        List<Bar> result = new ArrayList<>();
-        long newest = until / 60 * 60 - 60;
-        for (long time = newest; time > newest - DAYS * 86_400L; time -= 60) {
+        long end = until / 60 * 60;
+        // More than there can be in that time, with 960 a day.
+        List<Bar> all = candles(new Random(symbol.hashCode()), end, price, 1, DAYS * 960);
+        return all.stream().filter(b -> b.time() >= end - DAYS * 86_400L).toList();
+    }
+
+    /** @param size in minutes */
+    static List<Bar> candles(Random random, long before, long price, int size, int count) {
+        List<Bar> result = new ArrayList<>(count);
+        double busier = Math.sqrt(size);
+        for (long time = before - size * 60L; result.size() < count; time -= size * 60L) {
             ZonedDateTime t = Instant.ofEpochSecond(time).atZone(FeedInfo.MARKET);
             int minute = t.getHour() * 60 + t.getMinute();
             if (FeedInfo.isWeekend(t.toLocalDate()) || minute < 4 * 60 || minute >= 20 * 60) {
                 continue;
             }
             boolean regular = minute >= 570 && minute < 960;
-            Bar bar = before(random, time, price, regular ? 900 : 300, regular ? 20_000_000 : 4_000_000);
+            Bar bar = before(random, time, price, (int) ((regular ? 900 : 300) * busier), (regular ? 20_000_000 : 4_000_000) * size);
             result.add(bar);
             price = bar.open();
         }
@@ -43,10 +53,10 @@ final class MadeUpHistory {
         List<Bar> result = new ArrayList<>();
         LocalDate day = Instant.ofEpochSecond(next.time()).atZone(FeedInfo.MARKET).toLocalDate();
         long price = next.open();
-        for (int i = 0; i < OLDER_DAYS; i++) {
+        while (result.size() < OLDER_DAYS) {
             day = day.minusDays(1);
             if (!FeedInfo.isWeekend(day)) {
-                Bar bar = before(random, day.atStartOfDay(FeedInfo.MARKET).toEpochSecond(), price, 15_000, 2_000_000_000);
+                Bar bar = before(random, day.atStartOfDay(FeedInfo.MARKET).toEpochSecond(), price, (int) (price * 0.015), 2_000_000_000);
                 result.add(bar);
                 price = bar.open();
             }

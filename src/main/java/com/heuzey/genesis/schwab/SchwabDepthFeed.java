@@ -109,7 +109,7 @@ public final class SchwabDepthFeed implements DepthFeed {
             Thread.ofVirtual().start(() -> {
                 Boolean answer = null;
                 try {
-                    answer = SchwabMessages.carriedOver(rest.dailyPrices(symbol, "month", 1), today);
+                    answer = SchwabMessages.carriedOver(rest.dailyPrices(symbol), today);
                 } catch (Exception e) {
                     // Handled below, like an answer that does not say.
                 }

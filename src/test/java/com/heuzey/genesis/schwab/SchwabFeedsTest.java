@@ -272,13 +272,15 @@ class SchwabFeedsTest {
         prices = "{\"candles\":[{\"open\":10,\"high\":12.5,\"low\":9,\"close\":11,\"volume\":1500,\"datetime\":1767623460000},"
                 + "{\"open\":10,\"high\":9,\"low\":8,\"close\":9,\"volume\":5,\"datetime\":1767623520000}]}";
         Bar good = Bar.of(1_767_623_460, 100_000, 125_000, 90_000, 110_000, 1_500);
-        SchwabPrices history = new SchwabPrices(reader);
+        SchwabPrices history = new SchwabPrices(reader, (symbol, size, before) -> List.of());
         assertEquals(List.of(good), history.minutes("BRK/B", 5, Instant.ofEpochSecond(1_767_000_000)));
         assertTrue(queries.getLast().startsWith("symbol=BRK%2FB&periodType=day&period=1&frequencyType=minute&frequency=5&startDate=1767000000000&endDate="),
                 queries.getLast());
         assertTrue(queries.getLast().endsWith("&needExtendedHoursData=true"));
         assertEquals(List.of(good), history.days("TEST"));
-        assertEquals("symbol=TEST&periodType=year&period=2&frequencyType=daily&frequency=1&needExtendedHoursData=false", queries.getLast());
+        assertTrue(queries.getLast().startsWith("symbol=TEST&periodType=year&period=20&frequencyType=daily&frequency=1&startDate=31554000000&endDate="),
+                queries.getLast());
+        assertTrue(queries.getLast().endsWith("&needExtendedHoursData=false"));
     }
 
     @Test

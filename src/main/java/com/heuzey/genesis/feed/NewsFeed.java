@@ -2,7 +2,7 @@ package com.heuzey.genesis.feed;
 
 import java.time.Instant;
 
-/** A source of news by stock. Neither call blocks. */
+/** A source of news by stock. No call blocks. */
 public interface NewsFeed {
 
     /** Called on a feed thread. */
@@ -18,6 +18,10 @@ public interface NewsFeed {
 
     /** The listener gets nothing more. */
     void unsubscribe(Listener listener);
+
+    /** Asks for the next older headlines of a symbol that someone follows. They come like all others, if there are any. */
+    default void more(String symbol) {
+    }
 
     /** A stand-in for feeds without news. */
     static NewsFeed none(String why) {
