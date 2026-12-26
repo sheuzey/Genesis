@@ -7,16 +7,14 @@ import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Headline.Kind;
-import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.JsonFile;
 import javafx.geometry.Rectangle2D;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -76,11 +74,11 @@ public final class SavedWindows {
         }
     }
 
-    private final Path file;
+    private final JsonFile file;
     private final String set;
 
     public SavedWindows(Path file, String set) {
-        this.file = file;
+        this.file = new JsonFile(file);
         this.set = set;
     }
 
@@ -91,7 +89,7 @@ public final class SavedWindows {
      */
     List<Saved> load(List<Rectangle2D> screens) {
         List<Saved> result = new ArrayList<>();
-        for (JsonNode w : all().path(set)) {
+        for (JsonNode w : file.read().path(set)) {
             Saved s = new Saved(number(w, "x"), number(w, "y"), number(w, "width"), number(w, "height"), number(w, "divider"),
                     w.path("share").asDouble(0), charts(w.path("charts")), w.path("symbol").asString(null), settings(w));
             if (Double.isFinite(s.x + s.y + s.width + s.height + s.divider + s.share) && s.divider >= 0 && s.divider <= 1
@@ -105,7 +103,7 @@ public final class SavedWindows {
     }
 
     public void save(List<Saved> windows) {
-        ObjectNode root = all();
+        ObjectNode root = file.read();
         ArrayNode list = root.putArray(set);
         for (Saved s : windows) {
             ObjectNode w = list.addObject().put("x", s.x).put("y", s.y).put("width", s.width).put("height", s.height).put("divider", s.divider)
@@ -122,25 +120,10 @@ public final class SavedWindows {
             t.columns.forEach(columns::add);
         }
         try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            // Written beside it and then moved, so a crash cannot leave half a file.
-            Path fresh = file.resolveSibling(file.getFileName() + ".new");
-            Files.writeString(fresh, root.toPrettyString());
-            Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            file.write(root);
         } catch (IOException e) {
             System.err.println("Could not save the windows: " + e.getClass().getSimpleName());
         }
-    }
-
-    private ObjectNode all() {
-        try {
-            if (Files.exists(file) && Json.MAPPER.readTree(Files.readString(file)) instanceof ObjectNode o) {
-                return o;
-            }
-        } catch (IOException | RuntimeException e) {
-            // A damaged file only costs the layout.
-        }
-        return Json.MAPPER.createObjectNode();
     }
 
     /** Whatever is missing or makes no sense gets its usual value. The views check the step and the columns themselves. */

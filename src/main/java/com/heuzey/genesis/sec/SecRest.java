@@ -1,6 +1,8 @@
 package com.heuzey.genesis.sec;
 
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.ServiceException;
+import com.heuzey.genesis.secrets.KeptSecret;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
@@ -31,20 +33,16 @@ public final class SecRest {
     private static final Duration COMPANIES_LAST = Duration.ofDays(1);
 
     /** The SEC answered, but not with the data. */
-    public static final class Refused extends IOException {
+    static final class Refused extends ServiceException {
         private final int status;
 
         Refused(int status) {
-            super(status == 403 ? "The SEC refused the request. Check the contact email in Connections" : "The SEC answered HTTP " + status);
+            super(status == 403 ? "The SEC refused the request. Check the contact email in Connections" : "The SEC answered HTTP " + status, status == 403);
             this.status = status;
         }
 
-        public boolean permanent() {
-            return status == 403;
-        }
-
         /** It blocks who asks too often, until they have been quiet for ten minutes. */
-        public boolean needsRest() {
+        boolean needsRest() {
             return status == 403 || status == 429;
         }
     }
@@ -56,8 +54,7 @@ public final class SecRest {
     private final HttpClient http;
     private final URI data;
     private final URI site;
-    private final SecretStore secrets;
-    private volatile String contact;
+    private final KeptSecret contact;
     /** The SEC's number of each company, by symbol. */
     private Map<String, Integer> companies = Map.of();
     private long companiesUntil = System.nanoTime();
@@ -66,12 +63,12 @@ public final class SecRest {
         this.http = http;
         this.data = data;
         this.site = site;
-        this.secrets = secrets;
+        contact = new KeptSecret(secrets, CONTACT, "SEC filings need a contact email. Add it in Connections");
     }
 
     /** Reads the address again before the next request. */
     public void forget() {
-        contact = null;
+        contact.forget();
     }
 
     /** Null if the SEC does not know the symbol. */
@@ -102,13 +99,8 @@ public final class SecRest {
     }
 
     private Answer get(URI base, String path) throws IOException, InterruptedException {
-        String c = contact;
-        if (c == null) {
-            c = secrets.read(CONTACT).orElseThrow(() -> new SecretStore.Missing("SEC filings need a contact email. Add it in Connections"));
-            contact = c;
-        }
         HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(30))
-                .header("User-Agent", "Genesis " + c).header("Accept-Encoding", "gzip").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+                .header("User-Agent", "Genesis " + contact.get()).header("Accept-Encoding", "gzip").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         if (r.statusCode() != 200) {
             throw new Refused(r.statusCode());
         }

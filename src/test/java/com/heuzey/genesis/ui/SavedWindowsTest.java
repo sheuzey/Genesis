@@ -143,6 +143,16 @@ class SavedWindowsTest {
     }
 
     @Test
+    void aDamagedFileIsKeptAside() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), "{\"real\":[{");
+        SavedWindows store = new SavedWindows(file(), "real");
+        assertEquals(List.of(), store.load(SCREENS));
+        assertEquals("{\"real\":[{", Files.readString(file().resolveSibling(file().getFileName() + ".damaged")));
+        assertFalse(Files.exists(file()));
+    }
+
+    @Test
     void newsOfAKindFromALaterVersionShowsUp() throws Exception {
         Files.createDirectories(file().getParent());
         String window = "{\"real\":[{\"x\":1,\"y\":60,\"width\":1000,\"height\":700,\"divider\":0.5,\"share\":0.4,\"charts\":%s}]}";

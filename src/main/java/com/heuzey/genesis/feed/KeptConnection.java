@@ -1,8 +1,10 @@
 package com.heuzey.genesis.feed;
 
+import com.heuzey.genesis.net.ServiceException;
+import com.heuzey.genesis.net.SocketStream;
+
 import java.io.IOException;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,19 +21,7 @@ import java.util.function.Consumer;
  *
  * @param <S> the open stream
  */
-public final class KeptConnection<S extends KeptConnection.Stream> implements AutoCloseable {
-
-    /** What every open stream can do. */
-    public interface Stream extends AutoCloseable {
-        /** Asks the server for a sign of life. */
-        void ping();
-
-        /** How long since anything arrived. */
-        Duration silence();
-
-        @Override
-        void close();
-    }
+public final class KeptConnection<S extends SocketStream> implements AutoCloseable {
 
     /** How to work one kind of stream. Every method runs on the control thread, so it may block. */
     public interface Link<S> {
@@ -41,11 +31,10 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
 
         void unsubscribe(S stream, String symbol) throws Exception;
 
-        /** True when only the user can fix this, such as a wrong key. */
-        boolean isPermanent(Exception e);
-
         /** True when the server refused one symbol and the stream still works for the others. */
-        boolean isRefusal(Exception e);
+        default boolean isRefusal(Exception e) {
+            return ServiceException.isPermanent(e);
+        }
     }
 
     /** One connection attempt, as seen by its stream. */
@@ -177,7 +166,7 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
             if (stream == null) {
                 states(FeedEvent.Status.CONNECTING, "");
                 stream = link.connect(new Attempt(++connection));
-                overall = new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now());
+                overall = new FeedEvent.State(FeedEvent.Status.LIVE, "");
             }
             for (Wanted w : wanted.values()) {
                 if (!subscribed.containsKey(w.symbol) && !refused.containsKey(w.symbol)) {
@@ -186,7 +175,7 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
             }
             failures = 0;
         } catch (Exception e) {
-            if (link.isPermanent(e)) {
+            if (ServiceException.isPermanent(e)) {
                 disconnect();
                 states(FeedEvent.Status.FAILED, reason(e));
             } else {
@@ -203,7 +192,7 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
                 throw e;
             }
             // Only this symbol has a problem, so the others keep their stream.
-            boolean permanent = link.isPermanent(e);
+            boolean permanent = ServiceException.isPermanent(e);
             if (permanent) {
                 refused.put(w.symbol, System.nanoTime());
             } else {
@@ -254,12 +243,12 @@ public final class KeptConnection<S extends KeptConnection.Stream> implements Au
 
     private void state(Wanted w, FeedEvent.Status status, String detail) {
         if (wanted.get(w.symbol) == w) {
-            w.states.accept(new FeedEvent.State(status, detail, Instant.now()));
+            w.states.accept(new FeedEvent.State(status, detail));
         }
     }
 
     private void states(FeedEvent.Status status, String detail) {
-        overall = new FeedEvent.State(status, detail, Instant.now());
+        overall = new FeedEvent.State(status, detail);
         wanted.values().forEach(w -> state(w, status, detail));
     }
 }

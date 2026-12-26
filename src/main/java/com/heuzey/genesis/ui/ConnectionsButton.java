@@ -13,7 +13,7 @@ import javafx.scene.shape.Circle;
 
 import java.util.Objects;
 
-/** Shows in the top bar whether Schwab and Alpaca are connected, and what to do if not. Opens the Connections window. */
+/** Shows in the top bar whether the services are connected, and what to do if not. Opens the Connections window. */
 final class ConnectionsButton extends Button {
 
     private static final class Part extends HBox {

@@ -9,20 +9,20 @@ import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import com.heuzey.genesis.ui.SavedWindows.Settings;
 import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.event.Event;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
-import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
-import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -36,6 +36,8 @@ final class LadderWindow {
 
     /** How many frames a window needs at most to get its size. */
     private static final int SETTLING = 30;
+    /** From this width on, the bar at the top has the name of the app and buttons with whole words. */
+    private static final double ROOMY = 780;
 
     private final Stage stage;
     private final SymbolContext context = new SymbolContext();
@@ -68,47 +70,13 @@ final class LadderWindow {
         ladder = new LadderPane(context, services.depth(), services.drawings(), simulated);
         tape = new TapePane(context, services.trades());
         tape.alsoShow(ladder::timings);
-        TextField symbol = new TextField();
-        symbol.setPromptText("Symbol");
-        symbol.setPrefColumnCount(8);
-        symbol.setOnAction(e -> symbol.pseudoClassStateChanged(Styles.STATE_DANGER, !context.load(symbol.getText())));
-        // Tab loads like Return, then moves on to the quantity. It does not reload a symbol that is already there.
-        symbol.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            boolean changed = !symbol.getText().strip().equalsIgnoreCase(context.symbol().orElse(""));
-            if (e.getCode() == KeyCode.TAB && !e.isShiftDown() && changed && !context.load(symbol.getText())) {
-                symbol.pseudoClassStateChanged(Styles.STATE_DANGER, true);
-                e.consume();
-            }
-        });
-        // An empty box must never stand next to a ladder that still trades the old symbol.
-        symbol.textProperty().addListener((o, before, now) -> {
-            symbol.pseudoClassStateChanged(Styles.STATE_DANGER, false);
-            if (now.isBlank()) {
-                context.load("");
-            }
-        });
+        SymbolBox symbol = new SymbolBox(context);
         context.onChange(s -> {
-            if (s == null) {
-                stage.setTitle("Genesis");
-                return;
+            stage.setTitle(s == null ? "Genesis" : "Genesis: " + s);
+            if (s != null) {
+                services.onLoad().run();
             }
-            symbol.setText(s);
-            symbol.selectAll();
-            stage.setTitle("Genesis: " + s);
-            services.onLoad().run();
         });
-
-        Label name = new Label("Genesis");
-        name.getStyleClass().add(Styles.TITLE_4);
-        Button another = new Button();
-        Look.small(another);
-        another.setTooltip(new Tooltip("Open another ladder (Cmd+N)"));
-        another.setOnAction(e -> windows.openBeside(this));
-        name.setMinWidth(Region.USE_PREF_SIZE);
-        HBox top = new HBox(name, symbol, another);
-        top.setAlignment(Pos.CENTER_LEFT);
-        top.setPadding(new Insets(10, 14, 10, 14));
-        top.setStyle("-fx-border-color: transparent transparent " + Look.LINE + " transparent;");
 
         views = new SplitPane(ladder, tape);
         views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
@@ -118,45 +86,14 @@ final class LadderWindow {
         ladder.onHint(() -> charts.expand(-1));
         ladder.restore(place.settings().step(), place.settings().quantity());
         tape.restore(place.settings().minimumSize(), place.settings().columns());
-        Button chart = new Button();
-        Look.small(chart);
-        chart.setTooltip(new Tooltip("Add a chart at the left of the ladder"));
-        chart.setOnAction(e -> addView(charts::addChart));
-        Look.small(news);
-        news.setTooltip(new Tooltip("Show or hide the news of this stock"));
-        news.setOnAction(e -> addView(charts::toggleNews));
-        top.getChildren().addAll(chart, news);
-        BorderPane root = new BorderPane(content, top, null, null, null);
-        if (services.connect() != null) {
-            mode = new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
-            mode.setMinWidth(Region.USE_PREF_SIZE);
-        } else {
-            mode = null;
-        }
-        Region gap = new Region();
-        HBox.setHgrow(gap, Priority.ALWAYS);
-        top.getChildren().add(gap);
-        if (services.connections() != null) {
-            connections = new ConnectionsButton(() -> windows.openConnections(stage));
-            top.getChildren().add(connections);
-        } else {
-            connections = null;
-        }
-        if (mode != null) {
-            top.getChildren().add(mode);
-        }
-        top.getChildren().add(resources);
-        // The title bar has the name too, so it is the first to go when space runs short.
-        another.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("New window").otherwise("+"));
-        chart.textProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then("Add chart").otherwise("+ Chart"));
-        top.spacingProperty().bind(Bindings.when(top.widthProperty().greaterThan(780)).then(14).otherwise(7));
-        name.visibleProperty().bind(top.widthProperty().greaterThan(780));
-        name.managedProperty().bind(name.visibleProperty());
+        BorderPane root = new BorderPane(content);
+        mode = services.connect() == null ? null : new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
+        connections = services.connections() == null ? null : new ConnectionsButton(() -> windows.openConnections(stage));
+        root.setTop(topBar(symbol, () -> windows.openBeside(this)));
         Scene scene = new Scene(root);
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.D, KeyCombination.SHORTCUT_DOWN), tape::toggleDebug);
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), () -> windows.openBeside(this));
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.SHORTCUT_DOWN),
-                () -> Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST)));
+        shortcut(scene, KeyCode.D, tape::toggleDebug);
+        shortcut(scene, KeyCode.N, () -> windows.openBeside(this));
+        shortcut(scene, KeyCode.W, () -> Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST)));
         if (services.debug()) {
             tape.toggleDebug();
         }
@@ -195,6 +132,51 @@ final class LadderWindow {
         if (place.symbol() != null) {
             context.load(place.symbol());
         }
+    }
+
+    private HBox topBar(SymbolBox symbol, Runnable openAnother) {
+        Label name = new Label("Genesis");
+        name.getStyleClass().add(Styles.TITLE_4);
+        name.setMinWidth(Region.USE_PREF_SIZE);
+        Button another = new Button();
+        button(another, "Open another ladder (Cmd+N)", openAnother);
+        Button chart = new Button();
+        button(chart, "Add a chart at the left of the ladder", () -> addView(charts::addChart));
+        button(news, "Show or hide the news of this stock", () -> addView(charts::toggleNews));
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+
+        HBox top = new HBox(name, symbol, another, chart, news, gap);
+        if (connections != null) {
+            top.getChildren().add(connections);
+        }
+        if (mode != null) {
+            mode.setMinWidth(Region.USE_PREF_SIZE);
+            top.getChildren().add(mode);
+        }
+        top.getChildren().add(resources);
+        top.setAlignment(Pos.CENTER_LEFT);
+        top.setPadding(new Insets(10, 14, 10, 14));
+        top.setStyle("-fx-border-color: transparent transparent " + Look.LINE + " transparent;");
+        // The title bar has the name too, so it is the first to go when space runs short.
+        BooleanBinding roomy = top.widthProperty().greaterThan(ROOMY);
+        another.textProperty().bind(Bindings.when(roomy).then("New window").otherwise("+"));
+        chart.textProperty().bind(Bindings.when(roomy).then("Add chart").otherwise("+ Chart"));
+        top.spacingProperty().bind(Bindings.when(roomy).then(14).otherwise(7));
+        name.visibleProperty().bind(roomy);
+        name.managedProperty().bind(name.visibleProperty());
+        return top;
+    }
+
+    private static void button(ButtonBase b, String help, Runnable action) {
+        Look.small(b);
+        b.setTooltip(new Tooltip(help));
+        b.setOnAction(e -> action.run());
+    }
+
+    /** With Cmd. */
+    private static void shortcut(Scene scene, KeyCode key, Runnable action) {
+        scene.getAccelerators().put(new KeyCodeCombination(key, KeyCombination.SHORTCUT_DOWN), action);
     }
 
     // The charts and the news

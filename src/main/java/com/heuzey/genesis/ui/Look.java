@@ -6,6 +6,8 @@ import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.layout.Region;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
 
 /** The colors and small pieces of styling that several views share. */
 final class Look {
@@ -59,6 +61,16 @@ final class Look {
         small(b);
         // The theme has no small size for this kind of button.
         b.setStyle("-fx-font-size: 11; -fx-padding: 0 2 0 0;");
+    }
+
+    /** A line drawing for a button. */
+    static SVGPath icon(String shape, double thickness) {
+        SVGPath icon = new SVGPath();
+        icon.setContent(shape);
+        icon.setFill(null);
+        icon.setStroke(Color.web(TEXT));
+        icon.setStrokeWidth(thickness);
+        return icon;
     }
 
     static void fixHeight(Region r, double height) {

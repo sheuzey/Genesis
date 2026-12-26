@@ -67,8 +67,8 @@ import java.util.function.Supplier;
  * which Cmd+D also toggles. It never shows on the real feeds.
  *
  * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones with the Go live button in
- * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry. {@code --time=08:30} sets the replay's
- * starting time in New York, to try the other sessions.
+ * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry.
+ * {@code --time=08:30} sets the replay's starting time in New York, to try the other sessions.
  */
 public class GenesisApp extends Application {
 
@@ -77,6 +77,16 @@ public class GenesisApp extends Application {
 
     /** @param closing what to close at the end, in this order */
     private record Setup(LadderWindows.Services services, List<AutoCloseable> closing) {
+    }
+
+    /**
+     * What was chosen at the start.
+     *
+     * @param feed    the name of the data to use
+     * @param time    when the replay begins, in New York
+     * @param browser opens a web page
+     */
+    private record Launch(String feed, boolean viewOnly, LocalTime time, boolean debug, Drawings drawings, Consumer<URI> browser) {
     }
 
     private Setup setup;
@@ -89,10 +99,11 @@ public class GenesisApp extends Application {
         boolean madeUp = choice.equals("replay") || choice.equals("test");
         String set = madeUp ? choice : "real";
         Path folder = Path.of(System.getProperty("user.home"), "Library", "Application Support", "Genesis");
-        setup = connect(choice, new Drawings(folder.resolve("drawings.json"), set), getParameters().getUnnamed().contains("--view-only"),
+        setup = connect(new Launch(choice, getParameters().getUnnamed().contains("--view-only"),
                 LocalTime.parse(getParameters().getNamed().getOrDefault("time", "10:00")), getParameters().getUnnamed().contains("--debug"),
+                new Drawings(folder.resolve("drawings.json"), set),
                 // Unlike the open command, this keeps the address out of the list of running programs.
-                page -> Platform.runLater(() -> getHostServices().showDocument(page.toString())));
+                page -> Platform.runLater(() -> getHostServices().showDocument(page.toString()))));
         windows = new LadderWindows(setup.services, new SavedWindows(folder.resolve("windows.json"), set));
         windows.start(stage, choice.equals("test") ? "FAKEPACA" : choice.equals("replay") ? "DEMO" : null);
     }
@@ -113,28 +124,47 @@ public class GenesisApp extends Application {
         }
     }
 
-    private static Setup connect(String choice, Drawings drawings, boolean viewOnly, LocalTime replayTime, boolean debug, Consumer<URI> browser) {
-        if (choice.equals("replay")) {
-            ReplayFeed replay = new ReplayFeed();
-            return simulated(replay, replay.depth(), replay.history(), replay.news(), drawings, SessionClock.weekdays(startingAt(replayTime)), null, null, () -> {
-            }, browser, debug, new CopyOnWriteArrayList<>());
-        }
-        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        SecretStore secrets = new KeychainSecretStore();
-        FeedInfo info = switch (choice) {
-            case "iex" -> FeedInfo.IEX;
-            case "sip" -> FeedInfo.SIP;
-            case "test" -> FeedInfo.TEST;
-            default -> throw new IllegalArgumentException("Unknown feed: " + choice);
+    private static Setup connect(Launch launch) {
+        return switch (launch.feed) {
+            case "replay" -> replay(launch);
+            case "test" -> testStream(launch);
+            case "iex" -> real(FeedInfo.IEX, launch);
+            case "sip" -> real(FeedInfo.SIP, launch);
+            default -> throw new IllegalArgumentException("Unknown feed: " + launch.feed);
         };
-        AlpacaTradeFeed trades = new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, choice, secrets, listener));
-        if (!info.isReal()) {
-            Connections.Provider alpaca = new Connections.Provider(trades::connection, () -> trades.connect(true));
-            Connections connections = new Connections(secrets, null, null, null, alpaca, null, null, Clock.systemUTC(), ZoneId.systemDefault());
-            return simulated(trades, DepthFeed.none("The test feed has trades only"), null, NewsFeed.none("The test feed has trades only"), drawings, SessionClock.weekdays(Clock.systemUTC()), null,
-                    connections, () -> {
-                    }, browser, debug, new CopyOnWriteArrayList<>(List.of(connections)));
-        }
+    }
+
+    private static Setup replay(Launch launch) {
+        ReplayFeed replay = new ReplayFeed();
+        SessionClock clock = SessionClock.weekdays(startingAt(launch.time));
+        return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, null, () -> {
+        }, new CopyOnWriteArrayList<>());
+    }
+
+    /** Alpaca's made-up trades, which come at any time of the day. */
+    private static Setup testStream(Launch launch) {
+        SecretStore secrets = new KeychainSecretStore();
+        AlpacaTradeFeed trades = trades(FeedInfo.TEST, launch, http(), secrets);
+        Connections connections = new Connections(secrets, null, null, null, new Connections.Provider(trades::connection, () -> trades.connect(true)),
+                null, null, Clock.systemUTC(), ZoneId.systemDefault());
+        String why = "The test feed has trades only";
+        return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, connections, () -> {
+        }, new CopyOnWriteArrayList<>(List.of(connections)));
+    }
+
+    private static HttpClient http() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    }
+
+    private static AlpacaTradeFeed trades(FeedInfo info, Launch launch, HttpClient http, SecretStore secrets) {
+        return new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, launch.feed, secrets, listener));
+    }
+
+    /** Live data from Alpaca and Schwab, and the one Schwab account. */
+    private static Setup real(FeedInfo info, Launch launch) {
+        HttpClient http = http();
+        SecretStore secrets = new KeychainSecretStore();
+        AlpacaTradeFeed trades = trades(info, launch, http, secrets);
         URI api = SchwabAuth.API;
         SchwabAuth auth = new SchwabAuth(http, api, secrets, Clock.systemUTC());
         SchwabRest rest = new SchwabRest(http, api, auth);
@@ -149,11 +179,10 @@ public class GenesisApp extends Application {
         AlpacaNews articles = new AlpacaNews(archive, listener -> AlpacaStream.news(http, AlpacaStream.BASE, secrets, listener),
                 () -> trades.connection() != null && trades.connection().status() == FeedEvent.Status.LIVE);
         MarketNews releases = new MarketNews(http, MarketNewsStream.ADDRESS, new MarketNewsRest(http, MarketNewsRest.BASE, secrets));
-        SecRest register = new SecRest(http, SecRest.DATA, SecRest.SITE, secrets);
-        SecNews filings = new SecNews(register);
+        SecNews filings = new SecNews(new SecRest(http, SecRest.DATA, SecRest.SITE, secrets));
         NewsFeed news = new JoinedNews(new JoinedNews.Source("Schwab", depth.news()), new JoinedNews.Source("Alpaca", articles),
                 new JoinedNews.Source("MarketNewsAPI", releases), new JoinedNews.Source("SEC", filings));
-        Connections connections = new Connections(secrets, auth, new SchwabLogin(auth, browser::accept), new Connections.Provider(depth::connection, () -> {
+        Connections connections = new Connections(secrets, auth, new SchwabLogin(auth, launch.browser::accept), new Connections.Provider(depth::connection, () -> {
             // The new login can be for another account, so ask for it again before anything reads or trades.
             number.forget();
             depth.connect(false);
@@ -162,14 +191,14 @@ public class GenesisApp extends Application {
         }), new Connections.Provider(trades::connection, () -> {
             trades.connect(true);
             articles.retry();
-        }), new Connections.Provider(releases::connection, releases::retry), new Connections.Provider(filings::connection, () -> {
-            register.forget();
-            filings.retry();
-        }), Clock.systemUTC(), ZoneId.systemDefault());
-        if (viewOnly) {
-            OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, "View only");
+        }), new Connections.Provider(releases::connection, releases::retry),
+                new Connections.Provider(filings::connection, filings::retry), Clock.systemUTC(), ZoneId.systemDefault());
+        if (launch.viewOnly) {
+            OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
+                    OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
-            return new Setup(new LadderWindows.Services(trades, depth, prices, news, drawings, desk, null, connections, hours::refresh, browser, debug),
+            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, connections, hours::refresh,
+                    launch.browser, launch.debug),
                     List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
         List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, releases, filings, account, hours));
@@ -188,7 +217,7 @@ public class GenesisApp extends Application {
                 return desk;
             }
         };
-        return simulated(trades, depth, prices, news, drawings, clock, live, connections, hours::refresh, browser, debug, closing);
+        return simulated(launch, trades, depth, prices, news, clock, live, connections, hours::refresh, closing);
     }
 
     private static Path logs() {
@@ -196,14 +225,15 @@ public class GenesisApp extends Application {
     }
 
     /** Real or made-up prices, starting with pretend orders. */
-    private static Setup simulated(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, Drawings drawings, SessionClock clock,
-                                   Supplier<OrderDesk> live, Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug, List<AutoCloseable> closing) {
+    private static Setup simulated(Launch launch, TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, SessionClock clock,
+                                   Supplier<OrderDesk> live, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
         DepthFeed watched = broker.watching(depth);
         closing.addAll(0, List.of(trades, watched, desk, broker));
-        return new Setup(new LadderWindows.Services(trades, watched, history, news, drawings, desk, live, connections, onLoad, browser, debug), closing);
+        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, connections, onLoad,
+                launch.browser, launch.debug), closing);
     }
 
     /** A clock that reads this time in New York now, on a weekday, and runs at normal speed. */

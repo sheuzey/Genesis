@@ -4,7 +4,6 @@ import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.schwab.SchwabAuth;
-import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.FakeSchwab;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
@@ -16,7 +15,6 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -154,20 +152,12 @@ class MeasureEndToEndTest {
         market.close();
     }
 
-    private MarketNewsRest releases() {
-        return new MarketNewsRest(HttpClient.newHttpClient(), http.uri(), secrets);
-    }
-
-    private MeasureCli cli() {
-        return new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), releases(), market.uri("/v1/stream"), filings(), dir);
-    }
-
-    private SecRest filings() {
-        return new SecRest(HttpClient.newHttpClient(), http.uri(), http.uri(), secrets);
+    private Access access() {
+        return Access.of(HttpClient.newHttpClient(), secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(), market.uri("/v1/stream"), http.uri(), http.uri(), dir);
     }
 
     private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
-        cli().measure("TEST", length, useSchwab, useAlpaca, "iex");
+        new FeedRun(access(), "TEST", length).measure(useSchwab, useAlpaca, "iex");
         return Files.readString(dir.resolve("docs/feed-measurements.md"));
     }
 
@@ -197,7 +187,7 @@ class MeasureEndToEndTest {
 
     @Test
     void newsIsListedForTwoSymbols() throws Exception {
-        cli().news(new String[]{"news", "test"}, Duration.ofMillis(300));
+        new NewsCheck(access()).list("TEST", Duration.ofMillis(300));
         String capture = capture();
         assertEquals(6, capture.lines().count());
         assertEquals(3, capture.lines().filter(l -> l.contains("\"key\":\"AAPL\"")).count());
@@ -215,10 +205,10 @@ class MeasureEndToEndTest {
 
     @Test
     void comparesHowFastTheNewsArrives() throws Exception {
-        String alone = cli().speed(Duration.ofMillis(400));
+        String alone = new NewsCheck(access()).speed(Duration.ofMillis(400));
         assertTrue(alone.startsWith("Alpaca: 2 published during this time."), alone);
         secrets.write(MarketNewsRest.KEY, "MARKETKEY");
-        String report = cli().speed(Duration.ofMillis(500));
+        String report = new NewsCheck(access()).speed(Duration.ofMillis(500));
         assertTrue(report.startsWith("MarketNewsAPI: 2 published during this time. Half were here within 0."), report);
         assertTrue(report.contains("Alpaca: 2 published"), report);
         assertTrue(report.contains("From both: 1. MarketNewsAPI was first with 1, Alpaca with 0. Typically 0."), report);
@@ -252,8 +242,8 @@ class MeasureEndToEndTest {
     @Test
     void previewChecksOrdersWithoutPlacingAny() throws Exception {
         try (FakeSchwab fake = new FakeSchwab()) {
-            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), URI.create("http://127.0.0.1:1"), releases(),
-                    URI.create("ws://127.0.0.1:1"), filings(), Path.of(""));
+            MeasureCli cli = new MeasureCli(Access.of(HttpClient.newHttpClient(), secrets, fake.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(),
+                    market.uri("/v1/stream"), http.uri(), http.uri(), dir));
             assertEquals(0, cli.dispatch(new String[]{"preview", "test", "99.90"}));
             assertEquals(10, fake.writes.size());
             assertTrue(fake.writes.stream().allMatch(w -> w.startsWith("POST /previewOrder ") && w.contains("\"quantity\":1,")));

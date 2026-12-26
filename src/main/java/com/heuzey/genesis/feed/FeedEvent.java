@@ -25,6 +25,10 @@ public sealed interface FeedEvent {
     }
 
     record State(Status status, String detail, Instant at) implements FeedEvent {
+        /** As of now. */
+        public State(Status status, String detail) {
+            this(status, detail, Instant.now());
+        }
     }
 
     enum Status {

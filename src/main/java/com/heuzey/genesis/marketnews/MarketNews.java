@@ -8,6 +8,7 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.PlainText;
 import com.heuzey.genesis.feed.WebNews;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
@@ -18,7 +19,6 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -117,7 +117,7 @@ public final class MarketNews extends WebNews {
                     if (session.isCurrent()) {
                         if (limited) {
                             limited = false;
-                            onStream(new State(Status.LIVE, "", Instant.now()));
+                            onStream(new State(Status.LIVE, ""));
                         }
                         followed().forEach(symbol -> {
                             Headline h = headline(article, symbol);
@@ -131,7 +131,7 @@ public final class MarketNews extends WebNews {
                 @Override
                 public void onDailyLimit() {
                     limited = true;
-                    onStream(new State(Status.FAILED, "MarketNewsAPI's live news for today is used up. It goes on at midnight UTC", Instant.now()));
+                    onStream(new State(Status.FAILED, "MarketNewsAPI's live news for today is used up. It goes on at midnight UTC"));
                 }
 
                 @Override
@@ -149,16 +149,6 @@ public final class MarketNews extends WebNews {
         @Override
         public void unsubscribe(MarketNewsStream stream, String symbol) throws Exception {
             stream.unsubscribe(MarketNewsStream.channel(symbol));
-        }
-
-        @Override
-        public boolean isPermanent(Exception e) {
-            return e instanceof SecretStore.Missing || isRefusal(e);
-        }
-
-        @Override
-        public boolean isRefusal(Exception e) {
-            return e instanceof MarketNewsStream.Rejected r && r.permanent();
         }
     }
 
@@ -191,11 +181,6 @@ public final class MarketNews extends WebNews {
     }
 
     @Override
-    protected boolean isPermanent(Exception e) {
-        return e instanceof MarketNewsRest.Refused r && r.permanent();
-    }
-
-    @Override
     protected boolean isUnused(Exception e) {
         return e instanceof SecretStore.Missing;
     }
@@ -220,16 +205,17 @@ public final class MarketNews extends WebNews {
     static Headline headline(JsonNode n, String symbol) {
         Headline h = headline(n);
         String own = plain(symbol);
-        List<String> exchanges = n.path("listings").valueStream().filter(l -> l.path("symbol").asString("").equals(own)).map(l -> l.path("exchange").asString("")).toList();
+        List<String> exchanges = n.path("listings").valueStream().filter(l -> l.path("symbol").asString("").equals(own))
+                .map(l -> l.path("exchange").asString("")).toList();
         return h == null || !h.symbols().contains(own) || !exchanges.isEmpty() && ABROAD.containsAll(exchanges) ? null : h;
     }
 
     /** Null for a notice of a law firm that looks for plaintiffs. */
     public static Headline headline(JsonNode n) {
-        String title = PlainText.of(n.path("title").asString("")).replace('\n', ' ');
+        String title = PlainText.line(n.path("title").asString(""));
         Instant time = time(n);
         String type = n.path("type").asString("");
-        List<String> symbols = n.path("tickers").valueStream().map(s -> s.asString("")).toList();
+        List<String> symbols = Json.texts(n.path("tickers"));
         if (title.isEmpty() || time == null || type.equals("legal")) {
             return null;
         }
@@ -243,10 +229,6 @@ public final class MarketNews extends WebNews {
 
     /** When it was published, or null. */
     private static Instant time(JsonNode n) {
-        try {
-            return Instant.parse(n.path("published_at").asString(""));
-        } catch (DateTimeParseException e) {
-            return null;
-        }
+        return Json.time(n, "published_at");
     }
 }

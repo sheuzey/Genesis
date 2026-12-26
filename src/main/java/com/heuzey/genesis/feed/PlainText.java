@@ -24,6 +24,11 @@ public final class PlainText {
                 .replaceAll("[ \\t\\x0B\\f\\r\\u00a0]+", " ").replaceAll(" ?\\n ?", "\n").replaceAll("\\n{3,}", "\n\n").strip();
     }
 
+    /** The same in one line, for a headline. */
+    public static String line(String text) {
+        return of(text).replace('\n', ' ');
+    }
+
     /** @param whole stays as it is if the name is unknown */
     private static String character(String name, String whole) {
         if (!name.startsWith("#")) {

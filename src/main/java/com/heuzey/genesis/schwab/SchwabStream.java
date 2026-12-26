@@ -1,8 +1,9 @@
 package com.heuzey.genesis.schwab;
 
-import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.ServiceException;
+import com.heuzey.genesis.net.SocketStream;
 import com.heuzey.genesis.net.TextSocket;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -21,7 +22,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Schwab's market data stream. Schwab allows one connection per user. */
-public final class SchwabStream implements KeptConnection.Stream {
+public final class SchwabStream extends SocketStream {
 
     public interface Listener {
         /** One symbol's update from one service. */
@@ -31,16 +32,23 @@ public final class SchwabStream implements KeptConnection.Stream {
     }
 
     /** Schwab answered a request with an error. The stream itself still works. */
-    static class Refused extends IOException {
+    static class Refused extends ServiceException {
         Refused(String message) {
-            super(message);
+            this(message, false);
+        }
+
+        private Refused(String message, boolean permanent) {
+            super(message, permanent);
         }
     }
 
-    /** Schwab did not answer a request that the caller can do without. */
+    /**
+     * Schwab did not answer a request that the caller can do without. This is permanent, because asking again and again
+     * would hold up the ladder each time.
+     */
     static final class NoAnswer extends Refused {
         NoAnswer(String message) {
-            super(message);
+            super(message, true);
         }
     }
 
@@ -52,7 +60,6 @@ public final class SchwabStream implements KeptConnection.Stream {
     private final Map<String, Set<String>> subscribed = new ConcurrentHashMap<>();
     private final AtomicInteger nextId = new AtomicInteger();
     private final Map<String, CompletableFuture<Void>> waiting = new ConcurrentHashMap<>();
-    private TextSocket socket;
 
     private SchwabStream(JsonNode info, Listener listener) {
         this.info = info;
@@ -68,7 +75,7 @@ public final class SchwabStream implements KeptConnection.Stream {
             throw new IOException("Schwab's preferences hold no stream address");
         }
         SchwabStream stream = new SchwabStream(info, listener);
-        stream.socket = TextSocket.connect("schwab-stream", http, URI.create(url), Map.of(), stream.new Receiver());
+        stream.open("schwab-stream", http, URI.create(url), Map.of(), stream.new Receiver());
         try {
             stream.request("ADMIN", "LOGIN", Map.of(
                     "Authorization", accessToken,
@@ -106,25 +113,6 @@ public final class SchwabStream implements KeptConnection.Stream {
         request("ACCT_ACTIVITY", "SUBS", Map.of("keys", info.path("schwabClientCorrelId").asString(""), "fields", "0,1,2,3"));
     }
 
-    @Override
-    public Duration silence() {
-        return socket.silence();
-    }
-
-    @Override
-    public void ping() {
-        socket.ping();
-    }
-
-    public Duration longestSilence() {
-        return socket.longestSilence();
-    }
-
-    @Override
-    public void close() {
-        socket.close();
-    }
-
     private void request(String service, String command, Map<String, String> parameters) throws Exception {
         request(service, command, parameters, null);
     }
@@ -143,7 +131,7 @@ public final class SchwabStream implements KeptConnection.Stream {
         CompletableFuture<Void> answer = new CompletableFuture<>();
         waiting.put(id, answer);
         try {
-            socket.send(root.toString());
+            send(root.toString());
             answer.get((patience == null ? PATIENCE : patience).toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
             String why = service + " " + command + " failed: " + e.getCause().getMessage();

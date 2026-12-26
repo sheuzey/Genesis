@@ -53,8 +53,9 @@ final class NewsSpeed {
         all.forEach((source, seen) -> {
             Distribution delays = new Distribution();
             seen.values().stream().filter(s -> !s.published.isBefore(began)).forEach(s -> delays.add(s.delay().toMillis()));
-            text.append(source).append(": ").append(delays.size() == 0 ? "nothing was published during this time" : delays.size() + " published during this time. Half were here within "
-                    + seconds(delays, 50) + ", nine of ten within " + seconds(delays, 90) + ", the slowest after " + seconds(delays, 100)).append('\n');
+            text.append(source).append(": ").append(delays.size() == 0 ? "nothing was published during this time"
+                    : delays.size() + " published during this time. Half were here within " + seconds(delays, 50)
+                    + ", nine of ten within " + seconds(delays, 90) + ", the slowest after " + seconds(delays, 100)).append('\n');
         });
         if (all.size() == 2) {
             text.append(both(all.keySet().toArray(String[]::new)));

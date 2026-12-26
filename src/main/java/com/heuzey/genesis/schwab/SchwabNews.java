@@ -6,6 +6,7 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PlainText;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.net.Json;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
@@ -121,7 +122,7 @@ public final class SchwabNews implements NewsFeed {
 
     /** Null without a headline. */
     public static Headline headline(JsonNode c, Instant arrived) {
-        String title = PlainText.of(c.path("4").asString("")).replace('\n', ' ');
+        String title = PlainText.line(c.path("4").asString(""));
         if (title.isEmpty()) {
             return null;
         }
@@ -133,8 +134,7 @@ public final class SchwabNews implements NewsFeed {
 
     /** A list, or one text with commas. */
     private static List<String> symbols(JsonNode n) {
-        List<String> all = new ArrayList<>();
-        n.forEach(s -> all.add(s.asString("")));
+        List<String> all = Json.texts(n);
         return (all.isEmpty() ? Stream.of(n.asString("").split(",")) : all.stream()).map(String::strip).filter(s -> !s.isEmpty()).toList();
     }
 }

@@ -1,5 +1,7 @@
 package com.heuzey.genesis.secrets;
 
+import com.heuzey.genesis.net.ServiceException;
+
 import java.io.IOException;
 import java.util.Optional;
 
@@ -7,9 +9,9 @@ import java.util.Optional;
 public interface SecretStore {
 
     /** Something has to be entered first. */
-    final class Missing extends IOException {
+    final class Missing extends ServiceException {
         public Missing(String message) {
-            super(message);
+            super(message, true);
         }
     }
 
