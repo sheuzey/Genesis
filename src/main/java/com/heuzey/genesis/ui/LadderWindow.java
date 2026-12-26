@@ -89,7 +89,7 @@ final class LadderWindow {
         BorderPane root = new BorderPane(content);
         mode = services.connect() == null ? null : new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
         connections = services.connections() == null ? null : new ConnectionsButton(() -> windows.openConnections(stage));
-        root.setTop(topBar(symbol, () -> windows.openBeside(this)));
+        root.setTop(topBar(symbol, () -> windows.openBeside(this), () -> windows.openBlotter(stage)));
         Scene scene = new Scene(root);
         shortcut(scene, KeyCode.D, tape::toggleDebug);
         shortcut(scene, KeyCode.N, () -> windows.openBeside(this));
@@ -134,7 +134,7 @@ final class LadderWindow {
         }
     }
 
-    private HBox topBar(SymbolBox symbol, Runnable openAnother) {
+    private HBox topBar(SymbolBox symbol, Runnable openAnother, Runnable openBlotter) {
         Label name = new Label("Genesis");
         name.getStyleClass().add(Styles.TITLE_4);
         name.setMinWidth(Region.USE_PREF_SIZE);
@@ -143,10 +143,12 @@ final class LadderWindow {
         Button chart = new Button();
         button(chart, "Add a chart at the left of the ladder", () -> addView(charts::addChart));
         button(news, "Show or hide the news of this stock", () -> addView(charts::toggleNews));
+        Button blotter = new Button("Blotter");
+        button(blotter, "The day's orders, trades, and profit or loss", openBlotter);
         Region gap = new Region();
         HBox.setHgrow(gap, Priority.ALWAYS);
 
-        HBox top = new HBox(name, symbol, another, chart, news, gap);
+        HBox top = new HBox(name, symbol, another, chart, news, blotter, gap);
         if (connections != null) {
             top.getChildren().add(connections);
         }
@@ -233,7 +235,7 @@ final class LadderWindow {
 
     /** Holds a window back once if a real order or Flatten is under way, because closing would hide how it ends. */
     private boolean mustStay() {
-        String busy = mode != null && mode.isLive() ? ladder.busy() : null;
+        String busy = isLive() ? ladder.busy() : null;
         long now = System.nanoTime();
         if (busy == null || refusedAt != 0 && now - refusedAt < 10_000_000_000L) {
             return false;
@@ -267,6 +269,15 @@ final class LadderWindow {
 
     void load(String symbol) {
         context.load(symbol);
+    }
+
+    boolean isLive() {
+        return mode != null && mode.isLive();
+    }
+
+    void toFront() {
+        stage.toFront();
+        stage.requestFocus();
     }
 
     /** Where the window is now. While minimized or full screen, where it was before. */

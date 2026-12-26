@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.blotter.Group;
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.NewsSetup;
@@ -62,6 +63,25 @@ class SavedWindowsTest {
         new SavedWindows(file(), "replay").save(List.of(b));
         assertEquals(List.of(a), new SavedWindows(file(), "real").load(SCREENS));
         assertEquals(List.of(b), new SavedWindows(file(), "replay").load(SCREENS));
+    }
+
+    @Test
+    void theBlotterIsKeptBesideTheWindows() {
+        SavedWindows store = new SavedWindows(file(), "real");
+        assertNull(store.blotter());
+        Saved a = saved(1, 30, 900, 700, 0.5, "AAPL");
+        store.save(List.of(a));
+        SavedBlotter b = new SavedBlotter(-900, 50, 900, 640, 0.7, List.of(0.25, 0.75), List.of(1.0), Set.of(Group.UNFILLED), true);
+        store.save(b);
+        assertEquals(List.of(a), store.load(SCREENS));
+        store.save(List.of(a, a));
+        assertEquals(b, new SavedWindows(file(), "real").blotter());
+        assertNull(new SavedWindows(file(), "replay").blotter());
+        // The left screen is gone, and it was made too small.
+        assertEquals(b, b.onScreen(SCREENS));
+        SavedBlotter moved = new SavedBlotter(-1500, 50, 100, 640, 0.7, List.of(), List.of(), Set.of(), true).onScreen(List.of(MAIN));
+        assertEquals(SavedBlotter.MIN_WIDTH, moved.width());
+        assertEquals((1500 - SavedBlotter.MIN_WIDTH) / 2, moved.x());
     }
 
     @Test

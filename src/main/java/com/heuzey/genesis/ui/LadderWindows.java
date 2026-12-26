@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -31,12 +32,13 @@ public final class LadderWindows {
      * @param drawings     what the user drew on the charts
      * @param orders       simulated orders, or none for view-only use
      * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
+     * @param books        the accounts that the blotter can show, with simulated orders first
      * @param connections  keys and logins, or null on the simulated market
      * @param onLoad       runs whenever a window loads a symbol
      * @param browser      opens a web page
      */
     public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, Drawings drawings, OrderDesk orders, Supplier<OrderDesk> connect,
-                           Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug) {
+                           List<Book> books, Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug) {
     }
 
     private static final double STEP = 30;
@@ -54,6 +56,9 @@ public final class LadderWindows {
     private long nextMeasure;
     private long nextLook;
     private ConnectionsWindow connections;
+    /** Null until it is opened for the first time. */
+    private BlotterWindow blotter;
+    private SavedBlotter savedBlotter;
     /** True from a window closing until the closing has settled. */
     private boolean settling;
     private final AnimationTimer frames = new AnimationTimer() {
@@ -61,6 +66,9 @@ public final class LadderWindows {
         public void handle(long now) {
             for (LadderWindow w : List.copyOf(windows)) {
                 w.frame(now);
+            }
+            if (blotter != null) {
+                blotter.frame(now, windows.stream().anyMatch(LadderWindow::isLive));
             }
             if (now >= nextSave) {
                 nextSave = now + SAVE_EVERY;
@@ -103,6 +111,11 @@ public final class LadderWindows {
         for (int i = 0; i < last.size(); i++) {
             open(i == 0 ? first : new Stage(), last.get(i));
         }
+        savedBlotter = store.blotter();
+        if (savedBlotter != null && savedBlotter.open()) {
+            openBlotter(first);
+            windows.getLast().toFront();
+        }
         frames.start();
     }
 
@@ -115,6 +128,14 @@ public final class LadderWindows {
             connections = new ConnectionsWindow(services.connections);
         }
         connections.open(over);
+    }
+
+    /** Opens the one blotter, or brings it to the front. */
+    void openBlotter(Stage over) {
+        if (blotter == null) {
+            blotter = new BlotterWindow(savedBlotter != null ? savedBlotter : SavedBlotter.first(over.getX(), over.getY()), this, services);
+        }
+        blotter.open();
     }
 
     void openBeside(LadderWindow from) {
@@ -155,10 +176,23 @@ public final class LadderWindows {
      */
     void closed(LadderWindow w) {
         windows.remove(w);
-        if (windows.isEmpty() && connections != null) {
-            // By itself it would keep the app running.
-            connections.close();
+        if (windows.isEmpty()) {
+            // By themselves these would keep the app running.
+            if (connections != null) {
+                connections.close();
+            }
+            if (blotter != null) {
+                blotter.close();
+            }
         }
+        settle();
+    }
+
+    void blotterClosed() {
+        settle();
+    }
+
+    private void settle() {
         settling = true;
         Platform.runLater(() -> {
             settling = false;
@@ -175,6 +209,11 @@ public final class LadderWindows {
         if (!now.isEmpty() && !now.equals(saved)) {
             saved = now;
             store.save(now);
+        }
+        SavedBlotter place = blotter == null ? null : blotter.state();
+        if (!now.isEmpty() && place != null && !place.equals(savedBlotter)) {
+            savedBlotter = place;
+            store.save(place);
         }
     }
 }

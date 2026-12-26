@@ -1,5 +1,8 @@
 package com.heuzey.genesis.orders;
 
+import com.heuzey.genesis.blotter.Book;
+import com.heuzey.genesis.feed.AccountDay;
+import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -28,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -697,6 +701,39 @@ class OrdersTest {
         at("09:30");
         quote("99.93", "99.95", "99.94");
         until("the REG order", () -> held() == 200);
+    }
+
+    @Test
+    void theBlotterSeesHowEveryOrderEnded() throws Exception {
+        List<AccountDay> days = new CopyOnWriteArrayList<>();
+        broker.followDay(new AccountFeed.DayListener() {
+            @Override
+            public void onDay(AccountDay d) {
+                days.add(d);
+            }
+
+            @Override
+            public void onUnknown(String reason) {
+            }
+        });
+        hold(250);
+        Order resting = rest(click(Side.BUY, "99.90", 100));
+        send(orders.decide(new Intent.Move(resting.id(), px("99.91"))));
+        until("the move", () -> settled() && orders.working().stream().anyMatch(o -> o.price() == px("99.91")));
+        orders.cancelAll(null);
+        until("no orders", () -> orders.working().isEmpty());
+        rest(click(Side.BUY, "99.92", 100));
+        broker.refresh();
+        List<AccountDay.Entry> all = days.getLast().orders();
+        assertEquals(List.of(AccountDay.Status.FILLED, AccountDay.Status.REPLACED, AccountDay.Status.CANCELLED, AccountDay.Status.WORKING),
+                all.stream().map(AccountDay.Entry::status).toList());
+        AccountDay.Entry bought = all.getFirst();
+        assertEquals(List.of(100L, 100L, 50L), bought.executions().stream().map(e -> e.shares().longValue()).toList());
+        assertEquals(0, new BigDecimal("100.01").compareTo(bought.average()));
+        assertEquals(DAY, days.getLast().date());
+        AccountDay.Holding held = days.getLast().positions().get("TEST");
+        assertEquals(new BigDecimal("250"), held.shares());
+        assertEquals(0, new BigDecimal("100").compareTo(held.price()));
     }
 
     @Test

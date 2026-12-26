@@ -9,6 +9,10 @@ import javafx.scene.layout.Region;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Locale;
+
 /** The colors and small pieces of styling that several views share. */
 final class Look {
 
@@ -71,6 +75,18 @@ final class Look {
         icon.setStroke(Color.web(TEXT));
         icon.setStrokeWidth(thickness);
         return icon;
+    }
+
+    /** With thousands separators, such as 1,250. */
+    static String shares(BigDecimal n) {
+        BigDecimal s = n.stripTrailingZeros();
+        return String.format(Locale.US, "%,." + Math.max(0, s.scale()) + "f", s);
+    }
+
+    /** With a sign, such as +1,250.00. */
+    static String money(BigDecimal n) {
+        BigDecimal cents = n.setScale(2, RoundingMode.HALF_UP);
+        return String.format(Locale.US, cents.signum() == 0 ? "%,.2f" : "%+,.2f", cents.signum() == 0 ? BigDecimal.ZERO : cents);
     }
 
     static void fixHeight(Region r, double height) {

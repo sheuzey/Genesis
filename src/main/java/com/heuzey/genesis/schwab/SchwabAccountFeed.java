@@ -1,11 +1,15 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.FeedInfo;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -21,6 +25,7 @@ public final class SchwabAccountFeed implements AccountFeed {
     private final AtomicBoolean queued = new AtomicBoolean();
     /** Every listener, with the symbol it follows. */
     private final Map<Listener, String> following = new ConcurrentHashMap<>();
+    private final Set<DayListener> days = ConcurrentHashMap.newKeySet();
     private final SchwabAccount account;
     /** Set when only a new login can help, so a rejected login is not sent again and again. Reader thread only. */
     private boolean needsLogin;
@@ -50,6 +55,17 @@ public final class SchwabAccountFeed implements AccountFeed {
         following.remove(listener);
     }
 
+    @Override
+    public void followDay(DayListener listener) {
+        days.add(listener);
+        refresh();
+    }
+
+    @Override
+    public void unfollowDay(DayListener listener) {
+        days.remove(listener);
+    }
+
     /** Many calls at once cause one read. */
     @Override
     public void refresh() {
@@ -64,12 +80,13 @@ public final class SchwabAccountFeed implements AccountFeed {
     @Override
     public void close() {
         following.clear();
+        days.clear();
         reader.shutdownNow();
     }
 
     /** One look at the account serves every listener. */
     private void read() {
-        if (following.isEmpty()) {
+        if (following.isEmpty() && days.isEmpty()) {
             return;
         }
         Map<Listener, String> now = Map.copyOf(following);
@@ -77,12 +94,17 @@ public final class SchwabAccountFeed implements AccountFeed {
             needsLogin = false;
             Account a = fetch();
             now.forEach((listener, symbol) -> tell(listener, symbol, () -> listener.onSnapshot(a.snapshot(symbol))));
+            if (!days.isEmpty()) {
+                AccountDay day = a.day(LocalDate.now(FeedInfo.MARKET));
+                days.forEach(d -> d.onDay(day));
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             needsLogin = e instanceof SchwabAuth.LoginRequired;
             String why = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "could not read the account";
             now.forEach((listener, symbol) -> tell(listener, symbol, () -> listener.onUnknown(why)));
+            days.forEach(d -> d.onUnknown(why));
         }
     }
 
@@ -96,6 +118,10 @@ public final class SchwabAccountFeed implements AccountFeed {
         Snapshot snapshot(String symbol) {
             return new Snapshot(symbol, SchwabMessages.position(positions, symbol), SchwabMessages.openOrders(orders, symbol),
                     SchwabMessages.ids(orders), refused, fills, asOf);
+        }
+
+        AccountDay day(LocalDate date) {
+            return AccountDay.of(date, SchwabMessages.entries(orders, refused), SchwabMessages.holdings(positions), asOf);
         }
     }
 
