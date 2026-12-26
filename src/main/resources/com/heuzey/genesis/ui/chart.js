@@ -623,7 +623,7 @@ function legend() {
     // In a small chart only the studies, or the text would cover the candles.
     const small = get('chart').clientWidth < 420 || get('chart').clientHeight < 240;
     get('prices').innerHTML = !r ? '' : (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
-        + plain('C', text(r[CLOSE], digits)) + (has('VOLUME') ? plain('Vol', short(r[VOLUME])) : '') + '<br>')
+        + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + (has('VOLUME') ? plain('Vol', short(r[VOLUME])) : '') + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
     const macd = studies.find(s => s.kind === 'MACD');
