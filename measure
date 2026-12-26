@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 
 # Ask for what is missing, so IntelliJ can start these without anything typed in advance.
-if [ $# -eq 1 ] && [[ $1 == preview || $1 == run ]]; then
+if [ $# -eq 1 ] && [[ $1 == preview || $1 == run || $1 == news ]]; then
     read -rp "Symbol: " symbol
     set -- "$1" "$symbol"
     if [ "$1" = preview ]; then

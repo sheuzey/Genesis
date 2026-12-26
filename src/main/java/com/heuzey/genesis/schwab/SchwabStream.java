@@ -31,11 +31,20 @@ public final class SchwabStream implements KeptConnection.Stream {
     }
 
     /** Schwab answered a request with an error. The stream itself still works. */
-    static final class Refused extends IOException {
+    static class Refused extends IOException {
         Refused(String message) {
             super(message);
         }
     }
+
+    /** Schwab did not answer a request that the caller can do without. */
+    static final class NoAnswer extends Refused {
+        NoAnswer(String message) {
+            super(message);
+        }
+    }
+
+    private static final Duration PATIENCE = Duration.ofSeconds(15);
 
     private final JsonNode info;
     private final Listener listener;
@@ -73,13 +82,22 @@ public final class SchwabStream implements KeptConnection.Stream {
     }
 
     public void subscribe(String service, String symbol, String fields) throws Exception {
+        subscribe(service, symbol, fields, null);
+    }
+
+    /** @param patience how long to wait for a service that is not essential, which then ends in {@link NoAnswer} */
+    void subscribe(String service, String symbol, String fields, Duration patience) throws Exception {
         Set<String> symbols = subscribed.computeIfAbsent(service, s -> ConcurrentHashMap.newKeySet());
-        request(service, symbols.isEmpty() ? "SUBS" : "ADD", Map.of("keys", symbol, "fields", fields));
+        request(service, symbols.isEmpty() ? "SUBS" : "ADD", Map.of("keys", symbol, "fields", fields), patience);
         symbols.add(symbol);
     }
 
     public void unsubscribe(String service, String symbol) throws Exception {
-        request(service, "UNSUBS", Map.of("keys", symbol));
+        unsubscribe(service, symbol, null);
+    }
+
+    void unsubscribe(String service, String symbol, Duration patience) throws Exception {
+        request(service, "UNSUBS", Map.of("keys", symbol), patience);
         subscribed.getOrDefault(service, Set.of()).remove(symbol);
     }
 
@@ -108,6 +126,11 @@ public final class SchwabStream implements KeptConnection.Stream {
     }
 
     private void request(String service, String command, Map<String, String> parameters) throws Exception {
+        request(service, command, parameters, null);
+    }
+
+    /** @param patience null for a request that the stream is no use without */
+    private void request(String service, String command, Map<String, String> parameters, Duration patience) throws Exception {
         String id = String.valueOf(nextId.getAndIncrement());
         ObjectNode root = Json.MAPPER.createObjectNode();
         ObjectNode request = root.putArray("requests").addObject();
@@ -121,12 +144,13 @@ public final class SchwabStream implements KeptConnection.Stream {
         waiting.put(id, answer);
         try {
             socket.send(root.toString());
-            answer.get(15, TimeUnit.SECONDS);
+            answer.get((patience == null ? PATIENCE : patience).toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
             String why = service + " " + command + " failed: " + e.getCause().getMessage();
             throw e.getCause() instanceof Refused ? new Refused(why) : new IOException(why);
         } catch (TimeoutException e) {
-            throw new IOException(service + " " + command + " got no answer from Schwab");
+            String why = service + " " + command + " got no answer from Schwab";
+            throw patience == null ? new IOException(why) : new NoAnswer(why);
         } finally {
             waiting.remove(id);
         }

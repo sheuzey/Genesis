@@ -7,13 +7,21 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 
-/** Schwab's candles, from all exchanges. */
+/**
+ * Schwab's candles, from all exchanges. Its days go back to the listing or the 1980s, but its minutes only some weeks
+ * (1 minute) or nine months (the others). So older minutes come from another source.
+ */
 public final class SchwabPrices implements PriceHistory {
 
-    private final SchwabRest rest;
+    /** Before anything that Schwab has. */
+    private static final Instant BEGINNING = Instant.parse("1971-01-01T05:00:00Z");
 
-    public SchwabPrices(SchwabRest rest) {
+    private final SchwabRest rest;
+    private final Older older;
+
+    public SchwabPrices(SchwabRest rest, Older older) {
         this.rest = rest;
+        this.older = older;
     }
 
     @Override
@@ -22,7 +30,12 @@ public final class SchwabPrices implements PriceHistory {
     }
 
     @Override
+    public Older older() {
+        return older;
+    }
+
+    @Override
     public List<Bar> days(String symbol) throws IOException, InterruptedException {
-        return SchwabMessages.candles(rest.dailyPrices(symbol, "year", 2));
+        return SchwabMessages.candles(rest.dailyPrices(symbol, BEGINNING, Instant.now()));
     }
 }

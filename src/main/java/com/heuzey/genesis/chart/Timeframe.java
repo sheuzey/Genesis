@@ -14,9 +14,13 @@ public enum Timeframe {
 
     M1("1m", 1, 5), M5("5m", 5, 20), M15("15m", 15, 60), M30("30m", 30, 90), H1("1h", 60, 180), DAY("1D", 0, 0);
 
+    /** From 4 AM to 8 PM, in seconds. */
+    private static final long DAY_BEGINS = 4 * 3600;
+    private static final long DAY_LASTS = 16 * 3600;
+
     private final String label;
     private final int minutes;
-    /** How many calendar days back the chart begins. */
+    /** How many calendar days the chart has at first. Older ones follow when the user looks for them. */
     private final int lookBack;
 
     Timeframe(String label, int minutes, int lookBack) {
@@ -39,15 +43,40 @@ public enum Timeframe {
         return label;
     }
 
+    long seconds() {
+        return this == DAY ? 86_400 : minutes * 60L;
+    }
+
     /** When the candle that holds this moment began. Both are in seconds since 1970. */
     long start(long time) {
         return this == DAY ? midnight(date(time)) : Math.floorDiv(time, minutes * 60L) * minutes * 60;
     }
 
+    /** How much of its candle has passed at this moment, from 0 to 1. A day counts from the first trades to the last. */
+    double part(long time) {
+        return this == DAY ? Math.clamp((time - midnight(date(time)) - DAY_BEGINS) / (double) DAY_LASTS, 0, 1)
+                : (time - start(time)) / (double) seconds();
+    }
+
+    /** The moment when this much of the candle has passed. */
+    long within(long start, double part) {
+        return part <= 0 ? start : start + (this == DAY ? DAY_BEGINS + Math.round(part * DAY_LASTS) : Math.round(part * seconds()));
+    }
+
+    /** Where the first candles begin, in seconds. */
+    long first(LocalDate today) {
+        return midnight(today.minusDays(lookBack));
+    }
+
     /** Candles from well before this day up to now. They can be smaller than wanted, so {@link #join} them. */
     List<Bar> read(PriceHistory history, String symbol, LocalDate today) throws Exception {
-        return this == DAY ? history.days(symbol)
-                : history.minutes(symbol, Math.min(minutes, 30), Instant.ofEpochSecond(midnight(today.minusDays(lookBack))));
+        return this == DAY ? history.days(symbol) : history.minutes(symbol, Math.min(minutes, 30), Instant.ofEpochSecond(first(today)));
+    }
+
+    /** The next candles before this moment, or none at the beginning. Join them too. */
+    List<Bar> readOlder(PriceHistory history, String symbol, long before) throws Exception {
+        // All days come at once.
+        return this == DAY ? List.of() : history.older().older(symbol, minutes, Instant.ofEpochSecond(before));
     }
 
     /** Puts smaller candles together. */

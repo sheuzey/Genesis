@@ -27,6 +27,8 @@ class CandlesTest {
     private final TestClock clock = new TestClock();
     private final List<Bar> minutes = new ArrayList<>();
     private final List<Bar> days = new ArrayList<>();
+    /** The source for older ones, which gives two at a time. */
+    private final List<Bar> older = new ArrayList<>();
     private final List<String> reads = new ArrayList<>();
     private boolean broken;
     private final Candles candles = new Candles("TEST", new PriceHistory() {
@@ -42,6 +44,16 @@ class CandlesTest {
             reads.add("days");
             fail();
             return days;
+        }
+
+        @Override
+        public Older older() {
+            return (symbol, size, before) -> {
+                reads.add(size + " before " + before);
+                fail();
+                List<Bar> known = older.stream().filter(b -> b.time() < before.getEpochSecond()).toList();
+                return known.subList(Math.max(0, known.size() - 2), known.size());
+            };
         }
 
         private void fail() throws IOException {
@@ -173,6 +185,69 @@ class CandlesTest {
         candles.tick(List.of(Timeframe.M1));
         assertNull(candles.message(Timeframe.M1));
         assertEquals(1, candles.past(Timeframe.M1).size());
+    }
+
+    @Test
+    void olderCandlesComeOnRequestUntilTheBeginning() {
+        long hour = Instant.parse("2020-03-02T15:00:00Z").getEpochSecond();
+        for (int i = 0; i < 3; i++) {
+            older.add(bar(hour + i * 3600, 10 + i, 20, 5, 11 + i, 100));
+        }
+        minutes.add(bar(FRIDAY, 10, 12, 9, 11, 100));
+        candles.wantOlder(Timeframe.H1);
+        live(Timeframe.H1);
+        candles.tick(List.of(Timeframe.H1));
+        assertEquals(1, candles.past(Timeframe.H1).size(), "nobody asked while there was nothing to see");
+        candles.wantOlder(Timeframe.H1);
+        assertEquals("Loading older prices…", candles.olderMessage(Timeframe.H1));
+        candles.tick(List.of(Timeframe.H1));
+        assertNull(candles.olderMessage(Timeframe.H1));
+        assertEquals("60 before 2026-01-02T20:00:00Z", reads.getLast());
+        assertEquals(List.of(hour + 3600, hour + 7200, FRIDAY), candles.past(Timeframe.H1).stream().map(Bar::time).toList());
+        candles.tick(List.of(Timeframe.H1));
+        assertEquals("60 before 2026-01-02T20:00:00Z", reads.getLast(), "one request brings one piece");
+        for (int i = 0; i < 3; i++) {
+            candles.wantOlder(Timeframe.H1);
+            candles.tick(List.of(Timeframe.H1));
+        }
+        assertEquals(older.getFirst(), candles.past(Timeframe.H1).getFirst());
+        assertEquals(1, reads.stream().filter(r -> r.equals("60 before 2020-03-02T15:00:00Z")).count(), "the beginning is asked for once");
+        assertNull(candles.olderMessage(Timeframe.H1));
+    }
+
+    @Test
+    void olderCandlesOfAQuietStockBeginBeforeTheFirstDays() {
+        live(Timeframe.M5);
+        candles.wantOlder(Timeframe.M5);
+        candles.tick(List.of(Timeframe.M5));
+        assertEquals("5 before 2025-12-16T05:00:00Z", reads.getLast());
+        // All days come at once, so there is nothing to ask for.
+        days.add(bar(FRIDAY, 10, 12, 9, 11, 1_000));
+        candles.tick(List.of(Timeframe.DAY));
+        int before = reads.size();
+        candles.wantOlder(Timeframe.DAY);
+        candles.tick(List.of(Timeframe.DAY));
+        assertEquals(before, reads.size());
+    }
+
+    @Test
+    void withoutOlderCandlesTheOthersStay() {
+        minutes.add(bar(FRIDAY, 10, 12, 9, 11, 100));
+        live(Timeframe.M1);
+        broken = true;
+        candles.wantOlder(Timeframe.M1);
+        candles.tick(List.of(Timeframe.M1));
+        assertEquals("No older prices yet: Schwab answered HTTP 500 for the price history", candles.olderMessage(Timeframe.M1));
+        assertNull(candles.message(Timeframe.M1));
+        assertEquals(1, candles.past(Timeframe.M1).size());
+        int before = reads.size();
+        candles.tick(List.of(Timeframe.M1));
+        assertEquals(before, reads.size(), "not at once");
+        broken = false;
+        older.add(bar(FRIDAY - 60, 10, 12, 9, 11, 100));
+        clock.now = NOW.plusSeconds(11);
+        candles.tick(List.of(Timeframe.M1));
+        assertEquals(2, candles.past(Timeframe.M1).size());
     }
 
     @Test

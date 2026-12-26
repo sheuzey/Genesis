@@ -2,6 +2,8 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.NewsSetup;
+import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.net.Json;
@@ -35,7 +37,7 @@ public final class SavedWindows {
     /**
      * What the user set in a window, apart from its place and its charts.
      *
-     * @param expanded    which chart fills the window, counted as in {@link Dock#items}, or -1
+     * @param expanded    which chart (or the news) fills the window, counted as in {@link Dock#items}, or -1
      * @param step        how many price steps one ladder row covers
      * @param quantity    shares per order
      * @param minimumSize the smallest trade on the tape
@@ -55,14 +57,14 @@ public final class SavedWindows {
      * One window.
      *
      * @param divider the ladder's part of the width that it shares with the tape, from 0 to 1
-     * @param share   the charts' part of the whole width, or 0 without a chart
-     * @param charts  null without a chart
+     * @param share   the part of the whole width for the charts and the news, or 0 without any
+     * @param charts  those and how they are docked, or null without any
      * @param symbol  null if none was loaded
      */
-    public record Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol,
+    public record Saved(double x, double y, double width, double height, double divider, double share, Dock<PaneSetup> charts, String symbol,
                         Settings settings) {
 
-        Saved(double x, double y, double width, double height, double divider, double share, Dock<ChartSetup> charts, String symbol) {
+        Saved(double x, double y, double width, double height, double divider, double share, Dock<PaneSetup> charts, String symbol) {
             this(x, y, width, height, divider, share, charts, symbol, Settings.DEFAULT);
         }
 
@@ -149,13 +151,14 @@ public final class SavedWindows {
                 Math.clamp(w.path("minimumSize").asLong(usual.minimumSize), 0, TapePane.MOST_MINIMUM), List.copyOf(columns));
     }
 
-    private static void write(Dock<ChartSetup> dock, ObjectNode to) {
+    private static void write(Dock<PaneSetup> dock, ObjectNode to) {
         switch (dock) {
-            case Dock.Leaf<ChartSetup>(ChartSetup chart) -> {
+            case Dock.Leaf<PaneSetup>(NewsSetup news) -> to.put("news", true);
+            case Dock.Leaf<PaneSetup>(ChartSetup chart) -> {
                 ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("macd", chart.macd()).putArray("studies");
                 chart.studies().forEach(s -> studies.add(s.label()));
             }
-            case Dock.Split<ChartSetup> split -> {
+            case Dock.Split<PaneSetup> split -> {
                 ArrayNode parts = to.put("stacked", split.stacked()).putArray("parts");
                 split.parts().forEach(p -> write(p.dock(), parts.addObject().put("share", p.share())));
             }
@@ -163,16 +166,19 @@ public final class SavedWindows {
     }
 
     /** Null if there are none. Whatever cannot be read is left out. */
-    private static Dock<ChartSetup> charts(JsonNode n) {
+    private static Dock<PaneSetup> charts(JsonNode n) {
         if (n.has("parts")) {
-            List<Dock.Part<ChartSetup>> parts = new ArrayList<>();
+            List<Dock.Part<PaneSetup>> parts = new ArrayList<>();
             for (JsonNode p : n.path("parts")) {
-                Dock<ChartSetup> dock = charts(p);
+                Dock<PaneSetup> dock = charts(p);
                 if (dock != null) {
                     parts.add(new Dock.Part<>(Math.clamp(p.path("share").asDouble(1), 0.05, 1), dock));
                 }
             }
             return Dock.split(n.path("stacked").asBoolean(false), parts);
+        }
+        if (n.path("news").asBoolean(false)) {
+            return new Dock.Leaf<>(new NewsSetup());
         }
         if (!n.has("timeframe")) {
             return null;

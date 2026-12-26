@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /** Made-up markets for testing the display, one per symbol. Every ten seconds, 5,000 trades arrive within one second. */
@@ -23,6 +24,8 @@ public final class ReplayFeed implements TradeFeed {
     private static final int DEPTH_TICKS = 50 / TICK_MS;
     private static final int LEVELS = 40;
     private static final String[] EXCHANGES = {"V", "Q", "P", "N", "K", "Z", "D"};
+
+    private static final long NEWS_EVERY_MS = 30_000;
 
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("replay").factory());
@@ -97,12 +100,79 @@ public final class ReplayFeed implements TradeFeed {
         };
     }
 
+    /** Made-up headlines, with a new one now and then. */
+    public NewsFeed news() {
+        return new NewsFeed() {
+            /** What one listener gets. */
+            private final class Reader {
+                private final String symbol;
+                private final Listener listener;
+                private final List<Headline> older;
+                private int sent;
+                private int added;
+
+                Reader(String symbol, Listener listener) {
+                    this.symbol = symbol;
+                    this.listener = listener;
+                    older = MadeUpNews.until(symbol, Instant.now());
+                }
+
+                void begin() {
+                    listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+                    more();
+                }
+
+                void more() {
+                    int end = Math.min(older.size(), sent + MadeUpNews.AT_ONCE);
+                    older.subList(sent, end).forEach(listener::onHeadline);
+                    sent = end;
+                }
+
+                void add() {
+                    added++;
+                    listener.onHeadline(MadeUpNews.one(symbol, MadeUpNews.ALL + added, Instant.now()));
+                }
+            }
+
+            // Used on the timer thread only.
+            private final Map<Listener, Reader> readers = new HashMap<>();
+            private ScheduledFuture<?> adding;
+
+            @Override
+            public void subscribe(String symbol, Listener listener) {
+                timer.execute(() -> {
+                    if (adding == null) {
+                        adding = timer.scheduleAtFixedRate(() -> readers.values().forEach(Reader::add), NEWS_EVERY_MS, NEWS_EVERY_MS, TimeUnit.MILLISECONDS);
+                    }
+                    Reader reader = new Reader(symbol, listener);
+                    readers.put(listener, reader);
+                    reader.begin();
+                });
+            }
+
+            @Override
+            public void unsubscribe(Listener listener) {
+                timer.execute(() -> readers.remove(listener));
+            }
+
+            @Override
+            public void more(String symbol) {
+                timer.execute(() -> readers.values().stream().filter(r -> r.symbol.equals(symbol)).forEach(Reader::more));
+            }
+        };
+    }
+
     /** Made-up candles that end at the price where the market began, and go on with its own trades. */
     public PriceHistory history() {
         return new PriceHistory() {
             @Override
             public List<Bar> minutes(String symbol, int size, Instant from) throws Exception {
                 return read(symbol).stream().filter(b -> b.time() >= from.getEpochSecond()).toList();
+            }
+
+            @Override
+            public Older older() {
+                return (symbol, size, before) -> timer.submit(() -> markets.computeIfAbsent(symbol, Market::new).older(size, before.getEpochSecond())).get();
             }
 
             @Override
@@ -134,6 +204,8 @@ public final class ReplayFeed implements TradeFeed {
         /** Null until a chart asks. */
         private List<Bar> older;
         private final List<Bar> minutes = new ArrayList<>();
+        /** The price at the start of older candles, by their time, so that what comes before fits. */
+        private final Map<Long, Long> opened = new HashMap<>();
 
         Market(String symbol) {
             this.symbol = symbol;
@@ -147,6 +219,21 @@ public final class ReplayFeed implements TradeFeed {
             List<Bar> all = new ArrayList<>(older);
             all.addAll(minutes);
             return all;
+        }
+
+        /** Goes on before a candle that it gave earlier, or before the minutes. */
+        private List<Bar> older(int size, long before) {
+            List<Bar> known = minutes();
+            Bar oldest = known.getFirst();
+            if (before > oldest.time()) {
+                return known.stream().filter(b -> b.time() < before).toList();
+            }
+            if (before < oldest.time() - MadeUpHistory.OLDEST_MINUTES) {
+                return List.of();
+            }
+            List<Bar> result = MadeUpHistory.candles(new Random(symbol.hashCode() + before), before, opened.getOrDefault(before, oldest.open()), size, 5_000);
+            opened.put(result.getFirst().time(), result.getFirst().open());
+            return result;
         }
 
         private void addToMinute(long price, long shares) {

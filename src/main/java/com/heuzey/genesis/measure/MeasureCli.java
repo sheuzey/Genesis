@@ -1,5 +1,8 @@
 package com.heuzey.genesis.measure;
 
+import com.heuzey.genesis.alpaca.AlpacaNews;
+import com.heuzey.genesis.alpaca.AlpacaPrices;
+import com.heuzey.genesis.alpaca.AlpacaRest;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
@@ -13,6 +16,7 @@ import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabGateway;
 import com.heuzey.genesis.schwab.SchwabLogin;
+import com.heuzey.genesis.schwab.SchwabNews;
 import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
@@ -33,12 +37,16 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -57,30 +65,36 @@ public final class MeasureCli {
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
                 --alpaca FEED  iex (default), sip or test
+              news SYMBOL      List what Alpaca's archive and Schwab's news feed send for one symbol
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
             """;
+
+    private static final String SYMBOL = "[A-Z][A-Z0-9./]{0,9}";
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET);
 
     private final SecretStore secrets;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     private final SchwabAuth auth;
     private final SchwabRest rest;
     private final URI alpaca;
+    private final AlpacaRest archive;
     private final Path root;
     private final URI api;
 
-    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, Path root) {
+    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, URI alpacaData, Path root) {
         this.secrets = secrets;
         this.api = schwabApi;
         this.auth = new SchwabAuth(http, schwabApi, secrets, Clock.systemUTC());
         this.rest = new SchwabRest(http, schwabApi, auth);
         this.alpaca = alpaca;
+        this.archive = new AlpacaRest(http, alpacaData, secrets);
         this.root = root;
     }
 
     public static void main(String[] args) {
-        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, Path.of(""));
+        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE, Path.of(""));
         int exit;
         try {
             exit = cli.dispatch(args);
@@ -100,6 +114,7 @@ public final class MeasureCli {
             case "login" -> login();
             case "check" -> check();
             case "run" -> run(args);
+            case "news" -> news(args, Duration.ofSeconds(15));
             case "preview" -> preview(args);
             case "logout" -> {
                 auth.logout();
@@ -167,17 +182,28 @@ public final class MeasureCli {
         readHours(rest.equityHours(), hours);
         System.out.println("Session times: " + (hours.sessionHours.isEmpty() ? "none returned, market may be closed today"
                 : String.join("; ", hours.sessionHours)));
-        long latest = 0;
-        for (JsonNode day : rest.dailyPrices("SPY", "month", 1).path("candles")) {
-            latest = Math.max(latest, day.path("datetime").asLong());
-        }
-        System.out.println("Daily prices: " + (latest == 0 ? "MISSING"
-                : "OK, latest day " + Instant.ofEpochMilli(latest).atZone(FeedInfo.MARKET).toLocalDate()));
-        List<Bar> minutes = new SchwabPrices(rest).minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
+        SchwabPrices prices = new SchwabPrices(rest, new AlpacaPrices(archive));
+        List<Bar> days = prices.days("SPY");
+        System.out.println("Daily prices: " + (days.isEmpty() ? "MISSING" : "OK, " + days.size() + " days from " + day(days.getFirst()) + " to " + day(days.getLast())));
+        List<Bar> minutes = prices.minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
         System.out.println("One-minute prices: " + (minutes.isEmpty() ? "MISSING"
                 : "OK, newest from " + local(Instant.ofEpochSecond(minutes.getLast().time())) + ", now " + local(Instant.now())));
         System.out.println("Alpaca keys: " + (secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
                 ? "stored (tested when you run a measurement)" : "MISSING"));
+        try {
+            // Where it begins, and whether the candles before the ones from Schwab are there.
+            for (Instant before : List.of(Instant.now().minus(Duration.ofDays(5)), Instant.parse("2016-02-01T00:00:00Z"))) {
+                List<Bar> older = prices.older().older("SPY", 1, before);
+                System.out.println("Older one-minute prices: " + (older.isEmpty() ? "MISSING before " + before
+                        : "OK, " + older.size() + " from " + day(older.getFirst()) + " to " + day(older.getLast())));
+            }
+        } catch (IOException e) {
+            System.out.println("Older one-minute prices: " + e.getMessage());
+        }
+    }
+
+    private static LocalDate day(Bar bar) {
+        return Instant.ofEpochSecond(bar.time()).atZone(FeedInfo.MARKET).toLocalDate();
     }
 
     /** Uses only Schwab's preview call, which checks an order without placing it. */
@@ -204,6 +230,56 @@ public final class MeasureCli {
         }
     }
 
+    /** What both sources have. Schwab's docs do not mention its news feed, so this shows whether it works and what is in it. */
+    void news(String[] args, Duration wait) throws Exception {
+        String symbol = args.length == 2 ? args[1].toUpperCase(Locale.ROOT) : "";
+        if (!symbol.matches(SYMBOL)) {
+            throw new IllegalArgumentException("Check the options.\n" + USAGE);
+        }
+        try (AlpacaNews articles = new AlpacaNews(archive)) {
+            System.out.println(NewsReport.of("Alpaca's newest page for " + symbol, articles.newest(symbol).headlines()));
+        } catch (IOException e) {
+            System.out.println("No news from Alpaca: " + e.getMessage() + "\n");
+        }
+        // Genesis asks for a second symbol with another command, so that is tried as well.
+        String second = symbol.equals("AAPL") ? "MSFT" : "AAPL";
+        Map<String, List<JsonNode>> received = new ConcurrentHashMap<>();
+        Path capture = root.resolve("local/captures/NEWS-" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + STAMP.format(Instant.now()) + ".jsonl");
+        Files.createDirectories(capture.getParent());
+        SchwabStream stream = SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), new SchwabStream.Listener() {
+            @Override
+            public void onData(String service, JsonNode content, Arrival at) {
+                received.computeIfAbsent(content.path("key").asString("?"), k -> new CopyOnWriteArrayList<>()).add(content);
+            }
+
+            @Override
+            public void onLost(String reason) {
+                System.out.println("Connection lost: " + reason);
+            }
+        });
+        try {
+            for (String s : List.of(symbol, second)) {
+                try {
+                    stream.subscribe(SchwabNews.SERVICE, s, SchwabNews.FIELDS);
+                    System.out.println("Schwab accepted the request for " + s + ". Listening for " + wait.toSeconds() + " seconds.");
+                    Thread.sleep(wait);
+                } catch (IOException e) {
+                    System.out.println("No news for " + s + ": " + e.getMessage());
+                }
+            }
+        } finally {
+            stream.close();
+        }
+        List<String> raw = new ArrayList<>();
+        for (String s : List.of(symbol, second)) {
+            List<JsonNode> all = received.getOrDefault(s, List.of());
+            all.forEach(c -> raw.add(c.toString()));
+            System.out.println("\n" + NewsReport.ofMessages("Schwab's feed for " + s, all));
+        }
+        Files.write(capture, raw);
+        System.out.println("Raw messages: " + capture);
+    }
+
     private void run(String[] args) throws Exception {
         String symbol = null;
         double minutes = 10;
@@ -220,7 +296,7 @@ public final class MeasureCli {
                 default -> symbol = args[i].toUpperCase(Locale.ROOT);
             }
         }
-        if (symbol == null || !symbol.matches("[A-Z][A-Z0-9./]{0,9}") || !(minutes > 0 && minutes <= 480)
+        if (symbol == null || !symbol.matches(SYMBOL) || !(minutes > 0 && minutes <= 480)
                 || !only.matches("|schwab|alpaca") || !feed.matches("iex|sip|test")) {
             throw new IllegalArgumentException("Check the options.\n" + USAGE);
         }
@@ -231,8 +307,7 @@ public final class MeasureCli {
     void measure(String symbol, Duration length, boolean useSchwab, boolean useAlpaca, String feed) throws Exception {
         Instant started = Instant.now();
         Measurement m = new Measurement(symbol, started);
-        String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET).format(started);
-        Path capture = root.resolve("local/captures/" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + stamp + ".jsonl");
+        Path capture = root.resolve("local/captures/" + symbol.replaceAll("[^A-Z0-9]", "_") + "-" + STAMP.format(started) + ".jsonl");
         Files.createDirectories(capture.getParent());
         CountDownLatch stop = new CountDownLatch(1);
         CountDownLatch written = new CountDownLatch(1);

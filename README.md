@@ -1,10 +1,10 @@
 # Genesis
 
-A desktop app for trading US stocks through Charles Schwab. Each window shows charts, a price ladder with click-to-trade orders, and a live Time & Sales tape, all for the same symbol. Open one window for each stock you follow.
+A desktop app for trading US stocks through Charles Schwab. Each window shows charts, news, a price ladder with click-to-trade orders, and a live Time & Sales tape, all for the same symbol. Open one window for each stock you follow.
 
-![Charts, the ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
+![A chart, news, the ladder and Time & Sales on the built-in simulated market](docs/genesis.png)
 
-> **Not yet tested with real money.** Orders are simulated at every launch. Real orders through Schwab are written, but have only been tested against a fake Schwab server so far, and so have the live data connections.
+> **Not yet tested with real money.** Orders are simulated at every launch. Real orders through Schwab are written, but have only been tested against a fake Schwab server so far.
 
 ## Status
 
@@ -16,8 +16,9 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | 4. Simulated trading | Done |
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
 | 6. Login screen | Done; not yet tried with a real Schwab login |
-| Charts | Built; not yet tried with live Schwab data |
-| Later | Hotkeys, more saved settings |
+| Charts | In use with live Schwab data; the older prices from Alpaca are not yet tried |
+| News | In use with live Schwab data; the archive from Alpaca is not yet tried |
+| Later | Hotkeys |
 
 ## What it does
 
@@ -26,6 +27,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - Row steps from $0.01 to $5.00
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
 - Your average price highlighted in yellow, and your profit or loss at every price
+- The price levels you mark on the charts, highlighted in the color they have there
 - A preview of each order before you send it, with the profit or loss if it fills
 
 **Orders** (simulated, or real after clicking **Go live**)
@@ -43,7 +45,14 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
 - Your average price and open orders as lines
-- Prices come from Schwab. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
+- **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch. The color box beside the two buttons sets one color for all of them, on every chart and the ladder.
+- Daily charts go back as far as Schwab has prices, for older companies to the 1980s. The others load older candles as you scroll to the left, back to 2016. **Latest** returns to the newest candle.
+- Prices come from Schwab, and for the older minute candles from Alpaca, whose free plan is enough. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
+
+**News**
+- The **News** button in the top bar shows or hides the headlines for the window's symbol, newest first, with new ones as they come in and older ones as you scroll down. Click a headline to read its story or open the article in the browser, if the source has them.
+- The panel sits to the left of the ladder with the charts. Dock it, resize it or make it fill the window in the same way.
+- News comes from Alpaca's archive, which starts in 2015, and from Schwab's live feed, which has only the newest headlines. An article that both have is listed once. Schwab's own documentation does not mention its feed, so it could change or stop. If one of the two fails, the panel says so and the other carries on.
 
 **Time & Sales**
 - Trades at or above the ask in green, at or below the bid in red
@@ -52,7 +61,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
-- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols and charts, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
@@ -90,8 +99,9 @@ In IntelliJ, pick a run configuration:
 | `Genesis (replay)` | The simulated market |
 | `Genesis (live IEX)` | Live data, starting with simulated orders |
 | `Genesis (view only)` | Your real Schwab position and orders, without order entry |
-| `Check 1: connections` | Tests the Schwab login, account access and market hours |
+| `Check 1: connections` | Tests the Schwab login, account access and market hours, and shows how far back prices go |
 | `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
+| `Check 3: news` | Asks for a symbol and lists the news that Alpaca and Schwab have for it. Quit Genesis first. |
 | `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
 
 ### Options
@@ -145,12 +155,13 @@ Open ladders then connect by themselves. A Schwab login lasts about 7 days. The 
 
 Keys and logins are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
-The same from the terminal, plus two checks:
+The same from the terminal, plus three checks:
 
 ```bash
 ./measure keys     # store the keys
 ./measure login    # log in to Schwab
 ./measure check    # test the connections
+./measure news SYMBOL    # list the news from Alpaca and Schwab
 ./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
 ```
 
@@ -176,17 +187,17 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 
 | Package | Contents |
 |---|---|
-| `ui` | The windows, with their chart, ladder and tape views |
-| `chart` | Candles, studies and the layout of the charts, without UI code |
+| `ui` | The windows, with their chart, news, ladder and tape views |
+| `chart` | Candles, studies, drawings and the layout of the charts and news, without UI code |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
-| `feed` | Feed interfaces, the newest market and account state, reconnecting, the simulated market |
+| `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
 | `schwab`, `alpaca` | Connections to the two providers. Only `SchwabGateway` can send real orders. |
 | `net` | JSON and WebSocket helpers |
 | `connections` | What is connected, and what is missing. No UI code |
 | `secrets` | Keys and logins in the macOS Keychain |
 | `measure` | The `./measure` tool |
 
-Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window.
+Order requests are logged in `~/Library/Logs/Genesis`, in separate files for simulated and live orders. The open windows are saved in `~/Library/Application Support/Genesis/windows.json`; delete it to start with one window. Your price levels and lines are next to it, in `drawings.json`.
 
 The charts are drawn by [Lightweight Charts](https://www.tradingview.com/lightweight-charts/) from TradingView, which is included under the Apache License 2.0. Its [license](src/main/resources/com/heuzey/genesis/ui/lightweight-charts.LICENSE.txt) is next to it.
