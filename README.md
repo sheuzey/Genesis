@@ -44,6 +44,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - The arrows at the top right of a chart make it fill the window, and put it back. The ladder and tape keep running behind it.
 - 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
+- The top left of a chart shows the open, high, low, close, range (high minus low) and volume of the candle under the mouse, or of the newest one.
 - Your average price and open orders as lines
 - **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch. The color box beside the two buttons sets one color for all of them, on every chart and the ladder.
 - Daily charts go back as far as Schwab has prices, for older companies to the 1980s. The others load older candles as you scroll to the left, back to 2016. **Latest** returns to the newest candle.
