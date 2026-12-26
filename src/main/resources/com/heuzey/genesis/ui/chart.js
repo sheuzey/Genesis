@@ -6,7 +6,6 @@
 const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
-const DRAWN = '#bc8cff';
 const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5;
 /** How many rows the live series begin with. */
 const LIVE = 60;
@@ -34,6 +33,8 @@ let telling = null;
 let lower = 0;
 /** What the user drew: an id with a price, or with two ends, each a place among the rows and a price. */
 let drawn = [];
+/** The color of all of it, as the user chose it, and one for text on it. */
+let ink = '#bc8cff', onInk = '#0d1117';
 /** What the next clicks draw, level or line, or null. */
 let tool = null;
 /** The shape that is being drawn, or null. */
@@ -260,9 +261,9 @@ function refresh() {
     }
     levels.forEach(({price}, i) => {
         if (i === tags.length) {
-            tags.push(candles.createPriceLine({price, color: DRAWN, axisLabelTextColor: '#0d1117', lineVisible: false, axisLabelVisible: true, title: ''}));
+            tags.push(candles.createPriceLine({price, color: ink, axisLabelTextColor: onInk, lineVisible: false, axisLabelVisible: true, title: ''}));
         } else {
-            tags[i].applyOptions({price});
+            tags[i].applyOptions({price, color: ink, axisLabelTextColor: onInk});
         }
     });
     if (sketch.redraw) {
@@ -323,7 +324,7 @@ function paint(context, s) {
         return;
     }
     const active = s === near || s === draft || drag && s === drag.shape;
-    context.strokeStyle = DRAWN;
+    context.strokeStyle = ink;
     context.lineWidth = active ? 2.5 : 1.5;
     context.beginPath();
     context.moveTo(...span[0]);
@@ -343,7 +344,7 @@ function paint(context, s) {
 function paintCaught(context) {
     const [x, y] = spot(caught.end), text = caught.name + ' ' + caught.end[1].toFixed(digits);
     context.fillStyle = '#ffffff';
-    context.strokeStyle = DRAWN;
+    context.strokeStyle = ink;
     context.lineWidth = 2;
     context.beginPath();
     context.arc(x, y, 4.5, 0, 2 * Math.PI);
@@ -359,8 +360,13 @@ function paintCaught(context) {
     context.fillText(text, left + 5, top + 9);
 }
 
-/** From the app: replaces all shapes. */
-function shapes(all) {
+/** From the app: replaces all shapes, and their color. */
+function shapes(all, color) {
+    ink = color;
+    const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    onInk = 0.299 * red + 0.587 * green + 0.114 * blue > 120 ? '#0d1117' : '#ffffff';
+    get('remove').style.background = ink;
+    get('remove').style.color = onInk;
     // The one that the mouse holds stays as the mouse has it.
     drawn = all.map(s => drag && s.id === drag.shape.id ? drag.shape : s);
     pointAt(near && drawn.find(s => s.id === near.id) || null);

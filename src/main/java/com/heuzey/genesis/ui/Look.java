@@ -29,8 +29,6 @@ final class Look {
     static final String AMBER = "#d29922";
     static final String AMBER_SHADE = "#2d2410";
     static final String WARNING = "#f0883e";
-    /** What the user drew, on the ladder. The same as DRAWN in chart.js. */
-    static final String DRAWN = "#bc8cff";
 
     /** Real orders. */
     static final String LIVE = "#da3633";

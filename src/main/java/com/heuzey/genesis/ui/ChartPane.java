@@ -19,6 +19,7 @@ import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
@@ -61,6 +62,7 @@ final class ChartPane extends DockedPane {
     private final Label message = new Label();
     private final Drawings drawings;
     private final ToggleGroup tools = new ToggleGroup();
+    private final ColorPicker color = new ColorPicker();
     /** True while the page puts a tool away by itself. */
     private boolean finished;
     /** At the left edge, where the older candles will be. */
@@ -112,7 +114,7 @@ final class ChartPane extends DockedPane {
     private List<ChartRow> drawnToday = List.of();
     private String drawnMarks = "[]";
     private long drawnDrawings = -1;
-    private String drawnShapes = "[]";
+    private String drawnShapes = "";
     /** Today's candles, as last read. */
     private List<Bar> today = List.of();
     /** A new symbol or timeframe begins at the newest candle. Otherwise the view stays where the user put it. */
@@ -145,6 +147,13 @@ final class ChartPane extends DockedPane {
                 call("draw", now == null ? "null" : "'" + now.getUserData() + "'");
             }
         });
+        color.setValue(Color.web(drawings.color()));
+        color.valueProperty().addListener((o, before, now) -> drawings.color(hex(now)));
+        // Only the color itself, without its name.
+        color.setStyle("-fx-color-label-visible: false; -fx-font-size: 11;");
+        color.setTooltip(new Tooltip("Color of your price levels and lines, on all charts and the ladder"));
+        color.setAccessibleText("Color of your price levels and lines");
+        controls.add(color);
         header(controls.toArray(Node[]::new));
 
         web.setContextMenuEnabled(false);
@@ -199,6 +208,10 @@ final class ChartPane extends DockedPane {
         b.setTooltip(new Tooltip(help));
         b.setAccessibleText(help);
         return b;
+    }
+
+    private static String hex(Color c) {
+        return String.format("#%02x%02x%02x", Math.round(c.getRed() * 255), Math.round(c.getGreen() * 255), Math.round(c.getBlue() * 255));
     }
 
     private static String resource(String name) {
@@ -291,6 +304,10 @@ final class ChartPane extends DockedPane {
             drawnMarks = marks;
             call("mark", marks);
         }
+        if (shapesChanged) {
+            // It can come from another chart.
+            color.setValue(Color.web(drawings.color()));
+        }
         if (drawnPart != null) {
             drawnDrawings = drawings.version();
             shapes();
@@ -317,7 +334,7 @@ final class ChartPane extends DockedPane {
                 }
             }
         });
-        String text = shapes.toString();
+        String text = shapes + ", '" + drawings.color() + "'";
         if (!text.equals(drawnShapes)) {
             drawnShapes = text;
             call("shapes", text);

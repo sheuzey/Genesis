@@ -25,6 +25,7 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 
 import java.util.List;
 import java.util.Locale;
@@ -68,7 +69,7 @@ public final class LadderPane extends BorderPane {
     private long drawnMarket = -1;
     private long drawnOrders = -1;
     private long drawnDrawings = -1;
-    private List<Long> levels = List.of();
+    private LadderCanvas.Levels levels;
     private Session session;
     /** When the parts around the ladder are due again. */
     private long nextRefresh;
@@ -442,7 +443,7 @@ public final class LadderPane extends BorderPane {
         }
         if (drawings.version() != drawnDrawings) {
             drawnDrawings = drawings.version();
-            levels = symbol == null ? List.of() : drawings.levels(symbol);
+            levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()));
             dirty = true;
         }
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {

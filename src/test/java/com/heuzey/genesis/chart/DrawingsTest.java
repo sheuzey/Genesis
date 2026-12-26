@@ -83,6 +83,25 @@ class DrawingsTest {
     }
 
     @Test
+    void oneColorIsKeptForEverything() throws Exception {
+        Drawings drawings = new Drawings(file, "real");
+        assertEquals(Drawings.FIRST_COLOR, drawings.color());
+        long before = drawings.version();
+        drawings.color("#ff8800");
+        assertEquals(before + 1, drawings.version(), "so that the charts and ladders draw again");
+        drawings.color("#ff8800");
+        drawings.color("red");
+        assertEquals(before + 1, drawings.version());
+        drawings.add("AAPL", LEVEL);
+        Drawings replay = new Drawings(file, "replay");
+        assertEquals("#ff8800", replay.color());
+        assertEquals(List.of(LEVEL), of(new Drawings(file, "real"), "AAPL"));
+        Files.writeString(file, "{\"color\": \"url(x)\", \"real\": {\"AAPL\": [{\"level\": 187.5}]}}");
+        assertEquals(Drawings.FIRST_COLOR, new Drawings(file, "real").color());
+        assertEquals(List.of(LEVEL), of(new Drawings(file, "real"), "AAPL"));
+    }
+
+    @Test
     void aDamagedFileIsKeptAside() throws Exception {
         Files.createDirectories(file.getParent());
         Files.writeString(file, "{\"real\": {\"AAPL\": [{\"lev");

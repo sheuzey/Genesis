@@ -27,10 +27,16 @@ import java.util.TreeMap;
  */
 public final class Drawings {
 
+    /** Purple, which no study uses. */
+    public static final String FIRST_COLOR = "#bc8cff";
+    /** Beside the sets in the file, because it is the same for all of them. */
+    private static final String COLOR = "color";
+
     private final Path file;
     private final String set;
     /** By their number, which they have for this run only. */
     private final Map<String, Map<Long, Drawing>> bySymbol = new TreeMap<>();
+    private String color = FIRST_COLOR;
     private long numbers;
     private long version;
     private String problem;
@@ -38,7 +44,11 @@ public final class Drawings {
     public Drawings(Path file, String set) {
         this.file = file;
         this.set = set;
-        all().path(set).forEachEntry((symbol, list) -> {
+        ObjectNode saved = all();
+        if (isColor(saved.path(COLOR).asString(""))) {
+            color = saved.path(COLOR).asString();
+        }
+        saved.path(set).forEachEntry((symbol, list) -> {
             for (JsonNode n : list) {
                 Drawing d = read(n);
                 if (d != null) {
@@ -60,6 +70,23 @@ public final class Drawings {
 
     public Map<Long, Drawing> of(String symbol) {
         return Collections.unmodifiableMap(bySymbol.getOrDefault(symbol, Map.of()));
+    }
+
+    /** Of everything the user drew, on the charts and the ladder, such as #bc8cff. */
+    public String color() {
+        return color;
+    }
+
+    /** @param color as # and six hex digits. Anything else is ignored */
+    public void color(String color) {
+        if (isColor(color) && !color.equals(this.color)) {
+            this.color = color;
+            changed();
+        }
+    }
+
+    private static boolean isColor(String text) {
+        return text.matches("#[0-9a-f]{6}");
     }
 
     /** The price levels only, without the lines. */
@@ -90,6 +117,7 @@ public final class Drawings {
     private void changed() {
         version++;
         ObjectNode root = all();
+        root.put(COLOR, color);
         ObjectNode symbols = root.putObject(set);
         bySymbol.forEach((symbol, drawings) -> {
             if (!drawings.isEmpty()) {
