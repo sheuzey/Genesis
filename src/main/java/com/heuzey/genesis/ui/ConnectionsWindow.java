@@ -1,16 +1,21 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
-import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.connections.Connections.Line;
+import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import javafx.application.Platform;
+import javafx.beans.Observable;
+import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
+import javafx.scene.control.TextField;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
@@ -22,6 +27,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Circle;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
@@ -34,37 +40,46 @@ import java.util.function.Consumer;
 final class ConnectionsWindow {
 
     private static final String BAD = "#ff7b72";
+    private static final double WIDTH = 500;
 
     /** Something that can fail and takes a while. */
     private interface Task {
         void run() throws IOException, InterruptedException;
     }
 
-    /** One provider: how it is doing, what can be done, and its two keys. */
+    /** One provider: how it is doing, what can be done, and what it needs to know. */
     private static final class Card extends VBox {
         private final Circle dot = new Circle(5);
         private final Label full = text("", Look.MUTED);
         private final Label result = text("", Look.MUTED);
-        private final PasswordField first = new PasswordField();
-        private final PasswordField second = new PasswordField();
-        private final Button save = small("Save keys");
+        private final List<TextField> fields;
+        private final Button save;
 
+        /** With two keys. */
         Card(String name, String about, String firstName, String secondName) {
+            this(name, about, "Save keys", List.of(firstName, secondName), List.of(new PasswordField(), new PasswordField()));
+        }
+
+        Card(String name, String about, String saveName, List<String> names, List<TextField> fields) {
             super(10);
+            this.fields = fields;
+            save = small(saveName);
             Label title = new Label(name);
             title.getStyleClass().add(Styles.TITLE_4);
             HBox head = new HBox(9, dot, title);
             head.setAlignment(Pos.CENTER_LEFT);
             GridPane keys = new GridPane(10, 8);
-            keys.addRow(0, name(firstName), first);
-            keys.addRow(1, name(secondName), second);
-            for (PasswordField f : new PasswordField[]{first, second}) {
+            BooleanBinding empty = Bindings.createBooleanBinding(() -> fields.stream().allMatch(f -> f.getText().isEmpty()),
+                    fields.stream().map(TextField::textProperty).toArray(Observable[]::new));
+            for (int i = 0; i < fields.size(); i++) {
+                TextField f = fields.get(i);
+                keys.addRow(i, name(names.get(i)), f);
                 f.setPrefColumnCount(30);
                 f.getStyleClass().add(Styles.SMALL);
                 f.setOnAction(e -> save.fire());
                 GridPane.setHgrow(f, Priority.ALWAYS);
             }
-            save.disableProperty().bind(first.textProperty().isEmpty().and(second.textProperty().isEmpty()));
+            save.disableProperty().bind(empty);
             HBox saving = new HBox(12, save, result);
             saving.setAlignment(Pos.CENTER_LEFT);
             getChildren().addAll(head, text(about, Look.MUTED), full, keys, saving);
@@ -78,20 +93,32 @@ final class ConnectionsWindow {
             return l;
         }
 
+        String typed(int field) {
+            return fields.get(field).getText();
+        }
+
+        void clear() {
+            fields.forEach(TextField::clear);
+        }
+
         void show(Line line, boolean stored) {
             dot.setStyle("-fx-fill: " + ConnectionsButton.color(line.light()) + ";");
             full.setText(line.full());
             full.setStyle(Look.textFill(ConnectionsButton.textColor(line.light())));
-            for (PasswordField f : new PasswordField[]{first, second}) {
-                f.setPromptText(stored ? "Stored. Type to replace it" : "Paste it here");
-            }
+            fields.forEach(f -> f.setPromptText(stored ? "Stored. Type to replace it" : f instanceof PasswordField ? "Paste it here" : ""));
         }
     }
 
     private final Stage stage = new Stage();
     private final Connections connections;
     private final Card schwab = new Card("Schwab", "Prices on the ladder, your position and your orders", "App key", "App secret");
-    private final Card alpaca = new Card("Alpaca", "Trades in Time & Sales", "Key ID", "Secret key");
+    private final Card alpaca = new Card("Alpaca", "Trades in Time & Sales, older candles and news articles", "Key ID", "Secret key");
+    private final Card marketNews = new Card("MarketNewsAPI", "Optional. Press releases from Business Wire, PR Newswire, GlobeNewswire and others, and articles from "
+            + "many publishers, as they come out. It costs $15 a month after a trial of 7 days. Get the key at marketnewsapi.com.",
+            "Save key", List.of("Key"), List.of(new PasswordField()));
+    private final Card sec = new Card("SEC", "Optional. Company filings in the news. The service is free, but the SEC asks every program for an email address "
+            + "to write to if it causes trouble. Genesis sends yours to the SEC with each request, and to nobody else.",
+            "Save email", List.of("Email"), List.of(new TextField()));
     private final Button logIn = new Button("Log in to Schwab");
     private final Label loginResult = text("", Look.MUTED);
     private final PasswordField address = new PasswordField();
@@ -100,32 +127,41 @@ final class ConnectionsWindow {
 
     ConnectionsWindow(Connections connections) {
         this.connections = connections;
-        alpaca.save.setOnAction(e -> save(alpaca, () -> connections.saveAlpacaKeys(alpaca.first.getText(), alpaca.second.getText())));
+        alpaca.save.setOnAction(e -> save(alpaca, () -> connections.saveAlpacaKeys(alpaca.typed(0), alpaca.typed(1))));
+        marketNews.save.setOnAction(e -> save(marketNews, () -> connections.saveMarketNewsKey(marketNews.typed(0))));
+        sec.save.setOnAction(e -> save(sec, () -> connections.saveContact(sec.typed(0))));
         VBox cards = new VBox(14);
         if (connections.usesSchwab()) {
             schwab();
             cards.getChildren().add(schwab);
         }
-        cards.getChildren().addAll(alpaca, text("Keys and logins are stored in the macOS Keychain on this Mac.", Look.MUTED));
-        cards.setPadding(new Insets(16));
-        cards.setPrefWidth(560);
-        Scene scene = new Scene(cards);
+        cards.getChildren().add(alpaca);
+        cards.setPrefWidth(WIDTH);
+        // Side by side, because all of them in one column are too tall for a small screen.
+        HBox columns = new HBox(14, cards);
+        if (connections.usesNews()) {
+            VBox extras = new VBox(14, marketNews, sec);
+            extras.setPrefWidth(WIDTH);
+            columns.getChildren().add(extras);
+        }
+        VBox all = new VBox(14, columns, text("Keys, logins and the email address are stored in the macOS Keychain on this Mac.", Look.MUTED));
+        all.setPadding(new Insets(16));
+        Scene scene = new Scene(all);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.SHORTCUT_DOWN), stage::close);
         stage.setTitle("Genesis: Connections");
         stage.setResizable(false);
         stage.setScene(scene);
         stage.setOnHidden(e -> {
             // Nothing typed stays behind.
-            for (PasswordField f : new PasswordField[]{schwab.first, schwab.second, alpaca.first, alpaca.second, address}) {
-                f.clear();
-            }
+            List.of(schwab, alpaca, marketNews, sec).forEach(Card::clear);
+            address.clear();
             connections.cancelLogin();
         });
         update();
     }
 
     private void schwab() {
-        schwab.save.setOnAction(e -> save(schwab, () -> connections.saveSchwabKeys(schwab.first.getText(), schwab.second.getText())));
+        schwab.save.setOnAction(e -> save(schwab, () -> connections.saveSchwabKeys(schwab.typed(0), schwab.typed(1))));
         logIn.setOnAction(e -> logIn());
         HBox row = new HBox(12, logIn, loginResult);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -213,8 +249,7 @@ final class ConnectionsWindow {
         run(task, problem -> {
             show(card.result, problem == null ? "Saved" : problem, problem == null ? Look.GOOD : BAD);
             if (problem == null) {
-                card.first.clear();
-                card.second.clear();
+                card.clear();
                 card.requestFocus();
             }
         });
@@ -243,8 +278,7 @@ final class ConnectionsWindow {
         update();
         if (!stage.isShowing()) {
             show(loginResult, "", Look.MUTED);
-            show(schwab.result, "", Look.MUTED);
-            show(alpaca.result, "", Look.MUTED);
+            List.of(schwab, alpaca, marketNews, sec).forEach(c -> show(c.result, "", Look.MUTED));
             stage.show();
             // A key field in focus hides that its key is stored.
             if (connections.usesSchwab() && connections.hasSchwabKeys()) {
@@ -253,7 +287,9 @@ final class ConnectionsWindow {
                 stage.getScene().getRoot().requestFocus();
             }
             stage.setX(over.getX() + (over.getWidth() - stage.getWidth()) / 2);
-            stage.setY(over.getY() + 60);
+            Rectangle2D screen = Screen.getScreensForRectangle(over.getX(), over.getY(), over.getWidth(), over.getHeight()).stream().findFirst()
+                    .orElseGet(Screen::getPrimary).getVisualBounds();
+            stage.setY(Math.max(screen.getMinY(), Math.min(over.getY() + 60, screen.getMaxY() - stage.getHeight())));
         }
         stage.toFront();
         stage.requestFocus();
@@ -266,6 +302,10 @@ final class ConnectionsWindow {
     /** Called often, to keep up with the connections. */
     void update() {
         alpaca.show(connections.alpaca(), connections.hasAlpacaKeys());
+        if (connections.usesNews()) {
+            marketNews.show(connections.marketNews(), connections.hasMarketNewsKey());
+            sec.show(connections.sec(), connections.hasContact());
+        }
         if (connections.usesSchwab()) {
             schwab.show(connections.schwab(), connections.hasSchwabKeys());
             logIn.setDisable(loggingIn || !connections.hasSchwabKeys());

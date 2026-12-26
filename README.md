@@ -17,7 +17,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
 | 6. Login screen | Done; not yet tried with a real Schwab login |
 | Charts | In use with live Schwab data; the older prices from Alpaca are not yet tried |
-| News | In use with live Schwab data; the archive from Alpaca is not yet tried |
+| News | In use with live Schwab data. Alpaca's archive and live stream, MarketNewsAPI and the SEC filings are not yet tried with real accounts |
 | Later | Hotkeys |
 
 ## What it does
@@ -52,7 +52,12 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 **News**
 - The **News** button in the top bar shows or hides the headlines for the window's symbol, newest first, with new ones as they come in and older ones as you scroll down. Click a headline to read its story or open the article in the browser, if the source has them.
 - The panel sits to the left of the ladder with the charts. Dock it, resize it or make it fill the window in the same way.
-- News comes from Alpaca's archive, which starts in 2015, and from Schwab's live feed, which has only the newest headlines. An article that both have is listed once. Schwab's own documentation does not mention its feed, so it could change or stop. If one of the two fails, the panel says so and the other carries on.
+- **Show** picks what to list: articles, press releases, SEC filings, and insider trades with other routine filings. The last group is off at first, because there are many of them. Each window remembers its choice.
+- Articles, mostly from Benzinga, come from Alpaca: older ones back to 2015, and new ones over its live stream. If your Alpaca plan does not have the stream, Genesis finds new ones by asking every 10 seconds. Schwab's live feed adds its newest headlines. Schwab's own documentation does not mention that feed, so it could change or stop.
+- Press releases from Business Wire, PR Newswire, GlobeNewswire and other wires come from [MarketNewsAPI](https://marketnewsapi.com), as do articles from many publishers, back to 2000. It is optional and costs $15 a month after a 7-day trial. New ones arrive over its live stream. Press releases have their full text, and articles have a summary and a link. Notices from law firms that look for plaintiffs are left out.
+- News that several sources have is listed once.
+- Filings come from the SEC's free service, often back to the 1990s. Genesis looks for new ones every 30 seconds, and for large banks every few minutes, because their lists are long. Each says what it is about, such as "Results; Investor information (8-K)", and links to the document. The many notes that banks sell are left out.
+- If one of the sources fails, the panel says so and the others carry on.
 
 **Time & Sales**
 - Trades at or above the ask in green, at or below the bid in red
@@ -101,7 +106,8 @@ In IntelliJ, pick a run configuration:
 | `Genesis (view only)` | Your real Schwab position and orders, without order entry |
 | `Check 1: connections` | Tests the Schwab login, account access and market hours, and shows how far back prices go |
 | `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
-| `Check 3: news` | Asks for a symbol and lists the news that Alpaca and Schwab have for it. Quit Genesis first. |
+| `Check 3: news` | Asks for a symbol and lists the news that each source has for it. Quit Genesis first. |
+| `Check 4: news speed` | Listens for 5 minutes to all new press releases from MarketNewsAPI and all new articles from Alpaca, and shows how long after publication they arrive and who is first. Quit Genesis first. |
 | `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
 
 ### Options
@@ -148,20 +154,23 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 You need a Schwab developer app with Trader API access (callback `https://127.0.0.1:8182`) and an Alpaca account.
 
 1. Start Genesis with `./gradlew run` and click **Schwab / Alpaca** in the top bar.
-2. Paste the keys from both providers and save them.
+2. Paste the keys from Schwab and Alpaca and save them.
 3. Click **Log in to Schwab**. Your browser opens Schwab's own page, so Genesis never sees your password. After you approve, the browser warns about the certificate of 127.0.0.1. That is Genesis on your own Mac: continue anyway. If that page does not load, copy its address and paste it in Genesis.
+4. For press releases, start the trial at [marketnewsapi.com](https://marketnewsapi.com), create a key and save it under **MarketNewsAPI**. This is optional.
+5. For SEC filings, enter an email address under **SEC**. The service has no keys, but the SEC asks every program for an address to write to if it causes trouble. Genesis sends it to the SEC with each request, and to nobody else. Without it, there are no filings and the rest works as usual.
 
 Open ladders then connect by themselves. A Schwab login lasts about 7 days. The top bar turns orange a day before it ends, and logging in again at any time renews it.
 
-Keys and logins are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
+Keys, logins and the email address are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
-The same from the terminal, plus three checks:
+The same from the terminal, plus four checks:
 
 ```bash
 ./measure keys     # store the keys
 ./measure login    # log in to Schwab
 ./measure check    # test the connections
-./measure news SYMBOL    # list the news from Alpaca and Schwab
+./measure news SYMBOL    # list the news from each source
+./measure speed    # compare how fast new press releases and articles arrive
 ./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
 ```
 
@@ -179,7 +188,7 @@ Click **Go live** at the top right. There is no further question: that window tu
 
 ```bash
 ./gradlew build    # compile, test and package
-./gradlew test     # tests only; they never contact Schwab or Alpaca
+./gradlew test     # tests only; they never contact a real service
 ./gradlew jlink    # standalone app: build/image/bin/Genesis
 ```
 
@@ -192,7 +201,7 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
 | `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
-| `schwab`, `alpaca` | Connections to the two providers. Only `SchwabGateway` can send real orders. |
+| `schwab`, `alpaca`, `marketnews`, `sec` | Connections to the four services. Only `SchwabGateway` can send real orders. |
 | `net` | JSON and WebSocket helpers |
 | `connections` | What is connected, and what is missing. No UI code |
 | `secrets` | Keys and logins in the macOS Keychain |

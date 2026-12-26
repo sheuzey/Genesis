@@ -3,7 +3,9 @@ package com.heuzey.genesis.schwab;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.connections.Connections.Light;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.feed.FeedEvent.Status;
+import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.MemorySecretStore;
 import com.heuzey.genesis.testing.TestClock;
@@ -40,8 +42,12 @@ class SchwabLoginTest {
     private final List<URI> pages = new CopyOnWriteArrayList<>();
     private final AtomicInteger schwabReconnects = new AtomicInteger();
     private final AtomicInteger alpacaReconnects = new AtomicInteger();
+    private final AtomicInteger secReconnects = new AtomicInteger();
+    private final AtomicInteger marketNewsReconnects = new AtomicInteger();
     private volatile FeedEvent.State schwabState;
     private volatile FeedEvent.State alpacaState;
+    private volatile FeedEvent.State secState;
+    private volatile FeedEvent.State marketNewsState;
     private volatile int status = 200;
     private int port;
     private FakeHttp server;
@@ -77,7 +83,9 @@ class SchwabLoginTest {
 
     private Connections connections() throws InterruptedException {
         connections = new Connections(secrets, auth, login, new Connections.Provider(() -> schwabState, schwabReconnects::incrementAndGet),
-                new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet), clock, ZoneOffset.UTC);
+                new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet),
+                new Connections.Provider(() -> marketNewsState, marketNewsReconnects::incrementAndGet),
+                new Connections.Provider(() -> secState, secReconnects::incrementAndGet), clock, ZoneOffset.UTC);
         until("the first look", () -> connections.schwab().light() != Light.UNKNOWN && connections.alpaca().light() != Light.UNKNOWN);
         return connections;
     }
@@ -265,5 +273,37 @@ class SchwabLoginTest {
         account.forget();
         assertEquals("(account)", account.hide("HASH1"));
         assertEquals("HASH2", account.hash());
+    }
+
+    @Test
+    void theContactForTheSecIsOptional() throws Exception {
+        Connections c = connections();
+        assertFalse(c.hasContact());
+        assertEquals(Light.UNKNOWN, c.sec().light(), "nothing that has to be done");
+        assertThrows(IOException.class, () -> c.saveContact("nobody"));
+        assertThrows(IOException.class, () -> c.saveContact(""));
+        assertThrows(IOException.class, () -> c.saveContact("a@example.com\nX: y"));
+        assertEquals(0, secReconnects.get());
+        c.saveContact(" someone@example.com ");
+        until("asking the SEC", () -> secReconnects.get() == 1);
+        assertEquals("someone@example.com", secrets.read(SecRest.CONTACT).orElseThrow());
+        assertEquals(Light.GOOD, c.sec().light());
+        secState = new FeedEvent.State(Status.FAILED, "The SEC refused the request", Instant.EPOCH);
+        assertEquals(Light.ACTION, c.sec().light());
+        assertEquals("The SEC refused the request", c.sec().full());
+    }
+
+    @Test
+    void theKeyForPressReleasesIsOptional() throws Exception {
+        Connections c = connections();
+        assertFalse(c.hasMarketNewsKey());
+        assertEquals(Light.UNKNOWN, c.marketNews().light(), "nothing that has to be done");
+        c.saveMarketNewsKey(" mna-test-1 ");
+        until("connecting with it", () -> marketNewsReconnects.get() == 1);
+        assertEquals("mna-test-1", secrets.read(MarketNewsRest.KEY).orElseThrow());
+        assertEquals(Light.GOOD, c.marketNews().light());
+        marketNewsState = new FeedEvent.State(Status.RECONNECTING, "no answer", Instant.EPOCH);
+        assertEquals(Light.BUSY, c.marketNews().light());
+        assertEquals(0, secReconnects.get());
     }
 }

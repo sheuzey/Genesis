@@ -9,6 +9,7 @@ import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.Headline;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.NewsList;
 import com.heuzey.genesis.feed.Px;
@@ -196,7 +197,7 @@ class SchwabFeedsTest {
     }
 
     private static List<String> titles(NewsList news) {
-        return news.newestFirst().stream().map(Headline::title).toList();
+        return news.newestFirst(Kind.ALL).stream().map(Headline::title).toList();
     }
 
     @Test

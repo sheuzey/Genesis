@@ -6,7 +6,12 @@ import com.heuzey.genesis.alpaca.AlpacaRest;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.Headline;
+import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.marketnews.MarketNews;
+import com.heuzey.genesis.marketnews.MarketNewsRest;
+import com.heuzey.genesis.marketnews.MarketNewsStream;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.Hours;
@@ -20,6 +25,8 @@ import com.heuzey.genesis.schwab.SchwabNews;
 import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
+import com.heuzey.genesis.sec.SecNews;
+import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.secrets.KeychainSecretStore;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
@@ -65,7 +72,9 @@ public final class MeasureCli {
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
                 --alpaca FEED  iex (default), sip or test
-              news SYMBOL      List what Alpaca's archive and Schwab's news feed send for one symbol
+              news SYMBOL      List what each source of news has for one symbol
+              speed            Compare how fast new press releases and articles arrive. Close Genesis first
+                --minutes N    How long to listen (default 5)
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
@@ -80,21 +89,30 @@ public final class MeasureCli {
     private final SchwabRest rest;
     private final URI alpaca;
     private final AlpacaRest archive;
+    private final MarketNewsRest releases;
+    private final URI releaseStream;
+    private final SecRest filings;
     private final Path root;
     private final URI api;
 
-    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, URI alpacaData, Path root) {
+    MeasureCli(SecretStore secrets, URI schwabApi, URI alpaca, URI alpacaData, MarketNewsRest releases, URI releaseStream, SecRest filings, Path root) {
         this.secrets = secrets;
         this.api = schwabApi;
         this.auth = new SchwabAuth(http, schwabApi, secrets, Clock.systemUTC());
         this.rest = new SchwabRest(http, schwabApi, auth);
         this.alpaca = alpaca;
         this.archive = new AlpacaRest(http, alpacaData, secrets);
+        this.releases = releases;
+        this.releaseStream = releaseStream;
+        this.filings = filings;
         this.root = root;
     }
 
     public static void main(String[] args) {
-        MeasureCli cli = new MeasureCli(new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE, Path.of(""));
+        SecretStore secrets = new KeychainSecretStore();
+        HttpClient web = HttpClient.newHttpClient();
+        MeasureCli cli = new MeasureCli(secrets, SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE,
+                new MarketNewsRest(web, MarketNewsRest.BASE, secrets), MarketNewsStream.ADDRESS, new SecRest(web, SecRest.DATA, SecRest.SITE, secrets), Path.of(""));
         int exit;
         try {
             exit = cli.dispatch(args);
@@ -115,6 +133,12 @@ public final class MeasureCli {
             case "check" -> check();
             case "run" -> run(args);
             case "news" -> news(args, Duration.ofSeconds(15));
+            case "speed" -> {
+                if (args.length != 1 && !(args.length == 3 && args[1].equals("--minutes") && args[2].matches("[0-9]{1,3}"))) {
+                    throw new IllegalArgumentException("Check the options.\n" + USAGE);
+                }
+                speed(Duration.ofMinutes(args.length == 1 ? 5 : Integer.parseInt(args[2])));
+            }
             case "preview" -> preview(args);
             case "logout" -> {
                 auth.logout();
@@ -135,6 +159,7 @@ public final class MeasureCli {
         names.put(SchwabAuth.APP_SECRET, "Schwab app secret");
         names.put(AlpacaStream.KEY_ID, "Alpaca key ID");
         names.put(AlpacaStream.SECRET, "Alpaca secret key");
+        names.put(MarketNewsRest.KEY, "MarketNewsAPI key, if you use it");
         for (Map.Entry<String, String> e : names.entrySet()) {
             boolean stored = secrets.has(e.getKey());
             char[] typed = console().readPassword("%s%s: ", e.getValue(), stored ? " (stored)" : "");
@@ -230,7 +255,7 @@ public final class MeasureCli {
         }
     }
 
-    /** What both sources have. Schwab's docs do not mention its news feed, so this shows whether it works and what is in it. */
+    /** What the sources have. Schwab's docs do not mention its news feed, so this shows whether it works and what is in it. */
     void news(String[] args, Duration wait) throws Exception {
         String symbol = args.length == 2 ? args[1].toUpperCase(Locale.ROOT) : "";
         if (!symbol.matches(SYMBOL)) {
@@ -240,6 +265,16 @@ public final class MeasureCli {
             System.out.println(NewsReport.of("Alpaca's newest page for " + symbol, articles.newest(symbol).headlines()));
         } catch (IOException e) {
             System.out.println("No news from Alpaca: " + e.getMessage() + "\n");
+        }
+        try (MarketNews market = new MarketNews(http, releaseStream, releases)) {
+            System.out.println(NewsReport.of("MarketNewsAPI's newest page for " + symbol, market.newest(symbol)));
+        } catch (IOException e) {
+            System.out.println("No news from MarketNewsAPI: " + e.getMessage() + "\n");
+        }
+        try (SecNews sec = new SecNews(filings)) {
+            System.out.println(NewsReport.of("The SEC's newest filings for " + symbol, sec.newest(symbol)));
+        } catch (IOException e) {
+            System.out.println("No filings from the SEC: " + e.getMessage() + "\n");
         }
         // Genesis asks for a second symbol with another command, so that is tried as well.
         String second = symbol.equals("AAPL") ? "MSFT" : "AAPL";
@@ -278,6 +313,74 @@ public final class MeasureCli {
         }
         Files.write(capture, raw);
         System.out.println("Raw messages: " + capture);
+    }
+
+    /** All press releases from MarketNewsAPI beside all of Alpaca's articles, as they arrive. */
+    String speed(Duration length) throws Exception {
+        System.out.println(clockOffset());
+        NewsSpeed speed = new NewsSpeed(Instant.now());
+        List<KeptConnection.Stream> streams = new ArrayList<>();
+        try {
+            try {
+                MarketNewsStream market = MarketNewsStream.connect(http, releaseStream, releases, new MarketNewsStream.Listener() {
+                    @Override
+                    public void onArticle(JsonNode article, Arrival at) {
+                        show(speed, "MarketNewsAPI", MarketNews.headline(article), at);
+                    }
+
+                    @Override
+                    public void onDailyLimit() {
+                        System.out.println("MarketNewsAPI's messages for today are used up.");
+                    }
+
+                    @Override
+                    public void onLost(String reason) {
+                        System.out.println("MarketNewsAPI connection lost: " + reason);
+                    }
+                });
+                streams.add(market);
+                speed.expect("MarketNewsAPI");
+                market.subscribe(MarketNewsStream.RELEASES);
+            } catch (IOException e) {
+                System.out.println("Not listening to MarketNewsAPI: " + e.getMessage());
+            }
+            try {
+                AlpacaStream articles = AlpacaStream.news(http, alpaca, secrets, new AlpacaStream.Listener() {
+                    @Override
+                    public void onData(String type, JsonNode message, Arrival at) {
+                        if (type.equals("n")) {
+                            show(speed, "Alpaca", AlpacaNews.headline(message), at);
+                        }
+                    }
+
+                    @Override
+                    public void onLost(String reason) {
+                        System.out.println("Alpaca connection lost: " + reason);
+                    }
+                });
+                streams.add(articles);
+                speed.expect("Alpaca");
+                articles.subscribe("*");
+            } catch (IOException e) {
+                System.out.println("Not listening to Alpaca's news: " + e.getMessage());
+            }
+            if (streams.isEmpty()) {
+                return "";
+            }
+            System.out.println("Listening for " + (length.toMinutes() > 0 ? length.toMinutes() + " minutes" : length.toSeconds() + " seconds") + ".");
+            Thread.sleep(length);
+        } finally {
+            streams.forEach(KeptConnection.Stream::close);
+        }
+        System.out.println("\n" + speed.report());
+        return speed.report();
+    }
+
+    private static void show(NewsSpeed speed, String source, Headline h, Arrival at) {
+        String line = h == null ? null : speed.add(source, h, at.wall());
+        if (line != null) {
+            System.out.println(line);
+        }
     }
 
     private void run(String[] args) throws Exception {

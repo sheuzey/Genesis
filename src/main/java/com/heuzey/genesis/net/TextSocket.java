@@ -20,11 +20,15 @@ public final class TextSocket implements AutoCloseable {
     public interface Handler {
         void onText(String text, Arrival at);
 
-        /** Called once, when the connection ends for any reason other than {@link #close()}. */
-        void onLost(String reason);
+        /**
+         * Called once, when the connection ends for any reason other than {@link #close()}.
+         *
+         * @param code the server's reason as a number, or 0 if it gave none
+         */
+        void onLost(String reason, int code);
     }
 
-    private record Item(String text, Arrival at, String lost) {
+    private record Item(String text, Arrival at, String lost, int code) {
     }
 
     private final BlockingQueue<Item> queue = new LinkedBlockingQueue<>();
@@ -90,7 +94,7 @@ public final class TextSocket implements AutoCloseable {
             while (true) {
                 Item item = queue.take();
                 if (item.lost != null) {
-                    handler.onLost(item.lost);
+                    handler.onLost(item.lost, item.code);
                     return;
                 }
                 handler.onText(item.text, item.at);
@@ -99,7 +103,7 @@ public final class TextSocket implements AutoCloseable {
             // Closed.
         } catch (RuntimeException e) {
             // The message text is left out on purpose: it could hold private data.
-            handler.onLost("message handling failed: " + e.getClass().getSimpleName());
+            handler.onLost("message handling failed: " + e.getClass().getSimpleName(), 0);
         }
     }
 
@@ -109,9 +113,9 @@ public final class TextSocket implements AutoCloseable {
         lastFrameNanos = now;
     }
 
-    private void lost(String reason) {
+    private void lost(String reason, int code) {
         if (!closing) {
-            queue.add(new Item(null, null, reason));
+            queue.add(new Item(null, null, reason, code));
         }
     }
 
@@ -123,7 +127,7 @@ public final class TextSocket implements AutoCloseable {
             frameSeen();
             partial.append(data);
             if (last) {
-                queue.add(new Item(partial.toString(), Arrival.now(), null));
+                queue.add(new Item(partial.toString(), Arrival.now(), null, 0));
                 partial.setLength(0);
             }
             ws.request(1);
@@ -153,13 +157,13 @@ public final class TextSocket implements AutoCloseable {
 
         @Override
         public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
-            lost("closed by server, code " + code + (reason.isEmpty() ? "" : ": " + reason));
+            lost("closed by server, code " + code + (reason.isEmpty() ? "" : ": " + reason), code);
             return null;
         }
 
         @Override
         public void onError(WebSocket ws, Throwable error) {
-            lost("connection error: " + error.getClass().getSimpleName());
+            lost("connection error: " + error.getClass().getSimpleName(), 0);
         }
     }
 }

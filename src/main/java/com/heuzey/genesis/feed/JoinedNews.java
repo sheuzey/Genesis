@@ -3,10 +3,13 @@ package com.heuzey.genesis.feed;
 import com.heuzey.genesis.feed.FeedEvent.State;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /** Several sources of news as one. If one stops, the others go on, and the state says which one it is. */
 public final class JoinedNews implements NewsFeed {
@@ -39,6 +42,11 @@ public final class JoinedNews implements NewsFeed {
             }
         }
 
+        @Override
+        public void onReach(Set<Headline.Kind> kinds, Instant since) {
+            joint.listener.onReach(kinds, since);
+        }
+
         private State named() {
             return state.detail().isEmpty() || state.detail().contains(source.name) ? state
                     : new State(state.status(), source.name + ": " + state.detail(), state.at());
@@ -54,7 +62,7 @@ public final class JoinedNews implements NewsFeed {
             parts = sources.stream().map(s -> new Part(s, this)).toList();
         }
 
-        /** Trouble comes first. Live only means that all are. */
+        /** Trouble comes first. Live only means that all are, and then the state has the hints of those that are not set up. */
         private State state() {
             List<State> known = new ArrayList<>();
             for (Part p : parts) {
@@ -69,7 +77,9 @@ public final class JoinedNews implements NewsFeed {
                     }
                 }
             }
-            return known.size() == parts.size() ? known.getLast() : new State(Status.CONNECTING, "", known.getLast().at());
+            Instant at = known.getLast().at();
+            return known.size() < parts.size() ? new State(Status.CONNECTING, "", at)
+                    : new State(Status.LIVE, known.stream().map(State::detail).filter(d -> !d.isEmpty()).collect(Collectors.joining(". ")), at);
         }
     }
 
@@ -96,7 +106,7 @@ public final class JoinedNews implements NewsFeed {
     }
 
     @Override
-    public void more(String symbol) {
-        sources.forEach(s -> s.feed.more(symbol));
+    public void more(String symbol, Set<Headline.Kind> kinds) {
+        sources.forEach(s -> s.feed.more(symbol, kinds));
     }
 }

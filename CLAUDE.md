@@ -34,7 +34,8 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew run --args='--view-only'             # real Schwab position and orders, no order entry
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
-./measure news SYMBOL                          # lists the news from Alpaca and Schwab; Steve runs this
+./measure news SYMBOL                          # lists the news from each source; Steve runs this
+./measure speed                                # how late new press releases and articles arrive; Steve runs this
 ./measure preview SYMBOL PRICE                 # real Schwab checks orders without placing them; Steve runs this
 ./gradlew jlink    # standalone app in build/image; start it with build/image/bin/Genesis
 ./gradlew jpackageImage  # the Mac app, in build/jpackage
@@ -48,7 +49,9 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 - `net`: JSON mapper and a WebSocket that stamps arrival times
 - `secrets`: `SecretStore` and `KeychainSecretStore`, for both providers. The Keychain service and item names must stay as they are, or stored keys are lost.
 - `schwab`: login, GET-only REST client, stream, depth feed, news, account feed, and `SchwabGateway`, the only class that can send real orders
-- `alpaca`: trade and quote stream, and `AlpacaRest` for its archive of older minute candles (`AlpacaPrices`) and news (`AlpacaNews`)
+- `alpaca`: `AlpacaStream` for trades and quotes or for news, and `AlpacaRest` for its archive of older minute candles (`AlpacaPrices`) and news (`AlpacaNews`)
+- `marketnews`: press releases and articles (`MarketNews`) from MarketNewsAPI's stream (`MarketNewsStream`) and archive (`MarketNewsRest`)
+- `sec`: company filings as news (`SecNews`), from the SEC's free service (`SecRest`)
 - `feed`: the `TradeFeed`, `DepthFeed`, `NewsFeed` and `AccountFeed` interfaces, the newest market and account state, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
 - `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, profit
@@ -64,7 +67,9 @@ The page never gets all candles, because 10,000 of them already hold up the ladd
 
 Windows share one connection per provider and one account reader, because Schwab allows one stream per user. Never open a second one.
 
-News is `JoinedNews` of two sources, and `NewsList` lists an article that both have once. `AlpacaNews` has the archive and asks for new articles every 10 seconds with plain requests, not over a second Alpaca stream. `SchwabNews` uses the Schwab stream above and only has about one recent headline and each new one. Schwab does not document the service, so the ladder must not depend on it: it is asked for after the ladder's symbols and only while a window shows news, a refusal or a missing answer never costs the connection, and the wait for an answer is short.
+News is `JoinedNews` of four sources, and `NewsList` lists an article that two have once. All but Schwab's are `WebNews`: requests for the archive, and new ones from a stream, by asking again and again, or both. Each says with `onReach` how far back its headlines go, and the list ends where the first of them has more to load, so that nothing seems to be missing in between. `AlpacaNews` has a stream and also asks every 10 seconds, so nothing is missing if the account does not have the stream; trouble with it is therefore not shown. That stream only connects while the trades are connected, so that it can never take their place. `MarketNews` relies on its stream and asks only when a symbol is loaded, when the user scrolls down and after the stream was gone: the trial allows 250 requests a day. Its key goes in a message and never in the address. Its terms allow the full text of press releases, but only the summary and a link for articles. A source that the user has not set up (no key, no email) is no trouble: it only gives a hint when the list is empty. `SchwabNews` uses the Schwab stream above and only has about one recent headline and each new one. Schwab does not document the service, so the ladder must not depend on it: it is asked for after the ladder's symbols and only while a window shows news, a refusal or a missing answer never costs the connection, and the wait for an answer is short.
+
+The SEC wants each program to send a contact email with its requests, and refuses those without. The user enters it in the Connections window, and it is kept in the Keychain (`SecRest.CONTACT`). Without it `SecRest` asks nothing. Never put a real address in the code, a test or a script, never send the SEC a made-up one, and never send the user's address to anyone else. It allows 10 requests a second and blocks who asks too often, so all go one after the other, a refusal pauses them for 10 minutes, and large answers are asked for less often.
 
 Orders are simulated at every launch and in every new window, and `windows.json` never stores which windows were live or had Auto Send on. It does not restore full screen either: `Stage.setFullScreen` blocks the UI thread until macOS is done, and with a locked screen that froze the launch. Real ones start only when Steve clicks Go live in the window (`ModeSwitch`), on the iex and sip feeds. One click is enough and it asks nothing further, as he wants it. Never add another way to switch, never do it from a script or test, and never point a test at the real Schwab address: use `FakeSchwab`. Requests are logged in `~/Library/Logs/Genesis`. There are deliberately no limits on order size, position, value or distance from the market; do not add any. On the replay feed the symbols `HARD`, `NOSHORT` and `SSR` act out the short selling rules.
 
@@ -74,7 +79,7 @@ A fill rings `Chime` once and says what filled. `OrderDesk.tellFills` finds new 
 
 Cmd+D toggles the timing box, on the replay and test feeds only.
 
-Tests use fake servers and never contact Schwab or Alpaca. Keep it that way. Shared helpers (fake servers, a settable clock, waiting) are in the `testing` package.
+Tests use fake servers and never contact Schwab, Alpaca, MarketNewsAPI or the SEC. Keep it that way. Shared helpers (fake servers, a settable clock, waiting) are in the `testing` package.
 
 ## Git
 

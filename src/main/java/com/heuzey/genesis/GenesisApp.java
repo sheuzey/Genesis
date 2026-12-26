@@ -9,12 +9,16 @@ import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.DepthFeed;
+import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.JoinedNews;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.ReplayFeed;
 import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.marketnews.MarketNews;
+import com.heuzey.genesis.marketnews.MarketNewsRest;
+import com.heuzey.genesis.marketnews.MarketNewsStream;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderGateway;
 import com.heuzey.genesis.orders.OrderLog;
@@ -32,6 +36,8 @@ import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
+import com.heuzey.genesis.sec.SecNews;
+import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.secrets.KeychainSecretStore;
 import com.heuzey.genesis.secrets.SecretStore;
 import com.heuzey.genesis.ui.Chime;
@@ -122,9 +128,9 @@ public class GenesisApp extends Application {
             default -> throw new IllegalArgumentException("Unknown feed: " + choice);
         };
         AlpacaTradeFeed trades = new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, choice, secrets, listener));
-        Connections.Provider alpaca = new Connections.Provider(trades::connection, () -> trades.connect(true));
         if (!info.isReal()) {
-            Connections connections = new Connections(secrets, null, null, null, alpaca, Clock.systemUTC(), ZoneId.systemDefault());
+            Connections.Provider alpaca = new Connections.Provider(trades::connection, () -> trades.connect(true));
+            Connections connections = new Connections(secrets, null, null, null, alpaca, null, null, Clock.systemUTC(), ZoneId.systemDefault());
             return simulated(trades, DepthFeed.none("The test feed has trades only"), null, NewsFeed.none("The test feed has trades only"), drawings, SessionClock.weekdays(Clock.systemUTC()), null,
                     connections, () -> {
                     }, browser, debug, new CopyOnWriteArrayList<>(List.of(connections)));
@@ -140,22 +146,33 @@ public class GenesisApp extends Application {
         SessionClock clock = new SessionClock(Clock.systemUTC(), hours);
         SchwabDepthFeed.Connector connector = listener -> SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener);
         SchwabDepthFeed depth = new SchwabDepthFeed(connector, rest, account::refresh);
-        AlpacaNews articles = new AlpacaNews(archive);
-        NewsFeed news = new JoinedNews(new JoinedNews.Source("Schwab", depth.news()), new JoinedNews.Source("Alpaca", articles));
+        AlpacaNews articles = new AlpacaNews(archive, listener -> AlpacaStream.news(http, AlpacaStream.BASE, secrets, listener),
+                () -> trades.connection() != null && trades.connection().status() == FeedEvent.Status.LIVE);
+        MarketNews releases = new MarketNews(http, MarketNewsStream.ADDRESS, new MarketNewsRest(http, MarketNewsRest.BASE, secrets));
+        SecRest register = new SecRest(http, SecRest.DATA, SecRest.SITE, secrets);
+        SecNews filings = new SecNews(register);
+        NewsFeed news = new JoinedNews(new JoinedNews.Source("Schwab", depth.news()), new JoinedNews.Source("Alpaca", articles),
+                new JoinedNews.Source("MarketNewsAPI", releases), new JoinedNews.Source("SEC", filings));
         Connections connections = new Connections(secrets, auth, new SchwabLogin(auth, browser::accept), new Connections.Provider(depth::connection, () -> {
             // The new login can be for another account, so ask for it again before anything reads or trades.
             number.forget();
             depth.connect(false);
             account.refresh();
             hours.refresh();
-        }), alpaca, Clock.systemUTC(), ZoneId.systemDefault());
+        }), new Connections.Provider(trades::connection, () -> {
+            trades.connect(true);
+            articles.retry();
+        }), new Connections.Provider(releases::connection, releases::retry), new Connections.Provider(filings::connection, () -> {
+            register.forget();
+            filings.retry();
+        }), Clock.systemUTC(), ZoneId.systemDefault());
         if (viewOnly) {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
             return new Setup(new LadderWindows.Services(trades, depth, prices, news, drawings, desk, null, connections, hours::refresh, browser, debug),
-                    List.of(connections, trades, depth, articles, desk, account, hours));
+                    List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
-        List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, account, hours));
+        List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, releases, filings, account, hours));
         // Every window trades the same account, so they share one desk. The first to go live makes it.
         Supplier<OrderDesk> live = new Supplier<>() {
             private OrderDesk desk;

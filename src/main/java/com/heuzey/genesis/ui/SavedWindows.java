@@ -6,6 +6,7 @@ import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.net.Json;
 import javafx.geometry.Rectangle2D;
 import tools.jackson.databind.JsonNode;
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Remembers the open windows between launches. The real, replay and test feeds each have their own set.
@@ -153,7 +155,11 @@ public final class SavedWindows {
 
     private static void write(Dock<PaneSetup> dock, ObjectNode to) {
         switch (dock) {
-            case Dock.Leaf<PaneSetup>(NewsSetup news) -> to.put("news", true);
+            case Dock.Leaf<PaneSetup>(NewsSetup news) -> {
+                // What is hidden, so that a kind that comes with a later version shows up.
+                ArrayNode hidden = to.put("news", true).putArray("hidden");
+                Kind.ALL.stream().filter(k -> !news.kinds().contains(k)).sorted().forEach(k -> hidden.add(k.name()));
+            }
             case Dock.Leaf<PaneSetup>(ChartSetup chart) -> {
                 ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("macd", chart.macd()).putArray("studies");
                 chart.studies().forEach(s -> studies.add(s.label()));
@@ -178,7 +184,11 @@ public final class SavedWindows {
             return Dock.split(n.path("stacked").asBoolean(false), parts);
         }
         if (n.path("news").asBoolean(false)) {
-            return new Dock.Leaf<>(new NewsSetup());
+            if (!n.has("hidden")) {
+                return new Dock.Leaf<>(NewsSetup.DEFAULT);
+            }
+            return new Dock.Leaf<>(new NewsSetup(Kind.ALL.stream().filter(k -> n.path("hidden").valueStream().noneMatch(v -> v.asString("").equals(k.name())))
+                    .collect(Collectors.toUnmodifiableSet())));
         }
         if (!n.has("timeframe")) {
             return null;

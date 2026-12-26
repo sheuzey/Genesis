@@ -183,7 +183,7 @@ public final class SchwabStream implements KeptConnection.Stream {
         }
 
         @Override
-        public void onLost(String reason) {
+        public void onLost(String reason, int code) {
             waiting.values().forEach(f -> f.completeExceptionally(new IOException(reason)));
             listener.onLost(reason);
         }

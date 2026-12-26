@@ -6,6 +6,7 @@ import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import com.heuzey.genesis.ui.SavedWindows.Settings;
 import javafx.geometry.Rectangle2D;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,7 +28,7 @@ class SavedWindowsTest {
     private static final List<Rectangle2D> SCREENS = List.of(MAIN, LEFT);
     private static final Dock<PaneSetup> CHARTS = Dock.split(true, List.of(new Dock.Part<>(0.25, new Dock.Leaf<>(ChartSetup.DEFAULT)),
             new Dock.Part<>(0.75, Dock.split(false, List.of(new Dock.Part<>(0.5, chart(Timeframe.DAY, Study.ema(50), Study.VWAP)),
-                    new Dock.Part<>(0.25, chart(Timeframe.M5)), new Dock.Part<>(0.25, new Dock.Leaf<>(new NewsSetup())))))));
+                    new Dock.Part<>(0.25, chart(Timeframe.M5)), new Dock.Part<>(0.25, new Dock.Leaf<>(new NewsSetup(Set.of(Kind.ARTICLE, Kind.MINOR)))))))));
 
     private static Dock<PaneSetup> chart(Timeframe t, Study... studies) {
         return new Dock.Leaf<>(new ChartSetup(t, List.of(studies)));
@@ -138,6 +140,16 @@ class SavedWindowsTest {
         }
         Files.writeString(file(), window.formatted("{\"parts\":[{},{\"share\":-3,\"timeframe\":\"9m\",\"studies\":[\"MACD\",\"RSI\",3]}]}"));
         assertEquals(chart(Timeframe.M1, Study.MACD), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
+    }
+
+    @Test
+    void newsOfAKindFromALaterVersionShowsUp() throws Exception {
+        Files.createDirectories(file().getParent());
+        String window = "{\"real\":[{\"x\":1,\"y\":60,\"width\":1000,\"height\":700,\"divider\":0.5,\"share\":0.4,\"charts\":%s}]}";
+        Files.writeString(file(), window.formatted("{\"news\":true,\"hidden\":[\"MINOR\",\"GONE\"]}"));
+        assertEquals(new Dock.Leaf<>(new NewsSetup(Set.of(Kind.ARTICLE, Kind.RELEASE, Kind.FILING))), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
+        Files.writeString(file(), window.formatted("{\"news\":true}"));
+        assertEquals(new Dock.Leaf<>(NewsSetup.DEFAULT), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
     }
 
     @Test

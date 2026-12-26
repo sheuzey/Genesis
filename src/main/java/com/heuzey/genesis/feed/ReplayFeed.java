@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -126,6 +127,7 @@ public final class ReplayFeed implements TradeFeed {
                     int end = Math.min(older.size(), sent + MadeUpNews.AT_ONCE);
                     older.subList(sent, end).forEach(listener::onHeadline);
                     sent = end;
+                    listener.onReach(Headline.Kind.ALL, sent == older.size() ? Instant.MIN : older.get(sent - 1).time());
                 }
 
                 void add() {
@@ -156,7 +158,7 @@ public final class ReplayFeed implements TradeFeed {
             }
 
             @Override
-            public void more(String symbol) {
+            public void more(String symbol, Set<Headline.Kind> kinds) {
                 timer.execute(() -> readers.values().stream().filter(r -> r.symbol.equals(symbol)).forEach(Reader::more));
             }
         };

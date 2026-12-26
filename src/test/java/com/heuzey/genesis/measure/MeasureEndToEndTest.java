@@ -1,8 +1,10 @@
 package com.heuzey.genesis.measure;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.schwab.SchwabAuth;
+import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.FakeSchwab;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
@@ -15,6 +17,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -39,6 +42,7 @@ class MeasureEndToEndTest {
     private FakeHttp http;
     private FakeWebSocketServer schwab;
     private FakeWebSocketServer alpaca;
+    private FakeWebSocketServer market;
 
     @BeforeEach
     void start() throws Exception {
@@ -92,9 +96,37 @@ class MeasureEndToEndTest {
 
             @Override
             public void received(FakeWebSocketServer.Connection c, String text) throws Exception {
+                if (text.contains("news")) {
+                    c.send("[{\"T\":\"subscription\",\"news\":[\"*\"]}]");
+                    Thread.sleep(150);
+                    for (String title : List.of("Two reports results", "Only here")) {
+                        c.send("[{\"T\":\"n\",\"id\":1,\"headline\":\"" + title + "\",\"created_at\":\"" + Instant.now() + "\",\"symbols\":[\"TEST\"],\"source\":\"benzinga\"}]");
+                    }
+                    return;
+                }
                 c.send("[{\"T\":\"subscription\",\"trades\":[\"TEST\"],\"quotes\":[\"TEST\"]}]");
                 c.send("[{\"T\":\"t\",\"S\":\"TEST\",\"p\":10.02,\"s\":5,\"t\":\"" + Instant.now()
                         + "\"},{\"T\":\"q\",\"S\":\"TEST\",\"t\":\"" + Instant.now() + "\"}]");
+            }
+        });
+        market = new FakeWebSocketServer(new FakeWebSocketServer.Script() {
+            @Override
+            public void connected(FakeWebSocketServer.Connection c, String head) {
+            }
+
+            @Override
+            public void received(FakeWebSocketServer.Connection c, String text) throws Exception {
+                if (text.contains("auth")) {
+                    c.send("{\"type\":\"welcome\"}");
+                    return;
+                }
+                c.send("{\"type\":\"subscribed\",\"channels\":[\"type:press_release\"],\"total\":1}");
+                Instant now = Instant.now();
+                String article = "{\"type\":\"article\",\"data\":{\"id\":\"%s\",\"title\":\"%s\",\"published_at\":\"%s\",\"type\":\"press_release\",\"source\":{\"name\":\"Business Wire\"}}}";
+                c.send(article.formatted("a", "Old one", now.minusSeconds(600)));
+                c.send(article.formatted("b", "One names a chair", now));
+                c.send(article.formatted("c", "Two Reports Results", now.plusMillis(1)));
+                c.send(article.formatted("c", "Two Reports Results", now));
             }
         });
         http = new FakeHttp("/", x -> {
@@ -119,11 +151,23 @@ class MeasureEndToEndTest {
         http.close();
         schwab.close();
         alpaca.close();
+        market.close();
+    }
+
+    private MarketNewsRest releases() {
+        return new MarketNewsRest(HttpClient.newHttpClient(), http.uri(), secrets);
+    }
+
+    private MeasureCli cli() {
+        return new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), releases(), market.uri("/v1/stream"), filings(), dir);
+    }
+
+    private SecRest filings() {
+        return new SecRest(HttpClient.newHttpClient(), http.uri(), http.uri(), secrets);
     }
 
     private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
-        URI api = http.uri();
-        new MeasureCli(secrets, api, alpaca.uri("/v2/"), api, dir).measure("TEST", length, useSchwab, useAlpaca, "iex");
+        cli().measure("TEST", length, useSchwab, useAlpaca, "iex");
         return Files.readString(dir.resolve("docs/feed-measurements.md"));
     }
 
@@ -153,7 +197,7 @@ class MeasureEndToEndTest {
 
     @Test
     void newsIsListedForTwoSymbols() throws Exception {
-        new MeasureCli(secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), dir).news(new String[]{"news", "test"}, Duration.ofMillis(300));
+        cli().news(new String[]{"news", "test"}, Duration.ofMillis(300));
         String capture = capture();
         assertEquals(6, capture.lines().count());
         assertEquals(3, capture.lines().filter(l -> l.contains("\"key\":\"AAPL\"")).count());
@@ -167,6 +211,17 @@ class MeasureEndToEndTest {
         assertEquals("X: no headlines", NewsReport.of("X", List.of()));
         assertEquals(Set.of("ADMIN", "NEWS_HEADLINE"), services);
         assertEquals(Set.of("GET"), Set.copyOf(httpMethods));
+    }
+
+    @Test
+    void comparesHowFastTheNewsArrives() throws Exception {
+        String alone = cli().speed(Duration.ofMillis(400));
+        assertTrue(alone.startsWith("Alpaca: 2 published during this time."), alone);
+        secrets.write(MarketNewsRest.KEY, "MARKETKEY");
+        String report = cli().speed(Duration.ofMillis(500));
+        assertTrue(report.startsWith("MarketNewsAPI: 2 published during this time. Half were here within 0."), report);
+        assertTrue(report.contains("Alpaca: 2 published"), report);
+        assertTrue(report.contains("From both: 1. MarketNewsAPI was first with 1, Alpaca with 0. Typically 0."), report);
     }
 
     @Test
@@ -197,7 +252,8 @@ class MeasureEndToEndTest {
     @Test
     void previewChecksOrdersWithoutPlacingAny() throws Exception {
         try (FakeSchwab fake = new FakeSchwab()) {
-            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), URI.create("http://127.0.0.1:1"), Path.of(""));
+            MeasureCli cli = new MeasureCli(secrets, fake.uri(), URI.create("ws://127.0.0.1:1"), URI.create("http://127.0.0.1:1"), releases(),
+                    URI.create("ws://127.0.0.1:1"), filings(), Path.of(""));
             assertEquals(0, cli.dispatch(new String[]{"preview", "test", "99.90"}));
             assertEquals(10, fake.writes.size());
             assertTrue(fake.writes.stream().allMatch(w -> w.startsWith("POST /previewOrder ") && w.contains("\"quantity\":1,")));

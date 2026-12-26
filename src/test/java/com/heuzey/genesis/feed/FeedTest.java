@@ -1,5 +1,6 @@
 package com.heuzey.genesis.feed;
 
+import com.heuzey.genesis.feed.Headline.Kind;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -7,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,7 +34,7 @@ class FeedTest {
         assertEquals(version, news.version());
         Headline fresh = MadeUpNews.one("DEMO", 121, now);
         news.onHeadline(fresh);
-        List<Headline> all = news.newestFirst();
+        List<Headline> all = news.newestFirst(Kind.ALL);
         assertEquals(fresh, all.getFirst());
         assertEquals(121, all.size());
         for (int i = 1; i < all.size(); i++) {
@@ -112,7 +114,35 @@ class FeedTest {
         Headline full = headline("a1", "2026-01-05T15:00:00Z", "Test Co reports  results", "Story");
         Headline before = headline("a0", "2025-10-05T15:00:00Z", "TEST Co. reports results", "Older story");
         List.of(before, bare, full).forEach(list::onHeadline);
-        assertEquals(List.of(full, before), list.newestFirst());
+        assertEquals(List.of(full, before), list.newestFirst(Kind.ALL));
+        Headline release = new Headline("m1", Instant.parse("2026-01-05T14:59:58Z"), "TEST Co. Reports Results", "Business Wire", "All of it", List.of(), null, Kind.RELEASE);
+        list.onHeadline(release);
+        assertEquals(List.of(release, before), list.newestFirst(Kind.ALL), "the press release itself is better than an article with its words");
+        assertEquals(List.of(full, before), list.newestFirst(Set.of(Kind.ARTICLE)));
+    }
+
+    @Test
+    void theListEndsWhereASourceHasMoreToBring() {
+        NewsList list = new NewsList();
+        Headline article = headline("1", "2026-01-05T15:00:00Z", "One", "");
+        Headline old = headline("2", "2025-01-05T15:00:00Z", "Two", "");
+        Headline filing = new Headline("3", Instant.parse("2025-11-05T15:00:00Z"), "Results (8-K)", "SEC", "", List.of(), null, Kind.FILING);
+        Headline trade = new Headline("4", Instant.parse("2025-11-04T15:00:00Z"), "Insider trade (Form 4)", "SEC", "", List.of(), null, Kind.MINOR);
+        Headline another = new Headline("5", trade.time(), trade.title(), "SEC", "", List.of(), null, Kind.MINOR);
+        List.of(article, old, filing, trade, another).forEach(list::onHeadline);
+        assertEquals(List.of(article, filing, trade, another, old), list.newestFirst(Kind.ALL), "two trades with the same words are two");
+        assertEquals(Set.of(), list.ending(Kind.ALL));
+        list.onReach(Set.of(Kind.ARTICLE), article.time());
+        list.onReach(Set.of(Kind.FILING, Kind.MINOR), Instant.parse("2025-06-01T00:00:00Z"));
+        assertEquals(List.of(article), list.newestFirst(Kind.ALL), "the articles between it and the filing are not here yet");
+        assertEquals(Set.of(Kind.ARTICLE), list.ending(Kind.ALL));
+        assertEquals(List.of(filing), list.newestFirst(Set.of(Kind.FILING)));
+        assertEquals(Set.of(Kind.FILING), list.ending(Set.of(Kind.FILING)));
+        list.onReach(Set.of(Kind.ARTICLE), Instant.MIN);
+        assertEquals(List.of(article, filing), list.newestFirst(Set.of(Kind.ARTICLE, Kind.FILING)));
+        list.onReach(Set.of(Kind.FILING, Kind.MINOR), Instant.MIN);
+        assertEquals(5, list.newestFirst(Kind.ALL).size());
+        assertEquals(List.of(), list.newestFirst(Set.of()));
     }
 
     /** Keeps its listeners, for a test to call. */
@@ -131,7 +161,7 @@ class FeedTest {
         }
 
         @Override
-        public void more(String symbol) {
+        public void more(String symbol, Set<Kind> kinds) {
             asked++;
         }
 
@@ -158,10 +188,14 @@ class FeedTest {
         assertEquals("Alpaca answered HTTP 500 for news", list.state().detail());
         second.state(FeedEvent.Status.LIVE, "");
         assertEquals(FeedEvent.Status.LIVE, list.state().status());
+        assertEquals("", list.state().detail());
+        second.state(FeedEvent.Status.LIVE, "Alpaca needs a key");
+        assertEquals("Alpaca needs a key", list.state().detail(), "a hint is no trouble");
+        assertEquals(FeedEvent.Status.LIVE, list.state().status());
         first.listeners.getFirst().onHeadline(headline("1", "2026-01-05T15:00:00Z", "One", ""));
         second.listeners.getFirst().onHeadline(headline("a2", "2026-01-05T14:00:00Z", "Two", ""));
-        assertEquals(2, list.newestFirst().size());
-        both.more("TEST");
+        assertEquals(2, list.newestFirst(Kind.ALL).size());
+        both.more("TEST", Kind.ALL);
         assertEquals(2, first.asked + second.asked);
         both.unsubscribe(list);
         assertTrue(first.listeners.isEmpty() && second.listeners.isEmpty());

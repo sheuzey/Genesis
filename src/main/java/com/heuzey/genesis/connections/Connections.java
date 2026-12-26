@@ -2,8 +2,10 @@ package com.heuzey.genesis.connections;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabLogin;
+import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.secrets.SecretStore;
 
 import java.io.IOException;
@@ -58,6 +60,8 @@ public final class Connections implements AutoCloseable {
     private final SchwabLogin login;
     private final Provider schwab;
     private final Provider alpaca;
+    private final Provider marketNews;
+    private final Provider sec;
     private final Clock clock;
     private final ZoneId zone;
     private final ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
@@ -66,6 +70,8 @@ public final class Connections implements AutoCloseable {
     /** Null until the Keychain was read. */
     private volatile Boolean schwabKeys;
     private volatile Boolean alpacaKeys;
+    private volatile Boolean marketNewsKey;
+    private volatile Boolean contact;
     private volatile Instant loggedInAt;
     private volatile Instant loginEnds;
     private boolean lookedBefore;
@@ -73,13 +79,16 @@ public final class Connections implements AutoCloseable {
     /**
      * @param auth   null if this session does not use Schwab, like login and schwab
      * @param schwab its reconnect also runs when a new login appears
+     * @param marketNews null if this session has no news, like sec
      */
-    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca, Clock clock, ZoneId zone) {
+    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca, Provider marketNews, Provider sec, Clock clock, ZoneId zone) {
         this.secrets = secrets;
         this.auth = auth;
         this.login = login;
         this.schwab = schwab;
         this.alpaca = alpaca;
+        this.marketNews = marketNews;
+        this.sec = sec;
         this.clock = clock;
         this.zone = zone;
         reader.execute(this::readKeys);
@@ -89,6 +98,10 @@ public final class Connections implements AutoCloseable {
 
     public boolean usesSchwab() {
         return auth != null;
+    }
+
+    public boolean usesNews() {
+        return sec != null;
     }
 
     public Line schwab() {
@@ -141,6 +154,40 @@ public final class Connections implements AutoCloseable {
         return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : "Keys stored. Connects when you load a symbol");
     }
 
+    public Line marketNews() {
+        return extra(marketNews, marketNewsKey, "Not used. Add a key to get press releases", "Key stored");
+    }
+
+    public Line sec() {
+        return extra(sec, contact, "Not used. Add an email address to list company filings", "Email stored");
+    }
+
+    /** The app is complete without it, so a missing key is nothing that has to be done. */
+    private static Line extra(Provider provider, Boolean stored, String add, String ready) {
+        if (stored == null) {
+            return new Line(Light.UNKNOWN, "", "Checking");
+        }
+        if (!stored) {
+            return new Line(Light.UNKNOWN, "", add);
+        }
+        FeedEvent.State s = provider.state.get();
+        if (s != null && s.status() == FeedEvent.Status.FAILED) {
+            return new Line(Light.ACTION, "", s.detail());
+        }
+        if (s != null && s.status() == FeedEvent.Status.RECONNECTING) {
+            return new Line(Light.BUSY, "", "Trying again: " + s.detail());
+        }
+        return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : ready + ". Connects when you open the news");
+    }
+
+    public boolean hasMarketNewsKey() {
+        return Boolean.TRUE.equals(marketNewsKey);
+    }
+
+    public boolean hasContact() {
+        return Boolean.TRUE.equals(contact);
+    }
+
     public boolean hasSchwabKeys() {
         return Boolean.TRUE.equals(schwabKeys);
     }
@@ -160,7 +207,9 @@ public final class Connections implements AutoCloseable {
     }
 
     public void cancelLogin() {
-        login.cancel();
+        if (login != null) {
+            login.cancel();
+        }
     }
 
     /** Blank values keep what is stored. Uses the Keychain, so never call it on the UI thread. */
@@ -183,6 +232,28 @@ public final class Connections implements AutoCloseable {
             if (hasAlpacaKeys()) {
                 alpaca.reconnect.run();
             }
+        });
+    }
+
+    /** Connects at once, which shows whether the key is right. */
+    public void saveMarketNewsKey(String key) throws IOException {
+        save(MarketNewsRest.KEY, key);
+        run(() -> {
+            readKeys();
+            marketNews.reconnect.run();
+        });
+    }
+
+    /** Asks for the filings at once, which shows whether the SEC takes the address. */
+    public void saveContact(String email) throws IOException {
+        String address = email == null ? "" : email.strip();
+        if (!address.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+            throw new IOException("This is not an email address");
+        }
+        save(SecRest.CONTACT, address);
+        run(() -> {
+            readKeys();
+            sec.reconnect.run();
         });
     }
 
@@ -209,6 +280,10 @@ public final class Connections implements AutoCloseable {
         try {
             if (auth != null) {
                 schwabKeys = secrets.has(SchwabAuth.APP_KEY, SchwabAuth.APP_SECRET);
+            }
+            if (sec != null) {
+                contact = secrets.has(SecRest.CONTACT);
+                marketNewsKey = secrets.has(MarketNewsRest.KEY);
             }
             alpacaKeys = secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET);
         } catch (IOException | RuntimeException e) {
@@ -240,9 +315,7 @@ public final class Connections implements AutoCloseable {
 
     @Override
     public void close() {
-        if (login != null) {
-            login.cancel();
-        }
+        cancelLogin();
         reader.shutdownNow();
     }
 }

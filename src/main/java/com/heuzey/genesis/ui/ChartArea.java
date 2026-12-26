@@ -124,7 +124,7 @@ final class ChartArea extends StackPane {
     void open(Dock<PaneSetup> layout) {
         place(layout.map(s -> switch (s) {
             case ChartSetup c -> chart(c);
-            case NewsSetup n -> news();
+            case NewsSetup n -> news(n);
         }));
         load(symbol);
     }
@@ -153,7 +153,7 @@ final class ChartArea extends StackPane {
             return;
         }
         expand(null);
-        NewsPane added = news();
+        NewsPane added = news(NewsSetup.DEFAULT);
         added.show(symbol);
         place(dock == null ? new Dock.Leaf<>(added) : now().with(added, Side.BOTTOM));
     }
@@ -162,8 +162,8 @@ final class ChartArea extends StackPane {
         return movable(new ChartPane(setup, services.drawings(), this::toggle, this::remove, services.browser()));
     }
 
-    private NewsPane news() {
-        return movable(new NewsPane(services.news(), this::toggle, this::remove, services.browser()));
+    private NewsPane news(NewsSetup setup) {
+        return movable(new NewsPane(setup, services.news(), this::toggle, this::remove, services.browser()));
     }
 
     private <P extends DockedPane> P movable(P p) {
