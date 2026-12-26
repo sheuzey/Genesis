@@ -5,15 +5,13 @@ import com.heuzey.genesis.chart.Drawing.Line;
 import com.heuzey.genesis.chart.Drawing.Point;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.JsonFile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -32,7 +30,7 @@ public final class Drawings {
     /** Beside the sets in the file, because it is the same for all of them. */
     private static final String COLOR = "color";
 
-    private final Path file;
+    private final JsonFile file;
     private final String set;
     /** By their number, which they have for this run only. */
     private final Map<String, Map<Long, Drawing>> bySymbol = new TreeMap<>();
@@ -42,9 +40,9 @@ public final class Drawings {
     private String problem;
 
     public Drawings(Path file, String set) {
-        this.file = file;
+        this.file = new JsonFile(file);
         this.set = set;
-        ObjectNode saved = all();
+        ObjectNode saved = this.file.read();
         if (isColor(saved.path(COLOR).asString(""))) {
             color = saved.path(COLOR).asString();
         }
@@ -116,7 +114,7 @@ public final class Drawings {
 
     private void changed() {
         version++;
-        ObjectNode root = all();
+        ObjectNode root = file.read();
         root.put(COLOR, color);
         ObjectNode symbols = root.putObject(set);
         bySymbol.forEach((symbol, drawings) -> {
@@ -126,35 +124,11 @@ public final class Drawings {
             }
         });
         try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            // Written beside it and then moved, so a crash cannot leave half a file.
-            Path fresh = file.resolveSibling(file.getFileName() + ".new");
-            Files.writeString(fresh, root.toPrettyString());
-            Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            file.write(root);
             problem = null;
         } catch (IOException e) {
             problem = "Your drawings could not be saved: " + e.getClass().getSimpleName();
         }
-    }
-
-    private ObjectNode all() {
-        if (!Files.exists(file)) {
-            return Json.MAPPER.createObjectNode();
-        }
-        try {
-            if (Json.MAPPER.readTree(Files.readString(file)) instanceof ObjectNode o) {
-                return o;
-            }
-        } catch (IOException | RuntimeException e) {
-            // Handled below.
-        }
-        try {
-            // The next change would overwrite it, and it may hold months of work.
-            Files.move(file, file.resolveSibling(file.getFileName() + ".damaged"), StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            // Then there is nothing left to keep.
-        }
-        return Json.MAPPER.createObjectNode();
     }
 
     private static void write(Drawing d, ObjectNode to) {
@@ -181,12 +155,9 @@ public final class Drawings {
     }
 
     private static Point point(JsonNode n) {
-        try {
-            long price = price(n.path("price"));
-            return price > 0 ? new Point(Instant.parse(n.path("time").asString("")).getEpochSecond(), price) : null;
-        } catch (DateTimeException e) {
-            return null;
-        }
+        long price = price(n.path("price"));
+        Instant time = Json.time(n, "time");
+        return price > 0 && time != null ? new Point(time.getEpochSecond(), price) : null;
     }
 
     private static long price(JsonNode n) {

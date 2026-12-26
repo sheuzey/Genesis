@@ -28,6 +28,8 @@ final class FlowBar extends Region {
     FlowBar(double gap, Insets padding) {
         this.gap = gap;
         setPadding(padding);
+        setMinHeight(USE_PREF_SIZE);
+        setMaxHeight(USE_PREF_SIZE);
     }
 
     FlowBar left(Node... nodes) {
@@ -102,16 +104,6 @@ final class FlowBar extends Region {
         List<Line> lines = lines(width < 0 ? Double.MAX_VALUE : width - sides());
         return snappedTopInset() + snappedBottomInset() + lines.stream().mapToDouble(Line::height).sum()
                 + LINE_GAP * Math.max(0, lines.size() - 1);
-    }
-
-    @Override
-    protected double computeMinHeight(double width) {
-        return computePrefHeight(width);
-    }
-
-    @Override
-    protected double computeMaxHeight(double width) {
-        return computePrefHeight(width);
     }
 
     @Override

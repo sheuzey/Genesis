@@ -6,9 +6,10 @@ import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.NewsList;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.testing.FakeHttp;
-import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
+import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
 import com.heuzey.genesis.testing.MemorySecretStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -84,12 +85,12 @@ class AlpacaArchiveTest {
     @Test
     void aRefusalSaysWhyWithoutTheKeys() {
         status = 403;
-        IOException e = assertThrows(AlpacaRest.Refused.class, () -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));
+        IOException e = assertThrows(ServiceException.class, () -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));
         assertEquals("Alpaca answered HTTP 403 for older prices: not in your plan", e.getMessage());
         status = 200;
         secrets.write(AlpacaStream.SECRET, "OTHER");
         // The old keys are gone after the refusal, so these are read again.
-        assertThrows(AlpacaRest.Refused.class, () -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));
+        assertThrows(ServiceException.class, () -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));
         secrets.write(AlpacaStream.SECRET, "ALPACASECRET");
         assertDoesNotThrow(() -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));
     }
@@ -149,7 +150,7 @@ class AlpacaArchiveTest {
             }
         })) {
             HttpClient client = HttpClient.newHttpClient();
-            AlpacaTradeFeed.Connector connector = l -> AlpacaStream.news(client, server.uri("/v2/"), secrets, l);
+            AlpacaStream.Connector connector = l -> AlpacaStream.news(client, server.uri("/v2/"), secrets, l);
             NewsList list = new NewsList();
             try (AlpacaNews news = new AlpacaNews(rest, Duration.ofHours(1), connector, trades::get, Duration.ofMillis(20))) {
                 news.subscribe("BRK/B", list);

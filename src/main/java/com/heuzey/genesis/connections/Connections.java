@@ -81,7 +81,8 @@ public final class Connections implements AutoCloseable {
      * @param schwab its reconnect also runs when a new login appears
      * @param marketNews null if this session has no news, like sec
      */
-    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca, Provider marketNews, Provider sec, Clock clock, ZoneId zone) {
+    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca,
+                       Provider marketNews, Provider sec, Clock clock, ZoneId zone) {
         this.secrets = secrets;
         this.auth = auth;
         this.login = login;

@@ -101,8 +101,9 @@ public final class SecNews extends WebNews {
     }
 
     @Override
-    protected boolean isPermanent(Exception e) {
-        return e instanceof SecretStore.Missing || e instanceof SecRest.Refused r && r.permanent();
+    public void retry() {
+        rest.forget();
+        super.retry();
     }
 
     @Override

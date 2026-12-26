@@ -17,6 +17,8 @@ final class EvenBar extends Region {
 
     EvenBar(Insets padding, List<Button> buttons) {
         setPadding(padding);
+        setMinHeight(USE_PREF_SIZE);
+        setMaxHeight(USE_PREF_SIZE);
         getChildren().addAll(buttons);
     }
 
@@ -64,16 +66,6 @@ final class EvenBar extends Region {
         int count = getManagedChildren().size();
         int lines = width < 0 ? 1 : count / perLine(width - sides());
         return snappedTopInset() + snappedBottomInset() + lines * tallest() + (lines - 1) * GAP;
-    }
-
-    @Override
-    protected double computeMinHeight(double width) {
-        return computePrefHeight(width);
-    }
-
-    @Override
-    protected double computeMaxHeight(double width) {
-        return computePrefHeight(width);
     }
 
     @Override

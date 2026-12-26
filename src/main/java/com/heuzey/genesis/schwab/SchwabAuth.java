@@ -1,6 +1,7 @@
 package com.heuzey.genesis.schwab;
 
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
@@ -25,9 +26,9 @@ import java.util.Map;
 public final class SchwabAuth {
 
     /** Thrown when only a new browser login can help. */
-    public static final class LoginRequired extends IOException {
+    public static final class LoginRequired extends ServiceException {
         LoginRequired(String message) {
-            super(message);
+            super(message, true);
         }
     }
 

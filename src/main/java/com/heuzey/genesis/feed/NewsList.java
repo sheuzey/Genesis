@@ -75,8 +75,9 @@ public final class NewsList implements NewsFeed.Listener {
     }
 
     /**
-     * Each article once, if possible the copy that has a story, and then the one that says that it is a press release. The list ends where one of the sources has more to bring,
-     * or its older ones would seem to be missing between those of the others.
+     * Each article once, if possible the copy that has a story, and then the one that says that it is a press release.
+     * The list ends where one of the sources has more to bring, or its older ones would seem to be missing between those of
+     * the others.
      */
     public synchronized List<Headline> newestFirst(Set<Kind> kinds) {
         Instant since = since(kinds);

@@ -8,8 +8,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.paint.Color;
-import javafx.scene.shape.SVGPath;
 
 import java.util.function.Consumer;
 
@@ -58,12 +56,7 @@ abstract class DockedPane extends BorderPane {
         String help = on ? "Back to the ladder and the other views" : "Fill the window with " + name;
         size.setTooltip(new Tooltip(help));
         size.setAccessibleText(help);
-        SVGPath arrows = new SVGPath();
-        arrows.setContent(on ? INWARD : OUTWARD);
-        arrows.setFill(null);
-        arrows.setStroke(Color.web(Look.TEXT));
-        arrows.setStrokeWidth(1.3);
-        size.setGraphic(arrows);
+        size.setGraphic(Look.icon(on ? INWARD : OUTWARD, 1.3));
     }
 
     /** What to save. */

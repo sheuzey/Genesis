@@ -520,7 +520,7 @@ public final class LadderPane extends BorderPane {
         String away = index < 0 ? "▲ " : index >= grid.rows() ? "▼ " : "";
         Side side = d.request().instruction().side();
         long shares = !d.allowed() ? 0 : side == Side.BUY ? d.request().shares() : -d.request().shares();
-        return new LadderCanvas.Ghost(side, (int) Math.clamp(index, 0, grid.rows() - 1), away + d.label(), !d.allowed(), shares, price);
+        return new LadderCanvas.Ghost(side, Math.clamp(index, 0, grid.rows() - 1), away + d.label(), !d.allowed(), shares, price);
     }
 
     private String message() {

@@ -9,10 +9,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /** Made-up markets for testing the display, one per symbol. Every ten seconds, 5,000 trades arrive within one second. */
@@ -25,8 +23,6 @@ public final class ReplayFeed implements TradeFeed {
     private static final int DEPTH_TICKS = 50 / TICK_MS;
     private static final int LEVELS = 40;
     private static final String[] EXCHANGES = {"V", "Q", "P", "N", "K", "Z", "D"};
-
-    private static final long NEWS_EVERY_MS = 30_000;
 
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("replay").factory());
@@ -49,7 +45,7 @@ public final class ReplayFeed implements TradeFeed {
                 m.tick = 0;
             }
             m.listeners.add(listener);
-            listener.on(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+            listener.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
         });
     }
 
@@ -84,7 +80,7 @@ public final class ReplayFeed implements TradeFeed {
             public void subscribe(String symbol, DepthListener listener) {
                 timer.execute(() -> {
                     markets.computeIfAbsent(symbol, Market::new).depthListeners.add(listener);
-                    listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+                    listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
                     listener.onShorting(shorting(symbol));
                 });
             }
@@ -103,65 +99,7 @@ public final class ReplayFeed implements TradeFeed {
 
     /** Made-up headlines, with a new one now and then. */
     public NewsFeed news() {
-        return new NewsFeed() {
-            /** What one listener gets. */
-            private final class Reader {
-                private final String symbol;
-                private final Listener listener;
-                private final List<Headline> older;
-                private int sent;
-                private int added;
-
-                Reader(String symbol, Listener listener) {
-                    this.symbol = symbol;
-                    this.listener = listener;
-                    older = MadeUpNews.until(symbol, Instant.now());
-                }
-
-                void begin() {
-                    listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
-                    more();
-                }
-
-                void more() {
-                    int end = Math.min(older.size(), sent + MadeUpNews.AT_ONCE);
-                    older.subList(sent, end).forEach(listener::onHeadline);
-                    sent = end;
-                    listener.onReach(Headline.Kind.ALL, sent == older.size() ? Instant.MIN : older.get(sent - 1).time());
-                }
-
-                void add() {
-                    added++;
-                    listener.onHeadline(MadeUpNews.one(symbol, MadeUpNews.ALL + added, Instant.now()));
-                }
-            }
-
-            // Used on the timer thread only.
-            private final Map<Listener, Reader> readers = new HashMap<>();
-            private ScheduledFuture<?> adding;
-
-            @Override
-            public void subscribe(String symbol, Listener listener) {
-                timer.execute(() -> {
-                    if (adding == null) {
-                        adding = timer.scheduleAtFixedRate(() -> readers.values().forEach(Reader::add), NEWS_EVERY_MS, NEWS_EVERY_MS, TimeUnit.MILLISECONDS);
-                    }
-                    Reader reader = new Reader(symbol, listener);
-                    readers.put(listener, reader);
-                    reader.begin();
-                });
-            }
-
-            @Override
-            public void unsubscribe(Listener listener) {
-                timer.execute(() -> readers.remove(listener));
-            }
-
-            @Override
-            public void more(String symbol, Set<Headline.Kind> kinds) {
-                timer.execute(() -> readers.values().stream().filter(r -> r.symbol.equals(symbol)).forEach(Reader::more));
-            }
-        };
+        return new MadeUpNews(timer);
     }
 
     /** Made-up candles that end at the price where the market began, and go on with its own trades. */

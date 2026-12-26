@@ -6,7 +6,6 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
-import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
@@ -18,12 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Alpaca trades for any number of symbols over one connection. Reconnects by itself, and reports each break in the data. */
 public final class AlpacaTradeFeed implements TradeFeed {
-
-    /** Opens a logged-in stream. Runs off the UI thread, so it may read the Keychain. */
-    @FunctionalInterface
-    public interface Connector {
-        AlpacaStream connect(AlpacaStream.Listener listener) throws Exception;
-    }
 
     /** Everyone who follows one symbol. */
     private static final class Route {
@@ -61,11 +54,11 @@ public final class AlpacaTradeFeed implements TradeFeed {
     private final KeptConnection<AlpacaStream> connection;
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
-    public AlpacaTradeFeed(FeedInfo info, Connector connector) {
+    public AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector) {
         this(info, connector, Duration.ofSeconds(1));
     }
 
-    AlpacaTradeFeed(FeedInfo info, Connector connector, Duration firstRetry) {
+    AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector, Duration firstRetry) {
         this.info = info;
         this.connection = new KeptConnection<>("alpaca-control", new Link(connector), firstRetry);
     }
@@ -125,9 +118,9 @@ public final class AlpacaTradeFeed implements TradeFeed {
     }
 
     private final class Link implements KeptConnection.Link<AlpacaStream> {
-        private final Connector connector;
+        private final AlpacaStream.Connector connector;
 
-        Link(Connector connector) {
+        Link(AlpacaStream.Connector connector) {
             this.connector = connector;
         }
 
@@ -156,16 +149,6 @@ public final class AlpacaTradeFeed implements TradeFeed {
         @Override
         public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
             stream.unsubscribe(symbol);
-        }
-
-        @Override
-        public boolean isPermanent(Exception e) {
-            return e instanceof SecretStore.Missing || e instanceof AlpacaStream.Rejected r && r.permanent();
-        }
-
-        @Override
-        public boolean isRefusal(Exception e) {
-            return e instanceof AlpacaStream.Rejected r && r.permanent();
         }
     }
 }

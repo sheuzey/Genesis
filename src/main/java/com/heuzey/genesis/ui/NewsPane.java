@@ -5,8 +5,8 @@ import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
-import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.Headline;
+import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.NewsList;
 import javafx.geometry.Insets;
@@ -28,8 +28,8 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 import java.net.URI;
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -45,10 +45,31 @@ final class NewsPane extends DockedPane {
 
     /** The first headlines come all at once. */
     private static final long DRAW_EVERY = 250_000_000L;
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.US);
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("MMM d", Locale.US);
-    private static final DateTimeFormatter YEAR = DateTimeFormatter.ofPattern("yyyy", Locale.US);
     private static final double TIME_WIDTH = 46;
+
+    /** How to write a time, in New York like on the tape: with the day if it was before today, and the year if before this one. */
+    private enum Age {
+        TODAY("HH:mm", "", "HH:mm"),
+        THIS_YEAR("MMM d", "HH:mm  ", "MMM d HH:mm"),
+        OLDER("MMM d", "yyyy  HH:mm  ", "MMM d, yyyy HH:mm");
+
+        /** Before the headline. */
+        private final DateTimeFormatter first;
+        /** Whatever that leaves out, below the headline. */
+        private final DateTimeFormatter rest;
+        private final DateTimeFormatter whole;
+
+        Age(String first, String rest, String whole) {
+            this.first = DateTimeFormatter.ofPattern(first, Locale.US);
+            this.rest = DateTimeFormatter.ofPattern(rest, Locale.US);
+            this.whole = DateTimeFormatter.ofPattern(whole, Locale.US);
+        }
+
+        static Age of(ZonedDateTime t) {
+            LocalDate today = LocalDate.now(FeedInfo.MARKET);
+            return t.toLocalDate().equals(today) ? TODAY : t.getYear() == today.getYear() ? THIS_YEAR : OLDER;
+        }
+    }
 
     /** One headline with its time and source. */
     private final class Row extends ListCell<Headline> {
@@ -97,10 +118,11 @@ final class NewsPane extends DockedPane {
             setStyle("-fx-background-color: transparent;" + (empty ? "" : "-fx-border-color: transparent transparent " + Look.LINE + " transparent;"));
             setGraphic(empty ? null : line);
             if (!empty) {
-                boolean today = isToday(h.time());
-                time.setText(at(h.time(), today ? TIME : DAY));
+                ZonedDateTime at = h.time().atZone(FeedInfo.MARKET);
+                Age age = Age.of(at);
+                time.setText(at.format(age.first));
                 title.setText(h.title());
-                source.setText((today ? "" : (isThisYear(h.time()) ? "" : at(h.time(), YEAR) + "  ") + at(h.time(), TIME) + "  ") + sourceOf(h));
+                source.setText(at.format(age.rest) + sourceOf(h));
                 more.setVisible(opens);
             }
         }
@@ -144,7 +166,14 @@ final class NewsPane extends DockedPane {
         message.setMouseTransparent(true);
         message.setStyle(Look.textFill(Look.MUTED));
         message.setPadding(new Insets(12));
+        list.setMinSize(0, 0);
+        list.setPrefSize(100, 100);
+        story = story(browser);
+        setCenter(new StackPane(list, message, story));
+        showList();
+    }
 
+    private VBox story(Consumer<URI> browser) {
         Button back = new Button("‹ All news");
         Look.small(back);
         back.setOnAction(e -> showList());
@@ -168,16 +197,13 @@ final class NewsPane extends DockedPane {
             page.setVisited(false);
             browser.accept((URI) page.getUserData());
         });
-        story = new VBox(8, back, storyTitle, storySource, page, storyText);
+        storyText.setMinSize(0, 0);
+        storyText.setPrefSize(100, 100);
+        VBox story = new VBox(8, back, storyTitle, storySource, page, storyText);
         story.setPadding(new Insets(4, 12, 8, 12));
         // The story is above the list, and hides it.
         story.setStyle("-fx-background-color: " + Look.BACKGROUND + ";");
-        list.setMinSize(0, 0);
-        list.setPrefSize(100, 100);
-        storyText.setMinSize(0, 0);
-        storyText.setPrefSize(100, 100);
-        setCenter(new StackPane(list, message, story));
-        showList();
+        return story;
     }
 
     @Override
@@ -189,7 +215,8 @@ final class NewsPane extends DockedPane {
     private MenuButton menu() {
         MenuButton menu = new MenuButton("Show");
         Look.menu(menu);
-        Map<Kind, String> names = new EnumMap<>(Map.of(Kind.ARTICLE, "Articles", Kind.RELEASE, "Press releases", Kind.FILING, "SEC filings", Kind.MINOR, "Insider trades and routine filings"));
+        Map<Kind, String> names = new EnumMap<>(Map.of(Kind.ARTICLE, "Articles", Kind.RELEASE, "Press releases",
+                Kind.FILING, "SEC filings", Kind.MINOR, "Insider trades and routine filings"));
         names.forEach((kind, text) -> {
             CheckBox box = new CheckBox(text);
             box.setSelected(setup.kinds().contains(kind));
@@ -233,7 +260,9 @@ final class NewsPane extends DockedPane {
 
     private void open(Headline h) {
         storyTitle.setText(h.title());
-        storySource.setText((isToday(h.time()) ? "" : at(h.time(), DAY) + (isThisYear(h.time()) ? " " : ", " + at(h.time(), YEAR) + " ")) + at(h.time(), TIME) + " ET   " + sourceOf(h) + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
+        ZonedDateTime at = h.time().atZone(FeedInfo.MARKET);
+        storySource.setText(at.format(Age.of(at).whole) + " ET   " + sourceOf(h)
+                + (h.symbols().size() < 2 ? "" : "   " + String.join(", ", h.symbols())));
         page.setUserData(h.link());
         page.setVisible(h.link() != null);
         storyText.setText(h.story());
@@ -288,31 +317,30 @@ final class NewsPane extends DockedPane {
 
     /** In the middle while there is nothing else to see, and otherwise beside the name. */
     private void describe(FeedEvent.State state) {
-        boolean live = state != null && state.status() == FeedEvent.Status.LIVE;
-        String text = symbol == null ? Look.NO_SYMBOL : setup.kinds().isEmpty() ? "Choose what to list under Show"
-                : live ? (setup.kinds().equals(Kind.ALL) ? "No news for " : "Nothing of the chosen kinds for ") + symbol + (state.detail().isEmpty() ? "" : ". " + state.detail())
-                : state == null || state.status() == FeedEvent.Status.CONNECTING ? "Connecting to the news"
-                : (state.status() == FeedEvent.Status.FAILED ? "No news: " : "No news yet, trying again: ") + state.detail();
         boolean empty = list.getItems().isEmpty();
-        message.setText(text);
+        message.setText(whyEmpty(state));
         message.setVisible(empty);
-        status.setText(empty || live ? "" : state != null && state.status() == FeedEvent.Status.FAILED ? "some are missing: " + state.detail() : "reconnecting");
+        status.setText(empty || state == null || state.status() == FeedEvent.Status.LIVE ? ""
+                : state.status() == FeedEvent.Status.FAILED ? "some are missing: " + state.detail() : "reconnecting");
+    }
+
+    private String whyEmpty(FeedEvent.State state) {
+        if (symbol == null) {
+            return Look.NO_SYMBOL;
+        }
+        if (setup.kinds().isEmpty()) {
+            return "Choose what to list under Show";
+        }
+        return switch (state == null ? FeedEvent.Status.CONNECTING : state.status()) {
+            case CONNECTING -> "Connecting to the news";
+            case LIVE -> (setup.kinds().equals(Kind.ALL) ? "No news for " : "Nothing of the chosen kinds for ") + symbol
+                    + (state.detail().isEmpty() ? "" : ". " + state.detail());
+            case FAILED -> "No news: " + state.detail();
+            default -> "No news yet, trying again: " + state.detail();
+        };
     }
 
     private static String sourceOf(Headline h) {
         return h.source() + (h.kind() == Kind.RELEASE ? "  Press release" : "");
-    }
-
-    private static boolean isToday(Instant t) {
-        return t.atZone(FeedInfo.MARKET).toLocalDate().equals(LocalDate.now(FeedInfo.MARKET));
-    }
-
-    private static boolean isThisYear(Instant t) {
-        return t.atZone(FeedInfo.MARKET).getYear() == LocalDate.now(FeedInfo.MARKET).getYear();
-    }
-
-    /** New York time, like the tape. */
-    private static String at(Instant t, DateTimeFormatter format) {
-        return t.atZone(FeedInfo.MARKET).format(format);
     }
 }

@@ -37,7 +37,7 @@ public interface NewsFeed {
         return new NewsFeed() {
             @Override
             public void subscribe(String symbol, Listener listener) {
-                listener.onState(new FeedEvent.State(FeedEvent.Status.FAILED, why, Instant.now()));
+                listener.onState(new FeedEvent.State(FeedEvent.Status.FAILED, why));
             }
 
             @Override

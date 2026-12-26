@@ -263,12 +263,6 @@ public final class SchwabDepthFeed implements DepthFeed {
         }
 
         @Override
-        public boolean isPermanent(Exception e) {
-            // Asking again and again for something that gets no answer would hold up the ladder each time.
-            return e instanceof SchwabAuth.LoginRequired || e instanceof SchwabStream.NoAnswer;
-        }
-
-        @Override
         public boolean isRefusal(Exception e) {
             return e instanceof SchwabStream.Refused;
         }

@@ -1,11 +1,11 @@
 package com.heuzey.genesis.measure;
 
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.net.Json;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,7 +77,7 @@ final class Measurement {
     synchronized void alpaca(String type, JsonNode m, Arrival at) {
         FeedStats stats = feeds.get(type);
         if (stats != null && m.path("S").asString("").equals(symbol)) {
-            stats.record(at, instant(m.path("t").asString("")));
+            stats.record(at, Json.time(m, "t"));
         }
     }
 
@@ -99,13 +99,5 @@ final class Measurement {
     private static Instant millis(JsonNode n) {
         long value = n.asLong(0);
         return value <= 0 ? null : Instant.ofEpochMilli(value);
-    }
-
-    private static Instant instant(String text) {
-        try {
-            return Instant.parse(text);
-        } catch (DateTimeParseException e) {
-            return null;
-        }
     }
 }

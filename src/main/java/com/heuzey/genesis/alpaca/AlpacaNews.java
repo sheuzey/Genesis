@@ -5,18 +5,17 @@ import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.PlainText;
 import com.heuzey.genesis.feed.WebNews;
 import com.heuzey.genesis.net.Arrival;
-import com.heuzey.genesis.secrets.SecretStore;
+import com.heuzey.genesis.net.Json;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -93,10 +92,10 @@ public final class AlpacaNews extends WebNews {
      * otherwise take the place of the tape.
      */
     private final class Link implements KeptConnection.Link<AlpacaStream> {
-        private final AlpacaTradeFeed.Connector connector;
+        private final AlpacaStream.Connector connector;
         private final BooleanSupplier tradesAreLive;
 
-        Link(AlpacaTradeFeed.Connector connector, BooleanSupplier tradesAreLive) {
+        Link(AlpacaStream.Connector connector, BooleanSupplier tradesAreLive) {
             this.connector = connector;
             this.tradesAreLive = tradesAreLive;
         }
@@ -130,16 +129,6 @@ public final class AlpacaNews extends WebNews {
         public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
             stream.unsubscribe(AlpacaRest.plain(symbol));
         }
-
-        @Override
-        public boolean isPermanent(Exception e) {
-            return e instanceof SecretStore.Missing || isRefusal(e);
-        }
-
-        @Override
-        public boolean isRefusal(Exception e) {
-            return e instanceof AlpacaStream.Rejected r && r.permanent();
-        }
     }
 
     private final AlpacaRest rest;
@@ -155,11 +144,11 @@ public final class AlpacaNews extends WebNews {
     }
 
     /** @param stream opens the news stream. Runs off the UI thread */
-    public AlpacaNews(AlpacaRest rest, AlpacaTradeFeed.Connector stream, BooleanSupplier tradesAreLive) {
+    public AlpacaNews(AlpacaRest rest, AlpacaStream.Connector stream, BooleanSupplier tradesAreLive) {
         this(rest, EVERY, stream, tradesAreLive, Duration.ofSeconds(1));
     }
 
-    AlpacaNews(AlpacaRest rest, Duration every, AlpacaTradeFeed.Connector stream, BooleanSupplier tradesAreLive, Duration firstRetry) {
+    AlpacaNews(AlpacaRest rest, Duration every, AlpacaStream.Connector stream, BooleanSupplier tradesAreLive, Duration firstRetry) {
         this(rest, every);
         use(new KeptConnection<>("alpaca-news-control", new Link(stream, tradesAreLive), firstRetry), false);
     }
@@ -177,8 +166,9 @@ public final class AlpacaNews extends WebNews {
     }
 
     @Override
-    protected boolean isPermanent(Exception e) {
-        return e instanceof SecretStore.Missing || e instanceof AlpacaRest.Refused r && r.permanent();
+    public void retry() {
+        rest.forget();
+        super.retry();
     }
 
     /** Up to 50 articles, the last changed first. */
@@ -196,7 +186,7 @@ public final class AlpacaNews extends WebNews {
             Headline h = headline(n);
             if (h != null) {
                 headlines.add(h);
-                Instant changed = time(n, "updated_at", h.time());
+                Instant changed = Objects.requireNonNullElse(Json.time(n, "updated_at"), h.time());
                 newest = newest == null || changed.isAfter(newest) ? changed : newest;
                 oldest = oldest == null || changed.isBefore(oldest) ? changed : oldest;
             }
@@ -206,26 +196,16 @@ public final class AlpacaNews extends WebNews {
 
     /** Null without a headline or a time. */
     public static Headline headline(JsonNode n) {
-        String title = PlainText.of(n.path("headline").asString("")).replace('\n', ' ');
-        Instant time = time(n, "created_at", null);
+        String title = PlainText.line(n.path("headline").asString(""));
+        Instant time = Json.time(n, "created_at");
         if (title.isEmpty() || time == null) {
             return null;
         }
         String story = PlainText.of(n.path("content").asString(""));
         String summary = PlainText.of(n.path("summary").asString(""));
         String source = n.path("source").asString("").strip();
-        List<String> symbols = new ArrayList<>();
-        n.path("symbols").forEach(s -> symbols.add(s.asString("")));
         // Schwab numbers its headlines too.
         return new Headline("alpaca-" + n.path("id").asString(title), time, title, source.equals("benzinga") ? "Benzinga" : source,
-                !story.isEmpty() ? story : summary.equals(title) ? "" : summary, List.copyOf(symbols), Headline.link(n.path("url").asString("")));
-    }
-
-    private static Instant time(JsonNode n, String field, Instant otherwise) {
-        try {
-            return Instant.parse(n.path(field).asString(""));
-        } catch (DateTimeParseException e) {
-            return otherwise;
-        }
+                !story.isEmpty() ? story : summary.equals(title) ? "" : summary, Json.texts(n.path("symbols")), Headline.link(n.path("url").asString("")));
     }
 }

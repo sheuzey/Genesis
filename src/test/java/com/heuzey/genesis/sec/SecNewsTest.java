@@ -142,8 +142,10 @@ class SecNewsTest {
             until("the hint", () -> list.state().status() == Status.LIVE);
             assertEquals("SEC filings need a contact email. Add it in Connections", list.state().detail());
             assertEquals(List.of(), asked);
+            int reads = secrets.reads.get();
+            Thread.sleep(80);
+            assertEquals(reads, secrets.reads.get(), "each look in the Keychain starts a program");
             secrets.write(SecRest.CONTACT, "someone@example.com");
-            rest.forget();
             news.retry();
             until("filings with it", () -> list.state().status() == Status.LIVE);
         }

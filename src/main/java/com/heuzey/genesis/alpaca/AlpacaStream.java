@@ -1,8 +1,9 @@
 package com.heuzey.genesis.alpaca;
 
-import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
+import com.heuzey.genesis.net.ServiceException;
+import com.heuzey.genesis.net.SocketStream;
 import com.heuzey.genesis.net.TextSocket;
 import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.databind.JsonNode;
@@ -11,9 +12,9 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -21,26 +22,21 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /** One of Alpaca's streams: trades and quotes, or news. Most accounts may hold one connection to each at a time. */
-public final class AlpacaStream implements KeptConnection.Stream {
+public final class AlpacaStream extends SocketStream {
 
     public static final URI BASE = URI.create("wss://stream.data.alpaca.markets/v2/");
     public static final String KEY_ID = "alpaca-key-id";
     public static final String SECRET = "alpaca-secret-key";
+    static final String NO_KEYS = "No Alpaca keys stored";
 
-    /** Alpaca refused a request. */
-    public static final class Rejected extends IOException {
-        private final int code;
-
-        Rejected(String step, int code, String message) {
-            super("Alpaca " + step + " failed: code " + code + ", " + message);
-            this.code = code;
-        }
-
-        /** True when trying again cannot help: wrong keys, a bad symbol, or a feed this account does not have. */
-        public boolean permanent() {
-            return code == 400 || code == 402 || code == 405 || code == 409 || code == 410;
-        }
+    /** Opens a logged-in stream. Runs off the UI thread, so it may read the Keychain. */
+    @FunctionalInterface
+    public interface Connector {
+        AlpacaStream connect(Listener listener) throws Exception;
     }
+
+    /** Wrong keys, a bad symbol, too many symbols, or something that this account does not have. */
+    private static final Set<Integer> PERMANENT = Set.of(400, 402, 405, 409, 410);
 
     private static final class ErrorMessage extends IOException {
         private final int code;
@@ -62,7 +58,6 @@ public final class AlpacaStream implements KeptConnection.Stream {
     private final Listener listener;
     private final CompletableFuture<Void> authenticated = new CompletableFuture<>();
     private volatile CompletableFuture<Void> subscription = new CompletableFuture<>();
-    private TextSocket socket;
 
     private AlpacaStream(List<String> channels, Listener listener) {
         this.channels = channels;
@@ -81,11 +76,11 @@ public final class AlpacaStream implements KeptConnection.Stream {
     }
 
     private static AlpacaStream connect(HttpClient http, URI address, List<String> channels, SecretStore secrets, Listener listener) throws Exception {
-        Supplier<SecretStore.Missing> missing = () -> new SecretStore.Missing("No Alpaca keys stored");
+        Supplier<SecretStore.Missing> missing = () -> new SecretStore.Missing(NO_KEYS);
         String keyId = secrets.read(KEY_ID).orElseThrow(missing);
         String secret = secrets.read(SECRET).orElseThrow(missing);
         AlpacaStream stream = new AlpacaStream(channels, listener);
-        stream.socket = TextSocket.connect("alpaca-" + channels.getFirst(), http, address,
+        stream.open("alpaca-" + channels.getFirst(), http, address,
                 Map.of("APCA-API-KEY-ID", keyId, "APCA-API-SECRET-KEY", secret), stream.new Receiver());
         try {
             await(stream.authenticated, "login");
@@ -110,27 +105,8 @@ public final class AlpacaStream implements KeptConnection.Stream {
         subscription = answer;
         ObjectNode request = Json.MAPPER.createObjectNode().put("action", action);
         channels.forEach(c -> request.putArray(c).add(symbol));
-        socket.send(request.toString());
+        send(request.toString());
         await(answer, action);
-    }
-
-    public Duration longestSilence() {
-        return socket.longestSilence();
-    }
-
-    @Override
-    public Duration silence() {
-        return socket.silence();
-    }
-
-    @Override
-    public void ping() {
-        socket.ping();
-    }
-
-    @Override
-    public void close() {
-        socket.close();
     }
 
     private static void await(CompletableFuture<Void> step, String name) throws Exception {
@@ -138,7 +114,7 @@ public final class AlpacaStream implements KeptConnection.Stream {
             step.get(15, TimeUnit.SECONDS);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof ErrorMessage m) {
-                throw new Rejected(name, m.code, m.getMessage());
+                throw new ServiceException("Alpaca " + name + " failed: code " + m.code + ", " + m.getMessage(), PERMANENT.contains(m.code));
             }
             throw new IOException("Alpaca " + name + " failed: " + e.getCause().getMessage());
         } catch (TimeoutException e) {

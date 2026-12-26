@@ -26,7 +26,6 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
-import javafx.scene.shape.SVGPath;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import tools.jackson.databind.node.ArrayNode;
@@ -125,36 +124,7 @@ final class ChartPane extends DockedPane {
         this.setup = setup;
         this.drawings = drawings;
         macd = setup.macd();
-        List<Node> controls = new ArrayList<>();
-        ToggleGroup group = new ToggleGroup();
-        for (Timeframe t : Timeframe.values()) {
-            ToggleButton b = new ToggleButton(t.label());
-            Look.small(b);
-            b.setToggleGroup(group);
-            b.setSelected(t == setup.timeframe());
-            b.setOnAction(e -> {
-                // Clicking the chosen one must not switch it off.
-                b.setSelected(true);
-                choose(new ChartSetup(t, this.setup.studies()));
-            });
-            controls.add(b);
-        }
-        controls.add(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s))));
-        controls.add(tool("level", "M1 6 H5 M9 6 H13 M5 6 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0", "Draw a price level: click its price on the chart.\nIt snaps to the open, high, low or close of a candle. Hold Option to place it freely.\nDrag it to move it, and point at it for the × that removes it."));
-        controls.add(tool("line", "M2.5 9.5 L11.5 2.5 M1 11 h3 v-3 h-3 z M10 4 h3 v-3 h-3 z", "Draw a line: click two points, and it goes on to both sides.\nIt snaps to the open, high, low or close of a candle. Hold Option to place it freely.\nDrag it or one of its ends to move it, and point at it for the × that removes it."));
-        tools.selectedToggleProperty().addListener((o, before, now) -> {
-            if (ready && !finished) {
-                call("draw", now == null ? "null" : "'" + now.getUserData() + "'");
-            }
-        });
-        color.setValue(Color.web(drawings.color()));
-        color.valueProperty().addListener((o, before, now) -> drawings.color(hex(now)));
-        // Only the color itself, without its name.
-        color.setStyle("-fx-color-label-visible: false; -fx-font-size: 11;");
-        color.setTooltip(new Tooltip("Color of your price levels and lines, on all charts and the ladder"));
-        color.setAccessibleText("Color of your price levels and lines");
-        controls.add(color);
-        header(controls.toArray(Node[]::new));
+        header(controls());
 
         web.setContextMenuEnabled(false);
         // Typing belongs to the symbol and quantity boxes.
@@ -166,19 +136,8 @@ final class ChartPane extends DockedPane {
         engine.setOnAlert(e -> {
             if (e.getData().equals("tradingview")) {
                 browser.accept(TRADING_VIEW);
-            } else if (e.getData().equals("latest")) {
-                showNewest();
-            } else if (e.getData().startsWith("macd ")) {
-                macd = Double.parseDouble(e.getData().substring(5));
-            } else if (e.getData().startsWith("view ")) {
-                String[] numbers = e.getData().split(" ");
-                look(Integer.parseInt(numbers[1]), Integer.parseInt(numbers[2]));
-            } else if (e.getData().equals("drawn")) {
-                finished = true;
-                tools.selectToggle(null);
-                finished = false;
-            } else if (e.getData().startsWith("drawing ")) {
-                change(e.getData().split(" "));
+            } else {
+                onMessage(e.getData().split(" "));
             }
         });
         engine.getLoadWorker().stateProperty().addListener((o, before, now) -> ready = now == Worker.State.SUCCEEDED);
@@ -194,14 +153,66 @@ final class ChartPane extends DockedPane {
         setCenter(new StackPane(web, message, older));
     }
 
+    /** The timeframes, the studies, and the tools to draw with. */
+    private Node[] controls() {
+        List<Node> controls = new ArrayList<>();
+        ToggleGroup group = new ToggleGroup();
+        for (Timeframe t : Timeframe.values()) {
+            ToggleButton b = new ToggleButton(t.label());
+            Look.small(b);
+            b.setToggleGroup(group);
+            b.setSelected(t == setup.timeframe());
+            b.setOnAction(e -> {
+                // Clicking the chosen one must not switch it off.
+                b.setSelected(true);
+                choose(new ChartSetup(t, this.setup.studies()));
+            });
+            controls.add(b);
+        }
+        controls.add(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s))));
+        controls.add(tool("level", "M1 6 H5 M9 6 H13 M5 6 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0", """
+                Draw a price level: click its price on the chart.
+                It snaps to the open, high, low or close of a candle. Hold Option to place it freely.
+                Drag it to move it, and point at it for the × that removes it."""));
+        controls.add(tool("line", "M2.5 9.5 L11.5 2.5 M1 11 h3 v-3 h-3 z M10 4 h3 v-3 h-3 z", """
+                Draw a line: click two points, and it goes on to both sides.
+                It snaps to the open, high, low or close of a candle. Hold Option to place it freely.
+                Drag it or one of its ends to move it, and point at it for the × that removes it."""));
+        tools.selectedToggleProperty().addListener((o, before, now) -> {
+            if (ready && !finished) {
+                call("draw", now == null ? "null" : "'" + now.getUserData() + "'");
+            }
+        });
+        color.setValue(Color.web(drawings.color()));
+        color.valueProperty().addListener((o, before, now) -> drawings.color(hex(now)));
+        // Only the color itself, without its name.
+        color.setStyle("-fx-color-label-visible: false; -fx-font-size: 11;");
+        color.setTooltip(new Tooltip("Color of your price levels and lines, on all charts and the ladder"));
+        color.setAccessibleText("Color of your price levels and lines");
+        controls.add(color);
+        return controls.toArray(Node[]::new);
+    }
+
+    /** What the page tells: a word, and the numbers that belong to it. */
+    private void onMessage(String[] words) {
+        switch (words[0]) {
+            case "latest" -> showNewest();
+            case "macd" -> macd = Double.parseDouble(words[1]);
+            case "view" -> look(Integer.parseInt(words[1]), Integer.parseInt(words[2]));
+            case "drawn" -> {
+                finished = true;
+                tools.selectToggle(null);
+                finished = false;
+            }
+            case "drawing" -> change(words);
+            default -> {
+            }
+        }
+    }
+
     /** A button for something to draw. A second click on it puts the tool away. */
     private ToggleButton tool(String kind, String shape, String help) {
-        SVGPath icon = new SVGPath();
-        icon.setContent(shape);
-        icon.setFill(null);
-        icon.setStroke(Color.web(Look.TEXT));
-        icon.setStrokeWidth(1.2);
-        ToggleButton b = new ToggleButton(null, icon);
+        ToggleButton b = new ToggleButton(null, Look.icon(shape, 1.2));
         Look.small(b);
         b.setUserData(kind);
         b.setToggleGroup(tools);

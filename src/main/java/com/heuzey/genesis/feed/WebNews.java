@@ -3,6 +3,8 @@ package com.heuzey.genesis.feed;
 import com.heuzey.genesis.feed.FeedEvent.State;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.Headline.Kind;
+import com.heuzey.genesis.net.ServiceException;
+import com.heuzey.genesis.secrets.SecretStore;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -52,7 +54,7 @@ public abstract class WebNews implements NewsFeed, AutoCloseable {
         private final List<Listener> listeners = new ArrayList<>();
         private final Map<String, Headline> headlines = new LinkedHashMap<>();
         /** How the last request went. */
-        private State asked = new State(Status.CONNECTING, "", Instant.now());
+        private State asked = new State(Status.CONNECTING, "");
         /** Trouble with the stream, or null. */
         private State trouble;
         private State state = asked;
@@ -135,15 +137,15 @@ public abstract class WebNews implements NewsFeed, AutoCloseable {
             }
             try {
                 take(request.run());
-                onState(new State(Status.LIVE, "", Instant.now()), trouble);
+                onState(new State(Status.LIVE, ""), trouble);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
                 Duration pause = pause(e);
-                boolean permanent = isPermanent(e);
+                boolean permanent = ServiceException.isPermanent(e);
                 notBefore = System.nanoTime() + pause.toNanos();
                 onState(new State(isUnused(e) ? Status.LIVE : permanent ? Status.FAILED : Status.RECONNECTING,
-                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), Instant.now()), trouble);
+                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), trouble);
                 if (every == null && !permanent && !worker.isShutdown()) {
                     worker.schedule(this::refresh, pause.toMillis() + 1, TimeUnit.MILLISECONDS);
                 }
@@ -199,17 +201,15 @@ public abstract class WebNews implements NewsFeed, AutoCloseable {
 
     protected abstract Source source(String symbol);
 
-    /** True if it needs the user, for example for a key. */
-    protected abstract boolean isPermanent(Exception e);
-
     /** True if this source is an extra that the user has not set up. Then the reason is only a hint. */
     protected boolean isUnused(Exception e) {
         return false;
     }
 
-    /** How long to leave the service alone after a failure. */
+    /** How long to leave the service alone after a failure, unless {@link #retry} comes first. */
     protected Duration pause(Exception e) {
-        return Duration.ofSeconds(30);
+        // Looking for a missing key starts a program each time, and the user enters it in the app, which then says so.
+        return e instanceof SecretStore.Missing ? Duration.ofDays(1) : Duration.ofSeconds(30);
     }
 
     /** How the last request went, or null before the first one. */
@@ -217,7 +217,7 @@ public abstract class WebNews implements NewsFeed, AutoCloseable {
         return last;
     }
 
-    /** Asks at once, for example with a new key. */
+    /** Asks at once, with a new key if there is one. */
     public void retry() {
         routes.values().forEach(route -> route.notBefore = System.nanoTime());
         if (stream != null) {

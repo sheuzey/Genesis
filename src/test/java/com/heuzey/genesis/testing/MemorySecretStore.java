@@ -6,13 +6,17 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MemorySecretStore implements SecretStore {
 
     public final Map<String, String> values = new ConcurrentHashMap<>();
+    /** How often something was looked up. */
+    public final AtomicInteger reads = new AtomicInteger();
 
     @Override
     public Optional<String> read(String name) {
+        reads.incrementAndGet();
         return Optional.ofNullable(values.get(name));
     }
 

@@ -203,7 +203,7 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `orders` | Order rules, sessions, the simulated broker |
 | `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
 | `schwab`, `alpaca`, `marketnews`, `sec` | Connections to the four services. Only `SchwabGateway` can send real orders. |
-| `net` | JSON and WebSocket helpers |
+| `net` | JSON, file and WebSocket helpers |
 | `connections` | What is connected, and what is missing. No UI code |
 | `secrets` | Keys and logins in the macOS Keychain |
 | `measure` | The `./measure` tool |
