@@ -37,6 +37,7 @@ class MeasureEndToEndTest {
     private final Set<String> services = ConcurrentHashMap.newKeySet();
     private volatile String refuse = "";
     private volatile boolean dropAfterBooks;
+    private volatile boolean noHalts;
     private FakeHttp http;
     private FakeWebSocketServer schwab;
     private FakeWebSocketServer alpaca;
@@ -94,6 +95,10 @@ class MeasureEndToEndTest {
 
             @Override
             public void received(FakeWebSocketServer.Connection c, String text) throws Exception {
+                if (text.contains("statuses") || text.contains("imbalances") || text.contains("lulds")) {
+                    halts(c, text);
+                    return;
+                }
                 if (text.contains("news")) {
                     c.send("[{\"T\":\"subscription\",\"news\":[\"*\"]}]");
                     Thread.sleep(150);
@@ -150,6 +155,20 @@ class MeasureEndToEndTest {
         schwab.close();
         alpaca.close();
         market.close();
+    }
+
+    /** Statuses come for all stocks, price limits only for single ones. */
+    private void halts(FakeWebSocketServer.Connection c, String text) throws Exception {
+        if (noHalts || text.contains("lulds") && text.contains("*")) {
+            c.send("[{\"T\":\"error\",\"code\":410,\"msg\":\"invalid subscribe action for this feed\"}]");
+            return;
+        }
+        c.send("[{\"T\":\"subscription\"}]");
+        if (text.contains("lulds")) {
+            c.send("[{\"T\":\"l\",\"S\":\"SPY\",\"u\":3.24,\"d\":2.65,\"i\":\"B\",\"t\":\"2026-12-28T15:00:00Z\",\"z\":\"C\"}]");
+            c.send("[{\"T\":\"s\",\"S\":\"SPY\",\"sc\":\"P\",\"sm\":\"Volatility Trading Pause\",\"rc\":\"LUDP\",\"rm\":\"Paused\",\"t\":\"2026-12-28T15:01:00Z\",\"z\":\"C\"}]");
+            c.send("[{\"T\":\"i\",\"S\":\"SPY\",\"p\":3.24,\"z\":\"C\",\"t\":\"2026-12-28T15:01:00.1Z\"},{\"T\":\"i\",\"S\":\"ELSE\",\"p\":9.12,\"z\":\"C\",\"t\":\"2026-12-28T15:01:00.1Z\"}]");
+        }
     }
 
     private Access access() {
@@ -212,6 +231,15 @@ class MeasureEndToEndTest {
         assertTrue(report.startsWith("MarketNewsAPI: 2 published during this time. Half were here within 0."), report);
         assertTrue(report.contains("Alpaca: 2 published"), report);
         assertTrue(report.contains("From both: 1. MarketNewsAPI was first with 1, Alpaca with 0. Typically 0."), report);
+    }
+
+    @Test
+    void saysWhatAlpacaSendsAboutHalts() throws Exception {
+        String report = new HaltCheck(access()).listen("iex", Duration.ofMillis(400));
+        assertEquals("Trading statuses: 1. Price limits: 1 messages for 1 stocks. Imbalance prices: 2, 1 of them equal to a price limit.", report);
+        assertEquals(3, capture().lines().count());
+        noHalts = true;
+        assertEquals("This account gets nothing about halts from Alpaca.", new HaltCheck(access()).listen("iex", Duration.ofSeconds(30)));
     }
 
     @Test

@@ -185,6 +185,21 @@ class OrdersTest {
     }
 
     @Test
+    void nothingFillsWhileTheStockIsHalted() throws Exception {
+        feed.onHalted(true);
+        assertTrue(market.halt().isOn());
+        rest(click(Side.BUY, "100.05", 100, Hours.REG, true));
+        for (int i = 0; i < 5; i++) {
+            quote("99.99", "100.01", "100.00");
+            Thread.sleep(20);
+        }
+        assertEquals(1, orders.working().size());
+        assertEquals(0, held());
+        feed.onHalted(false);
+        fillUntil("the buy", () -> held() == 100);
+    }
+
+    @Test
     void controlStillObeysTheOtherRules() {
         assertEquals("BUY +100 LMT", click(Side.BUY, "99.95", 100, Hours.REG, true).label());
         shorting(Borrow.EASY, true);

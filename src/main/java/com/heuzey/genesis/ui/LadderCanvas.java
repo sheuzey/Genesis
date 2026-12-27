@@ -4,6 +4,7 @@ import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthListener.Top;
+import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.ladder.Depth;
 import com.heuzey.genesis.ladder.LadderGrid;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** Draws the ladder: Buy Orders, Bid Size, Price, Ask Size, Sell Orders, P/L. */
 final class LadderCanvas extends RowCanvas {
@@ -48,6 +50,9 @@ final class LadderCanvas extends RowCanvas {
     /** As faint as the average cost. */
     private static final double LEVEL_ROW = 0.22;
     private static final Font TAG = Font.font("System", FontWeight.BOLD, 9);
+
+    private static final Color HALT = Color.web(Look.HALT);
+    private static final Color HALT_ROW = Color.web(Look.HALT, 0.2);
 
     private static final Color GHOST_BLOCKED = Color.web("#6e7681");
     private static final Color MISFIT = Color.web(Look.WARNING);
@@ -108,6 +113,7 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /**
+     * @param halt     the prices that matter during a halt, or none
      * @param position used to mark orders that no longer fit it, or null if unknown
      * @param flash   row to light up, or -1
      * @param ghost   the preview, or null
@@ -116,7 +122,7 @@ final class LadderCanvas extends RowCanvas {
      * @param hover   row under the mouse, or -1
      * @param message shown instead of prices while there are none
      */
-    void draw(LadderGrid grid, Depth depth, Top top, Levels levels, List<Order> orders, Position position, Session session, int hover,
+    void draw(LadderGrid grid, Depth depth, Top top, Levels levels, List<Halt.Level> halt, List<Order> orders, Position position, Session session, int hover,
               int flash, Ghost ghost, String dragged, String message) {
         GraphicsContext g = graphics();
         double w = getWidth();
@@ -141,6 +147,7 @@ final class LadderCanvas extends RowCanvas {
                 average(g, grid, top, position, bidEnd, sellEnd, w);
             }
             levels(g, grid, levels, bidEnd, priceEnd, sellEnd);
+            halt(g, grid, halt, buyEnd, bidEnd, sellEnd);
             if (flash >= 0) {
                 g.setFill(FLASH);
                 g.fillRect(0, HEADER + flash * ROW, w, ROW - 1);
@@ -255,6 +262,44 @@ final class LadderCanvas extends RowCanvas {
                 g.setLineWidth(2);
                 g.strokeRect(bidEnd + 1, y + 1, priceEnd - bidEnd - 2, ROW - 3);
                 g.setLineWidth(1);
+            }
+        }
+    }
+
+    /** The rows of the prices that matter for the reopening, each with its name, and a line beside the prices in between. */
+    private static void halt(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double buyEnd, double bidEnd, double to) {
+        // Zoomed out, several can share a row.
+        Map<Long, String> names = new TreeMap<>();
+        levels.forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.mark().label(), (a, b) -> a + ", " + b));
+        names.forEach((index, name) -> {
+            if (index >= 0 && index < grid.rows()) {
+                double y = HEADER + index * ROW;
+                g.setFill(HALT_ROW);
+                g.fillRect(0, y, to, ROW - 1);
+                text(g, TAG, HALT, TextAlignment.LEFT, name, 6, y + ROW / 2, buyEnd - 8);
+            }
+        });
+        haltOutOfSight(g, grid, levels, buyEnd);
+        if (levels.size() > 1) {
+            long top = Math.max(0, levels.stream().mapToLong(l -> grid.indexOf(grid.rowOf(l.price()))).min().orElseThrow());
+            long bottom = Math.min(grid.rows() - 1, levels.stream().mapToLong(l -> grid.indexOf(grid.rowOf(l.price()))).max().orElseThrow());
+            if (top <= bottom) {
+                g.setFill(HALT);
+                g.fillRect(bidEnd, HEADER + top * ROW, 3, (bottom - top + 1) * ROW - 1);
+            }
+        }
+    }
+
+    /** Points toward the others. Not on the first and the last row, where the number of orders out of sight is. */
+    private static void haltOutOfSight(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double buyEnd) {
+        int above = 1;
+        int below = grid.rows() - 2;
+        for (Halt.Level l : levels) {
+            long index = grid.indexOf(grid.rowOf(l.price()));
+            if (index < 0) {
+                text(g, TAG, HALT, TextAlignment.LEFT, "▲ " + l.mark().label() + " " + Px.format(l.price()), 6, HEADER + (above++ + 0.5) * ROW, buyEnd - 8);
+            } else if (index >= grid.rows()) {
+                text(g, TAG, HALT, TextAlignment.LEFT, "▼ " + l.mark().label() + " " + Px.format(l.price()), 6, HEADER + (below-- + 0.5) * ROW, buyEnd - 8);
             }
         }
     }

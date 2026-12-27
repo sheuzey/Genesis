@@ -42,6 +42,10 @@ final class Look {
     static final String AMBER_SHADE = "#2d2410";
     static final String WARNING = "#f0883e";
 
+    /** All about a halt. No other color on the ladder is like it. */
+    static final String HALT = "#39c5cf";
+    static final String HALT_SHADE = "#0d2b30";
+
     /** Real orders. */
     static final String LIVE = "#da3633";
 

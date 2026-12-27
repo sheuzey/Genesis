@@ -2,6 +2,8 @@ package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.Halt;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.tape.TapeInbox;
 import com.heuzey.genesis.tape.TapeModel;
@@ -31,6 +33,10 @@ class AlpacaTradeFeedTest {
     private final AtomicInteger connections = new AtomicInteger();
     private volatile Connection connection;
     private volatile boolean refuseKeys;
+    /** What was asked about halts, and what of it the account does not have. */
+    private final List<String> haltRequests = new CopyOnWriteArrayList<>();
+    private volatile String refuseHalts = "none";
+    private volatile boolean silentAboutHalts;
     private FakeWebSocketServer server;
     private AlpacaTradeFeed feed;
     private final TapeInbox inbox = new TapeInbox();
@@ -51,6 +57,14 @@ class AlpacaTradeFeedTest {
             @Override
             public void received(Connection c, String text) throws Exception {
                 JsonNode r = Json.MAPPER.readTree(text);
+                if (!r.has("trades")) {
+                    haltRequests.add(text.replaceAll("[{}\"]", ""));
+                    if (silentAboutHalts) {
+                        return;
+                    }
+                    c.send(text.contains(refuseHalts) ? "[{\"T\":\"error\",\"code\":405,\"msg\":\"symbol limit exceeded\"}]" : "[{\"T\":\"subscription\"}]");
+                    return;
+                }
                 requests.add(r.path("action").asString() + " " + r.path("trades").path(0).asString());
                 c.send("[{\"T\":\"subscription\"}]");
             }
@@ -198,5 +212,85 @@ class AlpacaTradeFeedTest {
         assertEquals(before, connections.get());
         feed.connect(true);
         until("a new connection with the symbol", () -> connections.get() == before + 1 && requests.size() == 2);
+    }
+
+    private static String status(String symbol, String code, String reason, String at) {
+        return "{\"T\":\"s\",\"S\":\"" + symbol + "\",\"sc\":\"" + code + "\",\"sm\":\"\",\"rc\":\"" + reason + "\",\"rm\":\"Some text\",\"t\":\"" + at + "\",\"z\":\"C\"}";
+    }
+
+    @Test
+    void tellsAboutHaltsAndTheirReopening() throws Exception {
+        MarketState m = new MarketState();
+        feed.subscribe("TEST", inbox);
+        feed.subscribe("TEST", m);
+        until("the halts", () -> haltRequests.size() == 2);
+        assertEquals(List.of("action:subscribe,statuses:[*],imbalances:[*]", "action:subscribe,lulds:[TEST]"), haltRequests);
+        connection.send("[{\"T\":\"l\",\"S\":\"TEST\",\"u\":3.24,\"d\":2.65,\"i\":\"B\",\"t\":\"2026-12-23T15:00:00Z\",\"z\":\"C\"}]");
+        connection.send("[" + status("TEST", "P", "LUDP", "2026-12-23T15:01:00.5Z") + ",{\"T\":\"i\",\"S\":\"TEST\",\"p\":3.24,\"z\":\"C\",\"t\":\"2026-12-23T15:01:00.6Z\"}]");
+        until("the range", () -> m.halt() != null && m.halt().price(Halt.Mark.REOPEN_HIGH) > 0);
+        assertEquals("Volatility pause", m.halt().reason());
+        assertEquals(34_000, m.halt().price(Halt.Mark.REOPEN_HIGH));
+        assertEquals(26_500, m.halt().price(Halt.Mark.REOPEN_LOW));
+        MarketState late = new MarketState();
+        feed.subscribe("TEST", late);
+        assertEquals(m.halt(), late.halt());
+        connection.send("[" + status("TEST", "Q", "LUDP", "2026-12-23T15:01:01Z") + "," + status("TEST", "T", "LUDP", "2026-12-23T15:06:01Z") + "]");
+        until("the end", () -> !m.halt().isOn());
+        assertEquals(0, model.size());
+    }
+
+    @Test
+    void knowsAHaltFromBeforeTheStockWasLoaded() throws Exception {
+        feed.subscribe("TEST", inbox);
+        until("the halts", () -> haltRequests.size() == 2);
+        connection.send("[" + status("NEWS", "2", "D", "2026-12-23T15:01:00Z") + "," + trade("TEST", 1, "10.00") + "]");
+        until("the trade", () -> model.trades() == 1);
+        MarketState m = new MarketState();
+        feed.subscribe("NEWS", m);
+        assertEquals("News released", m.halt().reason());
+        // The message about its end was missed, but it trades.
+        until("the second symbol", () -> haltRequests.size() == 3);
+        connection.send("[" + trade("NEWS", 2, "20.00").replace("\" \"", "\"Z\"") + "," + trade("TEST", 3, "10.00") + "]");
+        until("a trade that was reported late", () -> model.trades() == 2);
+        assertTrue(m.halt().isOn());
+        connection.send("[" + trade("NEWS", 4, "20.00") + "]");
+        until("the end", () -> !m.halt().isOn());
+    }
+
+    @Test
+    void anAccountWithoutHaltsStillGetsItsTrades() throws Exception {
+        refuseHalts = "statuses";
+        feed.subscribe("TEST", inbox);
+        until("both refusals", () -> haltRequests.size() == 2);
+        assertEquals("action:subscribe,statuses:[TEST],imbalances:[TEST],lulds:[TEST]", haltRequests.getLast());
+        TapeInbox other = new TapeInbox();
+        feed.subscribe("OTHER", other);
+        until("live", () -> requests.size() == 2 && model.state().status() == Status.LIVE);
+        connection.send("[" + trade("TEST", 1, "10.00") + "," + trade("OTHER", 2, "20.00") + "]");
+        until("the trades", () -> model.trades() == 1 && other.tradesReceived() == 1);
+        assertEquals(1, connections.get());
+        // It does not ask again for every symbol.
+        assertEquals(2, haltRequests.size());
+    }
+
+    @Test
+    void noAnswerAboutHaltsHoldsUpNothingForLong() throws Exception {
+        silentAboutHalts = true;
+        feed.subscribe("TEST", inbox);
+        until("live", () -> model.state().status() == Status.LIVE && haltRequests.size() == 1);
+        TapeInbox other = new TapeInbox();
+        feed.subscribe("OTHER", other);
+        until("the other symbol", () -> requests.size() == 2);
+        assertEquals(1, connections.get());
+    }
+
+    @Test
+    void withoutAllStocksItAsksForTheOnesOnScreen() throws Exception {
+        refuseHalts = "*";
+        feed.subscribe("TEST", inbox);
+        until("the second try", () -> haltRequests.size() == 2);
+        feed.unsubscribe(inbox);
+        until("the end", () -> haltRequests.size() == 3);
+        assertEquals("action:unsubscribe,statuses:[TEST],imbalances:[TEST],lulds:[TEST]", haltRequests.getLast());
     }
 }

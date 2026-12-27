@@ -138,6 +138,12 @@ public final class LadderGrid {
         rows = newRows;
     }
 
+    /** Rows come or go at the top, and all others keep their price. */
+    public void resizeTop(int newRows) {
+        topRow += newRows - rows;
+        rows = newRows;
+    }
+
     /** Forgets the price, for a new symbol. Keeps the zoom. */
     public void reset() {
         placed = false;

@@ -35,6 +35,13 @@ Open **Blotter** in the top bar after a few trades, on **Schwab**.
 - [ ] The profit or loss of each stock matches thinkorswim, apart from fees
 - [ ] Compare **Per Schwab** with **Day P/L** for a position that you closed in part, and for one that you closed completely
 
+## A halt
+
+If a stock you have open is halted (often in the first half hour, in small stocks that move fast):
+
+- [ ] The bar above the ladder appears within a second or two, with the same reason as in thinkorswim
+- [ ] It opens again inside the range that the ladder showed, unless the pause was extended
+
 ## Extended hours
 
 - [ ] Buy limit far below the market with `EXT`, drag it, cancel it

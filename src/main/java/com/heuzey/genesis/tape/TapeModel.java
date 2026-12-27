@@ -48,6 +48,9 @@ public final class TapeModel {
                 }
             }
             case FeedEvent.State s -> state(s);
+            case FeedEvent.HaltChange h -> {
+                // The ladder shows it.
+            }
         }
     }
 

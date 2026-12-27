@@ -24,6 +24,10 @@ public sealed interface FeedEvent {
     record Cancel(String symbol, String exchange, long id) implements FeedEvent {
     }
 
+    /** Everything that is known about a halt, or that it is over. Each replaces the one before it. */
+    record HaltChange(String symbol, Halt halt) implements FeedEvent {
+    }
+
     record State(Status status, String detail, Instant at) implements FeedEvent {
         /** As of now. */
         public State(Status status, String detail) {

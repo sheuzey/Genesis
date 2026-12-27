@@ -153,6 +153,23 @@ class SchwabFeedsTest {
     }
 
     @Test
+    void saysWhetherTheStockIsHalted() throws Exception {
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":94,\"2\":95,\"3\":95,\"32\":\"Halted\"}"));
+        until("the halt", () -> m.halt() != null && m.halt().isOn());
+        MarketState second = new MarketState();
+        depth.subscribe("TEST", second);
+        assertTrue(second.halt().isOn());
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"3\":96}"));
+        until("the next quote", () -> m.top().last() == 960_000);
+        assertTrue(m.halt().isOn());
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"32\":\"Normal\"}"));
+        until("the end", () -> !m.halt().isOn() && !second.halt().isOn());
+    }
+
+    @Test
     void withoutDailyPricesOnlyTodayCounts() throws Exception {
         priceStatus = 500;
         MarketState m = new MarketState();

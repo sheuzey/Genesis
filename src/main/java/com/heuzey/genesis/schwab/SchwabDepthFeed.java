@@ -35,6 +35,8 @@ public final class SchwabDepthFeed implements DepthFeed {
         private final Map<String, DepthListener.Book> books = new HashMap<>();
         private SchwabMessages.TopMerger merger = new SchwabMessages.TopMerger();
         private DepthListener.Top top;
+        /** Null while unknown. */
+        private Boolean halted;
         private FeedEvent.State state;
         /** The day that {@link #carried} is about. */
         private LocalDate day;
@@ -57,6 +59,9 @@ public final class SchwabDepthFeed implements DepthFeed {
                 listener.onTop(top);
                 listener.onShorting(merger.shorting(symbol, carried));
             }
+            if (halted != null) {
+                listener.onHalted(halted);
+            }
         }
 
         /** Returns true if nobody is left. */
@@ -71,6 +76,7 @@ public final class SchwabDepthFeed implements DepthFeed {
                 books.clear();
                 merger = new SchwabMessages.TopMerger();
                 top = null;
+                halted = null;
             }
             listeners.forEach(l -> l.onState(newState));
         }
@@ -80,7 +86,14 @@ public final class SchwabDepthFeed implements DepthFeed {
                 top = merger.merge(content, at);
                 checkDayBefore(at.wall().atZone(FeedInfo.MARKET).toLocalDate());
                 DepthListener.Shorting shorting = merger.shorting(symbol, carried);
+                Boolean says = SchwabMessages.halted(content);
+                if (says != null) {
+                    halted = says;
+                }
                 listeners.forEach(l -> {
+                    if (says != null) {
+                        l.onHalted(says);
+                    }
                     l.onTop(top);
                     l.onShorting(shorting);
                 });
@@ -238,7 +251,7 @@ public final class SchwabDepthFeed implements DepthFeed {
                 SchwabNews.subscribe(stream, symbol);
                 return;
             }
-            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,46,47,48,49");
+            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,32,46,47,48,49");
             for (String book : BOOKS) {
                 stream.subscribe(book, symbol, "0,1,2,3");
             }
