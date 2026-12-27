@@ -1,0 +1,22 @@
+name: Package
+
+# Builds the DMG on one of GitHub's Macs, installs the app from it and checks that it runs without Java.
+# It takes a few minutes, so it only runs when it is started by hand.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - run: ./gradlew dmg
+      - run: packaging/check

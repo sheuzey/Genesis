@@ -10,7 +10,6 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -27,7 +26,6 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Circle;
-import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
@@ -50,8 +48,8 @@ final class ConnectionsWindow {
     /** One provider: how it is doing, what can be done, and what it needs to know. */
     private static final class Card extends VBox {
         private final Circle dot = new Circle(5);
-        private final Label full = text("", Look.MUTED);
-        private final Label result = text("", Look.MUTED);
+        private final Label full = Look.text("", Look.MUTED);
+        private final Label result = Look.text("", Look.MUTED);
         private final List<TextField> fields;
         private final Button save;
 
@@ -82,7 +80,7 @@ final class ConnectionsWindow {
             save.disableProperty().bind(empty);
             HBox saving = new HBox(12, save, result);
             saving.setAlignment(Pos.CENTER_LEFT);
-            getChildren().addAll(head, text(about, Look.MUTED), full, keys, saving);
+            getChildren().addAll(head, Look.text(about, Look.MUTED), full, keys, saving);
             setPadding(new Insets(16));
             setStyle("-fx-background-color: " + Look.PANEL + "; -fx-background-radius: 8; -fx-border-color: " + Look.BORDER + "; -fx-border-radius: 8;");
         }
@@ -120,7 +118,7 @@ final class ConnectionsWindow {
             + "to write to if it causes trouble. Genesis sends yours to the SEC with each request, and to nobody else.",
             "Save email", List.of("Email"), List.of(new TextField()));
     private final Button logIn = new Button("Log in to Schwab");
-    private final Label loginResult = text("", Look.MUTED);
+    private final Label loginResult = Look.text("", Look.MUTED);
     private final PasswordField address = new PasswordField();
     private final VBox waiting = new VBox(10);
     private boolean loggingIn;
@@ -144,7 +142,7 @@ final class ConnectionsWindow {
             extras.setPrefWidth(WIDTH);
             columns.getChildren().add(extras);
         }
-        VBox all = new VBox(14, columns, text("Keys, logins and the email address are stored in the macOS Keychain on this Mac.", Look.MUTED));
+        VBox all = new VBox(14, columns, Look.text("Keys, logins and the email address are stored in the macOS Keychain on this Mac.", Look.MUTED));
         all.setPadding(new Insets(16));
         Scene scene = new Scene(all);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.SHORTCUT_DOWN), stage::close);
@@ -186,9 +184,9 @@ final class ConnectionsWindow {
         HBox paste = new HBox(8, address, use, cancel);
         paste.setAlignment(Pos.CENTER_LEFT);
         waiting.getChildren().addAll(
-                text("1.  Log in on Schwab's page in your browser and approve Genesis. Your password goes only to Schwab.", Look.TEXT),
-                text("2.  The browser then warns about the certificate of 127.0.0.1. That is Genesis on this Mac: choose to continue anyway.", Look.TEXT),
-                text("If that page does not load, copy its full address and paste it here:", Look.MUTED), paste);
+                Look.text("1.  Log in on Schwab's page in your browser and approve Genesis. Your password goes only to Schwab.", Look.TEXT),
+                Look.text("2.  The browser then warns about the certificate of 127.0.0.1. That is Genesis on this Mac: choose to continue anyway.", Look.TEXT),
+                Look.text("If that page does not load, copy its full address and paste it here:", Look.MUTED), paste);
         waiting.setPadding(new Insets(0, 0, 6, 0));
         waiting(false);
 
@@ -199,18 +197,10 @@ final class ConnectionsWindow {
             Clipboard.getSystemClipboard().setContent(c);
             copy.setText("Copied");
         });
-        HBox callback = new HBox(8, text("Callback URL to register with Schwab:  " + SchwabAuth.CALLBACK, Look.MUTED), copy);
+        HBox callback = new HBox(8, Look.text("Callback URL to register with Schwab:  " + SchwabAuth.CALLBACK, Look.MUTED), copy);
         callback.setAlignment(Pos.CENTER_LEFT);
         schwab.getChildren().addAll(3, List.of(row, waiting));
         schwab.getChildren().add(callback);
-    }
-
-    private static Label text(String text, String color) {
-        Label l = new Label(text);
-        l.setWrapText(true);
-        l.setMinHeight(Region.USE_PREF_SIZE);
-        l.setStyle(Look.textFill(color));
-        return l;
     }
 
     private static Button small(String text) {
@@ -286,10 +276,7 @@ final class ConnectionsWindow {
             } else if (!connections.usesSchwab() && connections.hasAlpacaKeys()) {
                 stage.getScene().getRoot().requestFocus();
             }
-            stage.setX(over.getX() + (over.getWidth() - stage.getWidth()) / 2);
-            Rectangle2D screen = Screen.getScreensForRectangle(over.getX(), over.getY(), over.getWidth(), over.getHeight()).stream().findFirst()
-                    .orElseGet(Screen::getPrimary).getVisualBounds();
-            stage.setY(Math.max(screen.getMinY(), Math.min(over.getY() + 60, screen.getMaxY() - stage.getHeight())));
+            Look.place(stage, over);
         }
         stage.toFront();
         stage.requestFocus();

@@ -3,12 +3,16 @@ package com.heuzey.genesis.ui;
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.orders.OrderManager.Tone;
 import javafx.geometry.Insets;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.layout.Region;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
+import javafx.stage.Screen;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -96,6 +100,23 @@ final class Look {
     static String money(BigDecimal n) {
         BigDecimal cents = n.setScale(2, RoundingMode.HALF_UP);
         return String.format(Locale.US, cents.signum() == 0 ? "%,.2f" : "%+,.2f", cents.signum() == 0 ? BigDecimal.ZERO : cents);
+    }
+
+    /** A text that wraps and is never cut. */
+    static Label text(String text, String color) {
+        Label l = new Label(text);
+        l.setWrapText(true);
+        l.setMinHeight(Region.USE_PREF_SIZE);
+        l.setStyle(textFill(color));
+        return l;
+    }
+
+    /** Puts a small window in the middle of a large one, near its top and on the same screen. */
+    static void place(Stage small, Window over) {
+        small.setX(over.getX() + (over.getWidth() - small.getWidth()) / 2);
+        Rectangle2D screen = Screen.getScreensForRectangle(over.getX(), over.getY(), over.getWidth(), over.getHeight()).stream().findFirst()
+                .orElseGet(Screen::getPrimary).getVisualBounds();
+        small.setY(Math.max(screen.getMinY(), Math.min(over.getY() + 60, screen.getMaxY() - small.getHeight())));
     }
 
     static void fixHeight(Region r, double height) {

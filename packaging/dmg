@@ -1,0 +1,11 @@
+#!/bin/bash
+# Puts Genesis.app in a disk image beside a link to the Applications folder: dmg APP FILE. "./gradlew dmg" runs it.
+# jpackage can do this too, but it has Finder arrange the window. That took 2 minutes and left out the link.
+set -euo pipefail
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+ditto "$1" "$folder/Genesis.app"
+ln -s /Applications "$folder/Applications"
+mkdir -p "$(dirname "$2")"
+hdiutil create -quiet -volname Genesis -srcfolder "$folder" -format UDZO -ov "$2"
+echo "Built $2"

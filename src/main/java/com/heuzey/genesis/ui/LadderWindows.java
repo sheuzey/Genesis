@@ -7,6 +7,7 @@ import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.launch.JavaSettings;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.animation.AnimationTimer;
@@ -34,11 +35,12 @@ public final class LadderWindows {
      * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked, or a real order was cancelled in the blotter
      * @param books        the accounts that the blotter can show, with simulated orders first
      * @param connections  keys and logins, or null on the simulated market
+     * @param javaSettings the memory and other options that Java starts with
      * @param onLoad       runs whenever a window loads a symbol
      * @param browser      opens a web page
      */
     public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, Drawings drawings, OrderDesk orders, Supplier<OrderDesk> connect,
-                           List<Book> books, Connections connections, Runnable onLoad, Consumer<URI> browser, boolean debug) {
+                           List<Book> books, Connections connections, JavaSettings javaSettings, Runnable onLoad, Consumer<URI> browser, boolean debug) {
     }
 
     private static final double STEP = 30;
@@ -56,6 +58,7 @@ public final class LadderWindows {
     private long nextMeasure;
     private long nextLook;
     private ConnectionsWindow connections;
+    private JavaWindow javaWindow;
     /** Null until it is opened for the first time. */
     private BlotterWindow blotter;
     private SavedBlotter savedBlotter;
@@ -130,6 +133,13 @@ public final class LadderWindows {
         connections.open(over);
     }
 
+    void openJavaSettings(Stage over) {
+        if (javaWindow == null) {
+            javaWindow = new JavaWindow(services.javaSettings);
+        }
+        javaWindow.open(over);
+    }
+
     /** Opens the one blotter, or brings it to the front. */
     void openBlotter(Stage over) {
         if (blotter == null) {
@@ -180,6 +190,9 @@ public final class LadderWindows {
             // By themselves these would keep the app running.
             if (connections != null) {
                 connections.close();
+            }
+            if (javaWindow != null) {
+                javaWindow.close();
             }
             if (blotter != null) {
                 blotter.close();

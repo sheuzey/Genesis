@@ -29,22 +29,14 @@ public final class JsonFile {
             // Handled below.
         }
         try {
-            Files.move(path, beside(".damaged"), StandardCopyOption.REPLACE_EXISTING);
+            Files.move(path, path.resolveSibling(path.getFileName() + ".damaged"), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             // Then there is nothing left to keep.
         }
         return Json.MAPPER.createObjectNode();
     }
 
-    /** Written beside it and then moved, so a crash cannot leave half a file. */
     public void write(ObjectNode content) throws IOException {
-        Files.createDirectories(path.toAbsolutePath().getParent());
-        Path fresh = beside(".new");
-        Files.writeString(fresh, content.toPrettyString());
-        Files.move(fresh, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-    }
-
-    private Path beside(String ending) {
-        return path.resolveSibling(path.getFileName() + ending);
+        WholeFile.write(path, content.toPrettyString());
     }
 }
