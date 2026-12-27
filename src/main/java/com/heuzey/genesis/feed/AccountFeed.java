@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Position and working orders for one symbol, wherever the orders were placed. Read-only. */
+/** The position and orders of an account, wherever the orders were placed. Read-only. */
 public interface AccountFeed extends AutoCloseable {
 
     enum Side {
@@ -59,10 +59,22 @@ public interface AccountFeed extends AutoCloseable {
         void onUnknown(String reason);
     }
 
+    interface DayListener {
+        void onDay(AccountDay day);
+
+        /** The account cannot be read now. */
+        void onUnknown(String reason);
+    }
+
     /** Each listener follows one symbol. */
     void follow(String symbol, Listener listener);
 
     void unfollow(Listener listener);
+
+    /** Follows the whole account. */
+    void followDay(DayListener listener);
+
+    void unfollowDay(DayListener listener);
 
     /** Reads now, and blocks until done. Orders are read before the position. */
     Snapshot read(String symbol) throws Exception;

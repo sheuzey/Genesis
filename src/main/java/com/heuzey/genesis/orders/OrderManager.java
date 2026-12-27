@@ -370,6 +370,11 @@ public final class OrderManager implements AutoCloseable {
         }
     }
 
+    /** Cancels one order that the account lists, on whatever stock. */
+    public void cancel(String id) {
+        desk.cancelListed(id, this);
+    }
+
     void cancelNow(String id) {
         urgent.execute(() -> {
             switch (cancelOne(id)) {
@@ -379,7 +384,7 @@ public final class OrderManager implements AutoCloseable {
                         say("Not cancelled: " + j.reason(), Tone.BAD);
                     }
                 }
-                case Unknown u -> say("No answer about the cancel. Check the ladder, then try again", Tone.BAD);
+                case Unknown u -> say("No answer about the cancel. See if the order is still there, then try again", Tone.BAD);
             }
         });
     }

@@ -18,13 +18,14 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | 6. Login screen | Done; not yet tried with a real Schwab login |
 | Charts | In use with live Schwab data; the older prices from Alpaca are not yet tried |
 | News | In use with live Schwab data. Alpaca's archive and live stream, MarketNewsAPI and the SEC filings are not yet tried with real accounts |
+| Blotter | Done on the simulated market; not yet compared with a real day at Schwab |
 | Later | Hotkeys |
 
 ## What it does
 
 **Ladder**
 - Market depth added up at each price, from the NYSE and Nasdaq books
-- Row steps from $0.01 to $5.00
+- Row steps from $0.01 to $100
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
 - Your average price highlighted in yellow, and your profit or loss at every price
 - The price levels you mark on the charts, highlighted in the color they have there
@@ -37,6 +38,19 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - A bell and a green message with the price whenever an order fills, simulated or real. Orders placed in thinkorswim count too.
 - Long and short positions, with checks for borrow status and the short sale restriction
 - Pre-market, regular and after-hours sessions
+
+**Blotter**
+
+![The blotter, with the day's orders above and the profit or loss of each stock below](docs/blotter.png)
+
+- **Blotter** in the top bar opens it in a window of its own. There is one for all ladders.
+- The day's orders in the whole account, newest first, in three groups: active orders, filled orders (your trades), and cancelled or rejected ones. Click a group to fold it. Orders from earlier days are there too while they are open.
+- The red **Cancel** button at the end of an active order cancels it at once, on any stock, whether it came from a ladder or from thinkorswim. On **Schwab** that is a real order, also while every ladder is simulated. If orders move up or down just as you click, it cancels the one that was under the mouse before. The blotter never sends new orders.
+- Below that is today's profit or loss: each stock you traded, what you realized, what is still open, and the total at the bottom. Open positions follow the live price.
+- **Simulated** and **Schwab** pick the account. It starts with simulated orders, and changes by itself when a ladder goes live or back.
+- For the Schwab account, orders and fills come from Schwab every 3 seconds, also those placed in thinkorswim. Nothing is kept on your Mac.
+- Schwab gives a profit for the day only for positions, not for each stock you traded. So Genesis works it out from Schwab's fills, before fees. Shares you held overnight count from yesterday's close, and the rest at average cost. **Per Schwab** shows Schwab's own number where it has one, to compare.
+- Stocks and funds only, no options.
 
 **Charts**
 - As many as you like to the left of the ladder, always on the window's symbol. **Add chart** adds one, × closes it.
@@ -67,7 +81,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
-- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one.
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one. The blotter also returns if it was open.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
@@ -201,6 +215,7 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `chart` | Candles, studies, drawings and the layout of the charts and news, without UI code |
 | `ladder`, `tape` | What the views show, without UI code |
 | `orders` | Order rules, sessions, the simulated broker |
+| `blotter` | The day's orders and the profit or loss of each stock, without UI code |
 | `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
 | `schwab`, `alpaca`, `marketnews`, `sec` | Connections to the four services. Only `SchwabGateway` can send real orders. |
 | `net` | JSON, file and WebSocket helpers |

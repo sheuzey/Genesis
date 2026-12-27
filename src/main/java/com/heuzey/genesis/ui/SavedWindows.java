@@ -74,6 +74,8 @@ public final class SavedWindows {
         }
     }
 
+    private static final String BLOTTER = "-blotter";
+
     private final JsonFile file;
     private final String set;
 
@@ -119,6 +121,21 @@ public final class SavedWindows {
                     .put("minimumSize", t.minimumSize).putArray("columns");
             t.columns.forEach(columns::add);
         }
+        write(root);
+    }
+
+    /** Null if it was never open, or cannot be read. */
+    SavedBlotter blotter() {
+        return SavedBlotter.read(file.read().path(set + BLOTTER));
+    }
+
+    void save(SavedBlotter blotter) {
+        ObjectNode root = file.read();
+        blotter.write(root.putObject(set + BLOTTER));
+        write(root);
+    }
+
+    private void write(ObjectNode root) {
         try {
             file.write(root);
         } catch (IOException e) {
@@ -199,15 +216,15 @@ public final class SavedWindows {
 
     /** Adds a chart at the left. The ladder stays where it is as long as the screen has room beside it. */
     static Saved withChart(Saved s, List<Rectangle2D> screens) {
-        Rectangle2D screen = screens.stream().filter(r -> seen(s, r) >= GRIP).findFirst().orElse(screens.getFirst());
+        Rectangle2D screen = screens.stream().filter(r -> seen(s.x, s.width, r) >= GRIP).findFirst().orElse(screens.getFirst());
         double width = Math.max(s.width, Math.min(s.width + CHART, screen.getWidth()));
         double x = Math.max(Math.min(s.x, screen.getMinX()), s.x + s.width - width);
         return new Saved(x, s.y, width, s.height, s.divider, Math.clamp((width - s.width) / width, 0.35, 0.6),
                 new Dock.Leaf<>(ChartSetup.DEFAULT), s.symbol, s.settings);
     }
 
-    private static double seen(Saved s, Rectangle2D screen) {
-        return Math.min(s.x + s.width, screen.getMaxX()) - Math.max(s.x, screen.getMinX());
+    private static double seen(double x, double width, Rectangle2D screen) {
+        return Math.min(x + width, screen.getMaxX()) - Math.max(x, screen.getMinX());
     }
 
     private static double number(JsonNode n, String field) {
@@ -220,19 +237,21 @@ public final class SavedWindows {
      * @param screens the usable area of each screen, the main one first
      */
     static Saved onScreen(Saved s, List<Rectangle2D> screens) {
+        Rectangle2D r = onScreen(s.x, s.y, s.width, s.height, s.minWidth(), MIN_HEIGHT, screens);
+        return new Saved(r.getMinX(), r.getMinY(), r.getWidth(), r.getHeight(), s.divider, s.share, s.charts, s.symbol, s.settings);
+    }
+
+    /** The same for any window, with the smallest size that it can have. */
+    static Rectangle2D onScreen(double x, double y, double width, double height, double minWidth, double minHeight, List<Rectangle2D> screens) {
         for (Rectangle2D screen : screens) {
-            if (seen(s, screen) >= GRIP && s.y >= screen.getMinY() - 1 && s.y <= screen.getMaxY() - 40) {
-                return place(s, s.x, s.y, size(s.width, s.minWidth(), screen.getWidth()), size(s.height, MIN_HEIGHT, screen.getHeight()));
+            if (seen(x, width, screen) >= GRIP && y >= screen.getMinY() - 1 && y <= screen.getMaxY() - 40) {
+                return new Rectangle2D(x, y, size(width, minWidth, screen.getWidth()), size(height, minHeight, screen.getHeight()));
             }
         }
         Rectangle2D main = screens.getFirst();
-        double width = size(s.width, s.minWidth(), main.getWidth());
-        double height = size(s.height, MIN_HEIGHT, main.getHeight());
-        return place(s, main.getMinX() + (main.getWidth() - width) / 2, main.getMinY() + (main.getHeight() - height) / 2, width, height);
-    }
-
-    private static Saved place(Saved s, double x, double y, double width, double height) {
-        return new Saved(x, y, width, height, s.divider, s.share, s.charts, s.symbol, s.settings);
+        double w = size(width, minWidth, main.getWidth());
+        double h = size(height, minHeight, main.getHeight());
+        return new Rectangle2D(main.getMinX() + (main.getWidth() - w) / 2, main.getMinY() + (main.getHeight() - h) / 2, w, h);
     }
 
     private static double size(double wanted, double least, double most) {

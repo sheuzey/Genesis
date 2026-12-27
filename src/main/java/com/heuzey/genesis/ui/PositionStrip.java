@@ -67,7 +67,7 @@ final class PositionStrip {
         }
         Position p = snapshot.position();
         int side = p.shares().signum();
-        show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + number(p.shares()), side < 0 ? SHORT : Look.TEXT);
+        show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + Look.shares(p.shares()), side < 0 ? SHORT : Look.TEXT);
         show(average, side == 0 ? "–" : Px.format(Px.of(p.averagePrice())), Look.TEXT);
         money(open, side == 0 || top == null || top.last() == 0 ? null : Profit.open(p, top.last()));
         money(day, p.dayGain());
@@ -99,11 +99,6 @@ final class PositionStrip {
         }
         BigDecimal cents = value.setScale(2, RoundingMode.HALF_UP);
         show(label, String.format(Locale.US, "%+,.2f", cents), cents.signum() > 0 ? Look.GOOD : cents.signum() < 0 ? Look.BAD : Look.TEXT);
-    }
-
-    private static String number(BigDecimal n) {
-        BigDecimal s = n.stripTrailingZeros();
-        return String.format(Locale.US, "%,." + Math.max(0, s.scale()) + "f", s);
     }
 
     private static void show(Label label, String text, String color) {

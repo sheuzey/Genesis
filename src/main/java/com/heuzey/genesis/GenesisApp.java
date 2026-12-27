@@ -6,8 +6,10 @@ import com.heuzey.genesis.alpaca.AlpacaPrices;
 import com.heuzey.genesis.alpaca.AlpacaRest;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
+import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
@@ -137,7 +139,7 @@ public class GenesisApp extends Application {
     private static Setup replay(Launch launch) {
         ReplayFeed replay = new ReplayFeed();
         SessionClock clock = SessionClock.weekdays(startingAt(launch.time));
-        return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, null, () -> {
+        return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, null, null, () -> {
         }, new CopyOnWriteArrayList<>());
     }
 
@@ -148,7 +150,7 @@ public class GenesisApp extends Application {
         Connections connections = new Connections(secrets, null, null, null, new Connections.Provider(trades::connection, () -> trades.connect(true)),
                 null, null, Clock.systemUTC(), ZoneId.systemDefault());
         String why = "The test feed has trades only";
-        return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, connections, () -> {
+        return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, null, connections, () -> {
         }, new CopyOnWriteArrayList<>(List.of(connections)));
     }
 
@@ -197,12 +199,12 @@ public class GenesisApp extends Application {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
                     OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
-            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, connections, hours::refresh,
-                    launch.browser, launch.debug),
+            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account, null)), connections,
+                    hours::refresh, launch.browser, launch.debug),
                     List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
         List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, releases, filings, account, hours));
-        // Every window trades the same account, so they share one desk. The first to go live makes it.
+        // Every window trades the same account, so they share one desk. The first to go live makes it, or a cancel in the blotter.
         Supplier<OrderDesk> live = new Supplier<>() {
             private OrderDesk desk;
 
@@ -217,22 +219,29 @@ public class GenesisApp extends Application {
                 return desk;
             }
         };
-        return simulated(launch, trades, depth, prices, news, clock, live, connections, hours::refresh, closing);
+        return simulated(launch, trades, depth, prices, news, clock, live, account, connections, hours::refresh, closing);
     }
 
     private static Path logs() {
         return Path.of(System.getProperty("user.home"), "Library", "Logs", "Genesis");
     }
 
-    /** Real or made-up prices, starting with pretend orders. */
+    /**
+     * Real or made-up prices, starting with pretend orders.
+     *
+     * @param live    makes the desk for real orders, or null where there are none
+     * @param account the real account, or null where there is none
+     */
     private static Setup simulated(Launch launch, TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, SessionClock clock,
-                                   Supplier<OrderDesk> live, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
+                                   Supplier<OrderDesk> live, AccountFeed account, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
         DepthFeed watched = broker.watching(depth);
         closing.addAll(0, List.of(trades, watched, desk, broker));
-        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, connections, onLoad,
+        Book pretend = new Book("Simulated", false, broker, () -> desk);
+        List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));
+        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, onLoad,
                 launch.browser, launch.debug), closing);
     }
 

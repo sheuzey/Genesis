@@ -26,6 +26,15 @@ Start with `./gradlew run`, load a liquid stock priced over $1, set the quantity
 - [ ] Place an order in thinkorswim: it appears on the ladder within a few seconds
 - [ ] Drag a good-till-cancelled order from thinkorswim: Genesis refuses
 
+## Blotter
+
+Open **Blotter** in the top bar after a few trades, on **Schwab**.
+
+- [ ] Every order of the day is there, also those from thinkorswim, with the right group, time and average price
+- [ ] **Cancel** at the end of an active order cancels it, also one placed in thinkorswim, and with every ladder on simulated
+- [ ] The profit or loss of each stock matches thinkorswim, apart from fees
+- [ ] Compare **Per Schwab** with **Day P/L** for a position that you closed in part, and for one that you closed completely
+
 ## Extended hours
 
 - [ ] Buy limit far below the market with `EXT`, drag it, cancel it

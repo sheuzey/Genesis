@@ -1,5 +1,9 @@
 package com.heuzey.genesis.orders;
 
+import com.heuzey.genesis.blotter.Blotter;
+import com.heuzey.genesis.blotter.Book;
+import com.heuzey.genesis.feed.AccountDay;
+import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -28,6 +32,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -495,6 +500,36 @@ class OrdersTest {
     }
 
     @Test
+    void theBlotterCancelsAnOrder() throws Exception {
+        Order o = rest(click(Side.BUY, "99.90", 100));
+        Order other = rest(click(Side.BUY, "99.91", 100));
+        try (Blotter blotter = new Blotter(new Book("Test", false, broker, () -> desk), DepthFeed.none(""), null)) {
+            assertTrue(blotter.canCancel());
+            assertEquals("", blotter.notice().text());
+            blotter.cancel(o.id());
+            until("the cancel", () -> blotter.notice().text().equals("Cancel accepted"));
+            until("one order", () -> orders.working().size() == 1);
+            assertEquals(other.id(), orders.working().getFirst().id());
+            until("the blotter", () -> blotter.day().orders().stream().anyMatch(e -> e.id().equals(o.id()) && e.status() == AccountDay.Status.CANCELLED));
+        }
+    }
+
+    @Test
+    void theBlotterCancelsAnOrderThatIsJustBeingMoved() throws Exception {
+        Order o = rest(click(Side.BUY, "99.90", 100));
+        try (OrderManager blotter = desk.manager()) {
+            CountDownLatch go = holdNextOrder();
+            send(orders.decide(new Intent.Move(o.id(), px("99.91"))));
+            await(reached);
+            blotter.cancel(o.id());
+            assertEquals("Cancelling as soon as the broker has the order", blotter.notice().text());
+            go.countDown();
+            untilNotice(blotter, "Cancel accepted");
+            nothingWorks();
+        }
+    }
+
+    @Test
     void anotherWindowCanCancelAnOrderOnItsWay() throws Exception {
         try (OrderManager second = desk.manager()) {
             second.load("TEST", market);
@@ -697,6 +732,39 @@ class OrdersTest {
         at("09:30");
         quote("99.93", "99.95", "99.94");
         until("the REG order", () -> held() == 200);
+    }
+
+    @Test
+    void theBlotterSeesHowEveryOrderEnded() throws Exception {
+        List<AccountDay> days = new CopyOnWriteArrayList<>();
+        broker.followDay(new AccountFeed.DayListener() {
+            @Override
+            public void onDay(AccountDay d) {
+                days.add(d);
+            }
+
+            @Override
+            public void onUnknown(String reason) {
+            }
+        });
+        hold(250);
+        Order resting = rest(click(Side.BUY, "99.90", 100));
+        send(orders.decide(new Intent.Move(resting.id(), px("99.91"))));
+        until("the move", () -> settled() && orders.working().stream().anyMatch(o -> o.price() == px("99.91")));
+        orders.cancelAll(null);
+        until("no orders", () -> orders.working().isEmpty());
+        rest(click(Side.BUY, "99.92", 100));
+        broker.refresh();
+        List<AccountDay.Entry> all = days.getLast().orders();
+        assertEquals(List.of(AccountDay.Status.FILLED, AccountDay.Status.REPLACED, AccountDay.Status.CANCELLED, AccountDay.Status.WORKING),
+                all.stream().map(AccountDay.Entry::status).toList());
+        AccountDay.Entry bought = all.getFirst();
+        assertEquals(List.of(100L, 100L, 50L), bought.executions().stream().map(e -> e.shares().longValue()).toList());
+        assertEquals(0, new BigDecimal("100.01").compareTo(bought.average()));
+        assertEquals(DAY, days.getLast().date());
+        AccountDay.Holding held = days.getLast().positions().get("TEST");
+        assertEquals(new BigDecimal("250"), held.shares());
+        assertEquals(0, new BigDecimal("100").compareTo(held.price()));
     }
 
     @Test

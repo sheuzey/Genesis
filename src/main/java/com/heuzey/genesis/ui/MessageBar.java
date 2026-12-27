@@ -58,11 +58,7 @@ final class MessageBar {
         } else {
             OrderManager.Notice n = ticket.orders().notice();
             text = n.text();
-            color = switch (n.tone()) {
-                case INFO -> Look.TEXT;
-                case GOOD -> Look.GOOD;
-                case BAD -> Look.BAD;
-            };
+            color = Look.color(n.tone());
         }
         message.setText(text);
         message.setStyle(Look.textFill(color) + "-fx-font-size: 12;" + (asking ? "-fx-font-weight: bold;" : ""));

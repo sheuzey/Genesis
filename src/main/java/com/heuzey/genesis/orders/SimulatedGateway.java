@@ -1,10 +1,16 @@
 package com.heuzey.genesis.orders;
 
+import com.heuzey.genesis.feed.AccountDay;
+import com.heuzey.genesis.feed.AccountDay.Entry;
+import com.heuzey.genesis.feed.AccountDay.Execution;
+import com.heuzey.genesis.feed.AccountDay.Holding;
+import com.heuzey.genesis.feed.AccountDay.Status;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.orders.OrderRequest.Type;
 
@@ -35,8 +41,9 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         final OrderRequest request;
         final Instant entered;
         long remaining;
-        /** What the filled shares cost together. */
-        BigDecimal value = BigDecimal.ZERO;
+        final List<Execution> executions = new ArrayList<>();
+        Status status = Status.WORKING;
+        Instant ended;
         boolean triggered;
         /** Its trading hours have begun, so it expires when they end. */
         boolean started;
@@ -47,9 +54,15 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
             this.entered = entered;
             this.remaining = request.shares();
         }
+
+        Entry entry() {
+            return new Entry(id, request.symbol(), request.instruction().name(), request.type().label(), request.price(),
+                    request.hours() == Hours.EXT, BigDecimal.valueOf(request.shares()), BigDecimal.valueOf(request.shares() - remaining),
+                    List.copyOf(executions), status, entered, ended, "");
+        }
     }
 
-    private static final class Holding {
+    private static final class Held {
         long shares;
         BigDecimal average = BigDecimal.ZERO;
         BigDecimal realized = BigDecimal.ZERO;
@@ -64,13 +77,16 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private final Map<String, Working> working = new LinkedHashMap<>();
     /** Every order ever taken, for {@link #find}. */
     private final Map<String, Working> all = new LinkedHashMap<>();
-    private final Map<String, Holding> holdings = new HashMap<>();
+    private final Map<String, Held> holdings = new HashMap<>();
     private final Map<String, DepthListener.Top> quotes = new HashMap<>();
+    /** By symbol, also of those that no window shows any more. */
+    private final Map<String, BigDecimal> lastPrices = new HashMap<>();
     private final Map<String, DepthListener.Shorting> shorting = new HashMap<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("simulator").factory());
     /** Every listener, with the symbol it follows. */
     private final Map<Listener, String> following = new ConcurrentHashMap<>();
+    private final Set<DayListener> days = ConcurrentHashMap.newKeySet();
     private long lastId;
 
     // Faults for tests. Each applies to the next request only.
@@ -201,7 +217,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
             if (problem != null) {
                 return new Rejected(problem);
             }
-            working.remove(replaced);
+            end(replaced, Status.REPLACED);
             Working w = new Working("SIM-" + ++lastId, r, clock.now());
             working.put(w.id, w);
             all.put(w.id, w);
@@ -225,7 +241,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
             before.run();
         }
         synchronized (this) {
-            if (working.remove(id) == null) {
+            if (!end(id, Status.CANCELLED)) {
                 return new Rejected("Order is no longer working");
             }
         }
@@ -237,6 +253,16 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     public synchronized Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) {
         return all.values().stream().filter(w -> w.request.equals(request) && !w.entered.isBefore(sentAt) && !known.contains(w.id))
                 .map(w -> w.id).findFirst();
+    }
+
+    /** False if it was not working. */
+    private boolean end(String id, Status status) {
+        Working w = working.remove(id);
+        if (w != null) {
+            w.status = status;
+            w.ended = clock.now();
+        }
+        return w != null;
     }
 
     private void pause() {
@@ -287,6 +313,9 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                 // Another window follows the same symbol. A quote must not fill orders twice.
                 return;
             }
+            if (top.last() > 0) {
+                lastPrices.put(top.symbol(), Px.toDecimal(top.last()));
+            }
             changed = false;
             for (Working w : new ArrayList<>(working.values())) {
                 changed |= update(top.symbol(), w);
@@ -313,7 +342,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
             w.started = true;
             return false;
         }
-        return w.started && (w.request.hours() == Hours.REG || s == Session.CLOSED) && working.remove(w.id) != null;
+        return w.started && (w.request.hours() == Hours.REG || s == Session.CLOSED) && end(w.id, Status.EXPIRED);
     }
 
     private boolean fill(Working w, DepthListener.Top q) {
@@ -329,26 +358,26 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         if (quote <= 0 || r.type() == Type.LIMIT && (buy ? quote > r.price() : quote < r.price())) {
             return false;
         }
-        Holding h = holding(r.symbol());
+        Held h = holding(r.symbol());
         long shares = Math.min(w.remaining, mostPerQuote);
         if (!r.instruction().opens()) {
             shares = Math.min(shares, Math.abs(h.shares));
         }
         if (shares <= 0 || r.instruction() == Instruction.BUY && h.shares < 0 || r.instruction() == Instruction.SELL_SHORT && h.shares > 0) {
             // The position changed under it.
-            working.remove(w.id);
+            end(w.id, Status.CANCELLED);
             return true;
         }
         apply(h, buy ? shares : -shares, Px.toDecimal(quote));
         w.remaining -= shares;
-        w.value = w.value.add(Px.toDecimal(quote).multiply(BigDecimal.valueOf(shares)));
+        w.executions.add(new Execution(BigDecimal.valueOf(shares), Px.toDecimal(quote), clock.now()));
         if (w.remaining == 0) {
-            working.remove(w.id);
+            end(w.id, Status.FILLED);
         }
         return true;
     }
 
-    private static void apply(Holding h, long change, BigDecimal price) {
+    private static void apply(Held h, long change, BigDecimal price) {
         if (h.shares == 0 || Long.signum(h.shares) == Long.signum(change)) {
             BigDecimal cost = h.average.multiply(BigDecimal.valueOf(Math.abs(h.shares))).add(price.multiply(BigDecimal.valueOf(Math.abs(change))));
             h.shares += change;
@@ -362,8 +391,8 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         }
     }
 
-    private Holding holding(String symbol) {
-        return holdings.computeIfAbsent(symbol, s -> new Holding());
+    private Held holding(String symbol) {
+        return holdings.computeIfAbsent(symbol, s -> new Held());
     }
 
     @Override
@@ -371,7 +400,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         long asOf = System.nanoTime();
         // Only expires orders. Filling here would use the same quote twice.
         new ArrayList<>(working.values()).forEach(w -> expire(symbol, w));
-        Holding h = holding(symbol);
+        Held h = holding(symbol);
         BigDecimal shares = BigDecimal.valueOf(h.shares);
         DepthListener.Top q = quotes.get(symbol);
         BigDecimal open = q == null || q.last() == 0 ? BigDecimal.ZERO : Px.toDecimal(q.last()).subtract(h.average).multiply(shares);
@@ -384,13 +413,23 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private Map<String, Fill> fills() {
         Map<String, Fill> result = new HashMap<>();
         for (Working w : all.values()) {
-            long filled = w.request.shares() - w.remaining;
-            if (filled > 0) {
-                result.put(w.id, new Fill(w.request.symbol(), w.request.instruction().name(), BigDecimal.valueOf(filled),
-                        BigDecimal.valueOf(w.request.shares()), w.value.divide(BigDecimal.valueOf(filled), 4, RoundingMode.HALF_UP)));
+            Entry e = w.entry();
+            if (e.filled().signum() > 0) {
+                result.put(e.id(), new Fill(e.symbol(), e.instruction(), e.filled(), e.ordered(), e.average()));
             }
         }
         return result;
+    }
+
+    private synchronized AccountDay day() {
+        long asOf = System.nanoTime();
+        Map<String, Holding> positions = new HashMap<>();
+        holdings.forEach((symbol, p) -> {
+            if (p.shares != 0) {
+                positions.put(symbol, new Holding(BigDecimal.valueOf(p.shares), lastPrices.get(symbol), null));
+            }
+        });
+        return AccountDay.of(clock.now().atZone(FeedInfo.MARKET).toLocalDate(), all.values().stream().map(Working::entry).toList(), positions, asOf);
     }
 
     @Override
@@ -405,13 +444,26 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     }
 
     @Override
+    public void followDay(DayListener listener) {
+        days.add(listener);
+        timer.execute(this::refresh);
+    }
+
+    @Override
+    public void unfollowDay(DayListener listener) {
+        days.remove(listener);
+    }
+
+    @Override
     public void refresh() {
         following.forEach((listener, symbol) -> listener.onSnapshot(read(symbol)));
+        days.forEach(d -> d.onDay(day()));
     }
 
     @Override
     public void close() {
         following.clear();
+        days.clear();
         timer.shutdownNow();
     }
 }

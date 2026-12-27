@@ -1,5 +1,7 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.blotter.Book;
+import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -30,8 +32,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
@@ -343,6 +348,82 @@ class SchwabFeedsTest {
                 new Order("4", Side.BUY, "BUY", "LMT", Px.of(new BigDecimal("9.90")), new BigDecimal("10"), false, false),
                 new Order("5", Side.SELL, "SELL", "STP LINKED", Px.of(new BigDecimal("9.80")), new BigDecimal("10"), false, true)), s.orders());
         assertTrue(http.stream().allMatch(r -> r.startsWith("GET ")));
+    }
+
+    @Test
+    void theWholeDayComesFromTheSameReadsAsTheLadder() throws Exception {
+        AtomicReference<AccountDay> day = new AtomicReference<>();
+        AtomicReference<String> why = new AtomicReference<>();
+        AccountFeed.DayListener all = new AccountFeed.DayListener() {
+            @Override
+            public void onDay(AccountDay d) {
+                day.set(d);
+            }
+
+            @Override
+            public void onUnknown(String reason) {
+                why.set(reason);
+            }
+        };
+        account.followDay(all);
+        until("the day", () -> day.get() != null);
+        assertEquals(List.of("1", "4", "5"), day.get().orders().stream().filter(e -> e.symbol().equals("TEST") && e.status() == AccountDay.Status.WORKING)
+                .map(AccountDay.Entry::id).toList());
+        assertEquals(new BigDecimal("-50"), day.get().positions().get("TEST").shares());
+        assertEquals(new BigDecimal("-3.5"), day.get().positions().get("TEST").dayGain());
+        orderStatus = 500;
+        account.refresh();
+        until("the trouble", () -> why.get() != null);
+        assertFalse(why.get().contains("HASH"));
+        account.unfollowDay(all);
+        orderStatus = 200;
+    }
+
+    @Test
+    void readsHowEveryOrderEnded() {
+        JsonNode orders = Json.MAPPER.readTree("""
+                [{"orderId":1,"status":"FILLED","orderType":"LIMIT","session":"SEAMLESS","price":10.05,"quantity":300,"filledQuantity":300,
+                  "enteredTime":"2026-12-23T14:31:00+0000","closeTime":"2026-12-23T14:33:00+0000",
+                  "orderLegCollection":[{"instruction":"BUY","instrument":{"symbol":"TEST","assetType":"EQUITY"}}],
+                  "orderActivityCollection":[{"executionLegs":[{"quantity":200,"price":10.04,"time":"2026-12-23T14:33:00+0000"}]},
+                    {"executionLegs":[{"quantity":100,"price":10.01,"time":"2026-12-23T14:32:00+0000"}]}]},
+                 {"orderId":2,"status":"CANCELED","orderType":"STOP","stopPrice":9.5,"quantity":100,"filledQuantity":40,"enteredTime":"2026-12-23T14:31:00+0000",
+                  "closeTime":"2026-12-23T15:00:00+0000","orderLegCollection":[{"instruction":"SELL","instrument":{"symbol":"FUND","assetType":"COLLECTIVE_INVESTMENT"}}],
+                  "orderActivityCollection":[{"executionLegs":[{"quantity":40,"price":9.49}]}]},
+                 {"orderId":3,"status":"REJECTED","orderType":"MARKET","quantity":100,"orderLegCollection":[{"instruction":"BUY","instrument":{"symbol":"TEST"}}]},
+                 {"orderId":4,"status":"FILLED","orderType":"LIMIT","quantity":1,"orderLegCollection":[{"instruction":"BUY_TO_OPEN",
+                  "instrument":{"symbol":"TEST  261218C00010000","assetType":"OPTION"}}]}]
+                """);
+        List<AccountDay.Entry> all = SchwabMessages.entries(orders, Map.of("3", "Too little cash"));
+        assertEquals(List.of("1", "2", "3"), all.stream().map(AccountDay.Entry::id).toList());
+        AccountDay.Entry filled = all.getFirst();
+        assertEquals(List.of(new BigDecimal("100"), new BigDecimal("200")), filled.executions().stream().map(AccountDay.Execution::shares).toList());
+        assertEquals(0, new BigDecimal("10.03").compareTo(filled.average()));
+        assertEquals(Instant.parse("2026-12-23T14:33:00Z"), filled.latest());
+        assertTrue(filled.extended());
+        assertEquals(AccountDay.Status.CANCELLED, all.get(1).status());
+        assertEquals(95_000, all.get(1).price());
+        // Without a time of its own, a fill is as old as the end of its order.
+        assertEquals(Instant.parse("2026-12-23T15:00:00Z"), all.get(1).executions().getFirst().at());
+        assertEquals("Too little cash", all.get(2).reason());
+        assertNull(all.get(2).latest());
+    }
+
+    @Test
+    void aPositionsPriceIsItsValuePerShare() {
+        var held = SchwabMessages.holdings(Json.MAPPER.readTree("""
+                {"securitiesAccount":{"positions":[{"longQuantity":200,"marketValue":2010,"instrument":{"symbol":"AAA","assetType":"EQUITY"}},
+                 {"shortQuantity":100,"marketValue":-505.5,"currentDayProfitLoss":12.5,"instrument":{"symbol":"BBB","assetType":"EQUITY"}},
+                 {"longQuantity":0,"shortQuantity":0,"marketValue":0,"currentDayProfitLoss":-8,"instrument":{"symbol":"GONE","assetType":"EQUITY"}},
+                 {"longQuantity":1,"marketValue":100,"instrument":{"symbol":"AAA  261218C00010000","assetType":"OPTION"}}]}}
+                """));
+        assertEquals(Set.of("AAA", "BBB", "GONE"), held.keySet());
+        assertEquals(0, new BigDecimal("10.05").compareTo(held.get("AAA").price()));
+        assertNull(held.get("AAA").dayGain());
+        assertEquals(new BigDecimal("-100"), held.get("BBB").shares());
+        assertEquals(0, new BigDecimal("5.055").compareTo(held.get("BBB").price()));
+        assertNull(held.get("GONE").price());
+        assertEquals(new BigDecimal("-8"), held.get("GONE").dayGain());
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.heuzey.genesis.schwab;
 
+import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
@@ -20,6 +21,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Turns Schwab's JSON into feed types. VERIFY: field numbers and names come from open-source clients. */
@@ -182,38 +185,124 @@ final class SchwabMessages {
             if (p.path("instrument").path("symbol").asString("").equals(symbol)) {
                 BigDecimal shares = number(p, "longQuantity").subtract(number(p, "shortQuantity"));
                 return new Position(shares, number(p, "averagePrice"),
-                        p.has("currentDayProfitLoss") ? number(p, "currentDayProfitLoss") : null);
+                        dayGain(p));
             }
         }
         return Position.FLAT;
     }
 
-    static List<Order> openOrders(JsonNode orders, String symbol) {
-        List<Order> result = new ArrayList<>();
-        for (JsonNode order : orders) {
-            collect(order, symbol, false, result);
+    private static BigDecimal dayGain(JsonNode position) {
+        return position.has("currentDayProfitLoss") ? number(position, "currentDayProfitLoss") : null;
+    }
+
+    /**
+     * The stock positions. VERIFY: whether one that was closed today is still there, and what {@code currentDayProfitLoss}
+     * counts when a part of it was closed.
+     */
+    static Map<String, AccountDay.Holding> holdings(JsonNode account) {
+        Map<String, AccountDay.Holding> result = new HashMap<>();
+        for (JsonNode p : account.path("securitiesAccount").path("positions")) {
+            BigDecimal shares = number(p, "longQuantity").subtract(number(p, "shortQuantity"));
+            if (isStock(p)) {
+                // The value of a short position can be negative.
+                BigDecimal value = number(p, "marketValue").abs();
+                BigDecimal price = value.signum() == 0 || shares.signum() == 0 ? null : value.divide(shares.abs(), 4, RoundingMode.HALF_UP);
+                result.put(symbol(p), new AccountDay.Holding(shares, price, dayGain(p)));
+            }
         }
         return result;
     }
 
-    /** Brackets nest: the exits are children of the entry, sometimes two levels down. */
-    private static void collect(JsonNode o, String symbol, boolean linked, List<Order> into) {
-        JsonNode leg = o.path("orderLegCollection").path(0);
-        String status = o.path("status").asString("");
-        if (OPEN.contains(status) && leg.path("instrument").path("symbol").asString("").equals(symbol)) {
-            String instruction = leg.path("instruction").asString("");
-            String type = o.path("orderType").asString("");
-            boolean stop = type.startsWith("STOP") || type.startsWith("TRAILING_STOP");
-            BigDecimal remaining = o.has("remainingQuantity") ? number(o, "remainingQuantity")
-                    : number(o, "quantity").subtract(number(o, "filledQuantity"));
-            into.add(new Order(o.path("orderId").asString(""),
-                    instruction.startsWith("BUY") ? Side.BUY : Side.SELL, instruction, shortType(type) + extras(o, linked),
-                    Px.of(number(o, stop ? "stopPrice" : "price")), remaining,
-                    !o.path("session").asString("NORMAL").equals("NORMAL"), status.startsWith("AWAITING")));
+    static List<Order> openOrders(JsonNode orders, String symbol) {
+        List<Order> result = new ArrayList<>();
+        each(orders, false, (o, linked) -> {
+            JsonNode leg = o.path("orderLegCollection").path(0);
+            String status = o.path("status").asString("");
+            if (OPEN.contains(status) && symbol(leg).equals(symbol)) {
+                String instruction = leg.path("instruction").asString("");
+                BigDecimal remaining = o.has("remainingQuantity") ? number(o, "remainingQuantity")
+                        : number(o, "quantity").subtract(number(o, "filledQuantity"));
+                result.add(new Order(o.path("orderId").asString(""), instruction.startsWith("BUY") ? Side.BUY : Side.SELL, instruction,
+                        type(o, linked), price(o), remaining, isExtended(o), status.startsWith("AWAITING")));
+            }
+        });
+        return result;
+    }
+
+    /**
+     * Every order for a stock, whatever became of it. VERIFY: {@code closeTime}, and {@code time} in the execution legs.
+     *
+     * @param refused as from {@link #refused}
+     */
+    static List<AccountDay.Entry> entries(JsonNode orders, Map<String, String> refused) {
+        List<AccountDay.Entry> result = new ArrayList<>();
+        each(orders, false, (o, linked) -> {
+            JsonNode leg = o.path("orderLegCollection").path(0);
+            if (!isStock(leg) || symbol(leg).isEmpty()) {
+                return;
+            }
+            String id = o.path("orderId").asString("");
+            Instant entered = time(o.path("enteredTime").asString(""));
+            Instant ended = time(o.path("closeTime").asString(""));
+            result.add(new AccountDay.Entry(id, symbol(leg), leg.path("instruction").asString(""), type(o, linked), price(o), isExtended(o),
+                    number(o, "quantity"), number(o, "filledQuantity"), executions(o, ended != null ? ended : entered), status(o), entered, ended,
+                    refused.getOrDefault(id, "")));
+        });
+        return result;
+    }
+
+    private static AccountDay.Status status(JsonNode o) {
+        String word = o.path("status").asString("");
+        return OPEN.contains(word) ? AccountDay.Status.WORKING : switch (word) {
+            case "FILLED" -> AccountDay.Status.FILLED;
+            case "CANCELED" -> AccountDay.Status.CANCELLED;
+            case "REPLACED" -> AccountDay.Status.REPLACED;
+            case "EXPIRED" -> AccountDay.Status.EXPIRED;
+            case "REJECTED" -> AccountDay.Status.REJECTED;
+            default -> AccountDay.Status.UNKNOWN;
+        };
+    }
+
+    /**
+     * Oldest first. VERIFY: the names of the fields with the prices.
+     *
+     * @param otherwise when it was, if Schwab does not say
+     */
+    private static List<AccountDay.Execution> executions(JsonNode o, Instant otherwise) {
+        List<AccountDay.Execution> result = new ArrayList<>();
+        for (JsonNode activity : o.path("orderActivityCollection")) {
+            for (JsonNode part : activity.path("executionLegs")) {
+                Instant at = time(part.path("time").asString(""));
+                if (number(part, "quantity").signum() > 0 && number(part, "price").signum() > 0) {
+                    result.add(new AccountDay.Execution(number(part, "quantity"), number(part, "price"), at != null ? at : otherwise));
+                }
+            }
         }
-        for (JsonNode child : o.path("childOrderStrategies")) {
-            collect(child, symbol, true, into);
-        }
+        result.sort(Comparator.comparing(AccountDay.Execution::at, Comparator.nullsFirst(Comparator.naturalOrder())));
+        return result;
+    }
+
+    /** @param n an order leg or a position. Funds that trade like stocks have a type of their own */
+    private static boolean isStock(JsonNode n) {
+        String kind = n.path("instrument").path("assetType").asString("EQUITY");
+        return kind.equals("EQUITY") || kind.equals("COLLECTIVE_INVESTMENT");
+    }
+
+    private static String symbol(JsonNode n) {
+        return n.path("instrument").path("symbol").asString("");
+    }
+
+    private static String type(JsonNode o, boolean linked) {
+        return shortType(o.path("orderType").asString("")) + extras(o, linked);
+    }
+
+    private static long price(JsonNode o) {
+        String type = o.path("orderType").asString("");
+        return Px.of(number(o, type.startsWith("STOP") || type.startsWith("TRAILING_STOP") ? "stopPrice" : "price"));
+    }
+
+    private static boolean isExtended(JsonNode o) {
+        return !o.path("session").asString("NORMAL").equals("NORMAL");
     }
 
     /** What a replacement sent by Genesis would lose: it only sends single day orders. */
@@ -228,9 +317,18 @@ final class SchwabMessages {
     }
 
     private static void each(JsonNode orders, Consumer<JsonNode> action) {
+        each(orders, false, (o, linked) -> action.accept(o));
+    }
+
+    /**
+     * Brackets nest: the exits are children of the entry, sometimes two levels down.
+     *
+     * @param action also gets whether the order hangs on another one
+     */
+    private static void each(JsonNode orders, boolean linked, BiConsumer<JsonNode, Boolean> action) {
         for (JsonNode o : orders) {
-            action.accept(o);
-            each(o.path("childOrderStrategies"), action);
+            action.accept(o, linked);
+            each(o.path("childOrderStrategies"), true, action);
         }
     }
 
@@ -252,7 +350,7 @@ final class SchwabMessages {
         return result;
     }
 
-    /** What every order has filled so far. VERIFY: the names of the fields with the prices. */
+    /** What every order has filled so far. */
     static Map<String, Fill> fills(JsonNode orders) {
         Map<String, Fill> result = new HashMap<>();
         each(orders, o -> {
@@ -264,11 +362,9 @@ final class SchwabMessages {
             }
             BigDecimal shares = BigDecimal.ZERO;
             BigDecimal value = BigDecimal.ZERO;
-            for (JsonNode activity : o.path("orderActivityCollection")) {
-                for (JsonNode part : activity.path("executionLegs")) {
-                    shares = shares.add(number(part, "quantity"));
-                    value = value.add(number(part, "quantity").multiply(number(part, "price")));
-                }
+            for (AccountDay.Execution e : executions(o, null)) {
+                shares = shares.add(e.shares());
+                value = value.add(e.shares().multiply(e.price()));
             }
             // An average over only some of the shares would be wrong, so then there is none.
             result.put(o.path("orderId").asString(""), new Fill(symbol, leg.path("instruction").asString(""), filled, number(o, "quantity"),

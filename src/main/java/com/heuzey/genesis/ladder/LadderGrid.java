@@ -10,8 +10,8 @@ import java.util.Arrays;
  */
 public final class LadderGrid {
 
-    /** In ticks. With one-cent ticks this runs from $0.01 to $5.00. */
-    private static final int[] ZOOMS = {1, 2, 5, 10, 25, 50, 100, 150, 200, 250, 500};
+    /** In ticks. With one-cent ticks this runs from $0.01 to $100. */
+    private static final int[] ZOOMS = {1, 2, 5, 10, 25, 50, 100, 150, 200, 250, 500, 1_000, 2_000, 2_500, 5_000, 10_000};
     /** The market price may wander this far from the top or bottom edge before the view recenters. */
     private static final double EDGE = 0.2;
     private static final long CENTER_EVERY = 4_000_000_000L;

@@ -158,15 +158,16 @@ class LadderTest {
     }
 
     @Test
-    void zoomsOutToFiveDollars() {
+    void zoomsOutToAHundredDollars() {
         LadderGrid g = grid("100.00", 21);
         List<String> steps = new ArrayList<>();
         for (steps.add(Px.format(g.increment())); g.canZoom(1); steps.add(Px.format(g.increment()))) {
             g.zoom(1);
         }
-        assertEquals(List.of("0.01", "0.02", "0.05", "0.10", "0.25", "0.50", "1.00", "1.50", "2.00", "2.50", "5.00"), steps);
-        g.center(px("100.00"));
-        assertEquals(px("105.00"), g.priceAt(9));
+        assertEquals(List.of("0.01", "0.02", "0.05", "0.10", "0.25", "0.50", "1.00", "1.50", "2.00", "2.50", "5.00",
+                "10.00", "20.00", "25.00", "50.00", "100.00"), steps);
+        g.center(px("700.00"));
+        assertEquals(px("800.00"), g.priceAt(9));
     }
 
     private static void ifFilled(String expected, long held, String average, long shares, String fill, String at) {
