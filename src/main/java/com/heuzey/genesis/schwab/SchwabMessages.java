@@ -123,6 +123,11 @@ final class SchwabMessages {
         }
     }
 
+    /** Null if the message does not say. VERIFY: field 32 is read as "Normal", "Halted" or "Closed". */
+    static Boolean halted(JsonNode c) {
+        return c.has("32") ? "Halted".equalsIgnoreCase(c.path("32").asString("")) : null;
+    }
+
     /** A stock that falls 10% or more below the previous close may only be shorted above the bid, that day and the next. */
     private static boolean startsRestriction(long low, long previousClose) {
         return low * 10 <= previousClose * 9;

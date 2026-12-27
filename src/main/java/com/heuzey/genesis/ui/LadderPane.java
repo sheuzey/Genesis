@@ -7,8 +7,10 @@ import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.SymbolContext;
+import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.ladder.Depth;
 import com.heuzey.genesis.ladder.LadderGrid;
 import com.heuzey.genesis.orders.Decision;
@@ -27,6 +29,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
@@ -49,6 +52,8 @@ public final class LadderPane extends BorderPane {
     }
 
     private final DepthFeed feed;
+    /** Only for what it says about halts. */
+    private final TradeFeed trades;
     /** For the price levels, which the user draws on the charts. */
     private final Drawings drawings;
     private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
@@ -56,6 +61,7 @@ public final class LadderPane extends BorderPane {
     private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
     private final OrderTicket ticket;
     private final MessageBar messageBar;
+    private final HaltBar haltBar = new HaltBar();
     private final PositionStrip positionStrip = new PositionStrip();
     private final LadderCanvas canvas = new LadderCanvas();
     private final LadderGrid grid = new LadderGrid();
@@ -84,8 +90,9 @@ public final class LadderPane extends BorderPane {
     private long flashUntil;
     private long glowUntil;
 
-    public LadderPane(SymbolContext context, DepthFeed feed, Drawings drawings, OrderManager orders) {
+    public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, Drawings drawings, OrderManager orders) {
         this.feed = feed;
+        this.trades = trades;
         this.drawings = drawings;
         ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
         messageBar = new MessageBar(ticket);
@@ -93,6 +100,7 @@ public final class LadderPane extends BorderPane {
         if (orders.canTrade()) {
             top.getChildren().addAll(orderBar.view(), quickBar.view(), actionBar(), messageBar.view());
         }
+        top.getChildren().add(haltBar.view());
         setTop(top);
         setCenter(canvas);
         setBottom(positionStrip.view());
@@ -190,14 +198,17 @@ public final class LadderPane extends BorderPane {
         } else {
             orders().load(newSymbol, market);
             feed.subscribe(newSymbol, market);
+            trades.subscribe(newSymbol, market);
         }
         // The old one last, so loading the same symbol again keeps its subscription.
         feed.unsubscribe(old);
+        trades.unsubscribe(old);
     }
 
     /** For when the window closes. */
     void close() {
         feed.unsubscribe(market);
+        trades.unsubscribe(market);
         orders().close();
     }
 
@@ -427,6 +438,7 @@ public final class LadderPane extends BorderPane {
         Top top = market.top();
         boolean fresh = marketVersion != drawnMarket;
 
+        halt();
         if (canvas.takeRedraw()) {
             grid.resize(canvas.visibleRows());
             dirty = true;
@@ -449,7 +461,7 @@ public final class LadderPane extends BorderPane {
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
             depth.rebuild(market.books(), grid);
             AccountFeed.Snapshot account = orders().account();
-            canvas.draw(grid, depth, top, levels, orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
+            canvas.draw(grid, depth, top, levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
                     ghost(), press instanceof DragPress d ? d.order.id() : null, message());
             if (ordersVersion != drawnOrders) {
                 nextRefresh = 0;
@@ -465,6 +477,32 @@ public final class LadderPane extends BorderPane {
             nextRefresh = now + 100_000_000L;
             surroundings(top);
         }
+    }
+
+    /**
+     * Shows or hides the bar about a halt. It takes the place of the ladder's first rows, and all other rows stay exactly
+     * where they were: a click must never land on another price because of it.
+     */
+    private void halt() {
+        boolean was = haltBar.view().isVisible();
+        haltBar.show(market.halt(), Instant.now());
+        boolean is = haltBar.view().isVisible();
+        if (is != was && canvas.getHeight() > 0) {
+            if (canvas.takeRedraw()) {
+                grid.resize(canvas.visibleRows());
+            }
+            layout();
+            canvas.takeRedraw();
+            grid.resizeTop(canvas.visibleRows());
+            press = null;
+            hoverRow = hoverRow < 0 ? -1 : Math.max(-1, hoverRow + (is ? -HaltBar.ROWS : HaltBar.ROWS));
+            dirty = true;
+        }
+    }
+
+    private List<Halt.Level> haltLevels() {
+        Halt h = market.halt();
+        return h == null ? List.of() : h.levels();
     }
 
     /**

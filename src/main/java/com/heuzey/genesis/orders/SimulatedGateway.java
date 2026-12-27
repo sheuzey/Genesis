@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,8 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     /** By symbol, also of those that no window shows any more. */
     private final Map<String, BigDecimal> lastPrices = new HashMap<>();
     private final Map<String, DepthListener.Shorting> shorting = new HashMap<>();
+    /** Nothing fills in these. */
+    private final Set<String> halted = new HashSet<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("simulator").factory());
     /** Every listener, with the symbol it follows. */
@@ -129,6 +132,18 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                         listener.onShorting(s);
                         synchronized (SimulatedGateway.this) {
                             shorting.put(s.symbol(), s);
+                        }
+                    }
+
+                    @Override
+                    public void onHalted(boolean isHalted) {
+                        listener.onHalted(isHalted);
+                        synchronized (SimulatedGateway.this) {
+                            if (isHalted) {
+                                halted.add(symbol);
+                            } else {
+                                halted.remove(symbol);
+                            }
                         }
                     }
 
@@ -330,7 +345,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private boolean update(String symbol, Working w) {
         DepthListener.Top q = quotes.get(symbol);
         return expire(symbol, w) || q != null && w.request.symbol().equals(symbol)
-                && clock.session().fills(w.request.hours()) && fill(w, q);
+                && clock.session().fills(w.request.hours()) && !halted.contains(symbol) && fill(w, q);
     }
 
     private boolean expire(String symbol, Working w) {

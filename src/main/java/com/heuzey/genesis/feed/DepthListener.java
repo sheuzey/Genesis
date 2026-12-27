@@ -43,5 +43,9 @@ public interface DepthListener {
     default void onMinute(Bar minute) {
     }
 
+    /** Whether trading is halted. Not every broker says so. */
+    default void onHalted(boolean halted) {
+    }
+
     void onState(FeedEvent.State state);
 }

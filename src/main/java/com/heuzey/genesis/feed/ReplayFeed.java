@@ -46,6 +46,9 @@ public final class ReplayFeed implements TradeFeed {
             }
             m.listeners.add(listener);
             listener.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
+            if (m.halt() != null) {
+                listener.on(new FeedEvent.HaltChange(symbol, m.halt()));
+            }
         });
     }
 
@@ -79,9 +82,11 @@ public final class ReplayFeed implements TradeFeed {
             @Override
             public void subscribe(String symbol, DepthListener listener) {
                 timer.execute(() -> {
-                    markets.computeIfAbsent(symbol, Market::new).depthListeners.add(listener);
+                    Market m = markets.computeIfAbsent(symbol, Market::new);
+                    m.depthListeners.add(listener);
                     listener.onState(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
                     listener.onShorting(shorting(symbol));
+                    listener.onHalted(m.isHalted());
                 });
             }
 
@@ -137,8 +142,11 @@ public final class ReplayFeed implements TradeFeed {
         private final List<Map<Long, Long>> resting = List.of(new HashMap<>(), new HashMap<>());
         private long id;
         private long tick;
-        private long cents = 10_000;
-        private long lastCents = cents;
+        /** Only the symbol HALT is ever halted. Null for the others. */
+        private final MadeUpHalt halts;
+        private long open;
+        private long cents;
+        private long lastCents;
         private long volume;
         private long depthTick;
         /** Null until a chart asks. */
@@ -149,6 +157,32 @@ public final class ReplayFeed implements TradeFeed {
 
         Market(String symbol) {
             this.symbol = symbol;
+            halts = symbol.equals("HALT") ? new MadeUpHalt() : null;
+            cents = halts == null ? 10_000 : MadeUpHalt.PRICE;
+            lastCents = cents;
+        }
+
+        private Halt halt() {
+            return halts == null ? null : halts.halt();
+        }
+
+        private boolean isHalted() {
+            return halt() != null && halt().isOn();
+        }
+
+        private void actHalts() {
+            Halt before = halt();
+            boolean was = isHalted();
+            open += TICK_MS;
+            cents = halts.next(open, cents, Instant.now());
+            if (halt() != before) {
+                if (isHalted() != was) {
+                    depthListeners.forEach(l -> l.onHalted(isHalted()));
+                }
+                if (halt() != null) {
+                    send(new FeedEvent.HaltChange(symbol, halt()));
+                }
+            }
         }
 
         private List<Bar> minutes() {
@@ -223,9 +257,15 @@ public final class ReplayFeed implements TradeFeed {
             if (listeners.isEmpty()) {
                 return;
             }
+            if (halts != null) {
+                actHalts();
+                if (isHalted()) {
+                    return;
+                }
+            }
             long phase = tick++ % CYCLE_TICKS;
             // Two quiet seconds first, then the burst, then quiet again.
-            boolean burst = phase >= 2 * BURST_TICKS && phase < 3 * BURST_TICKS;
+            boolean burst = halts == null && phase >= 2 * BURST_TICKS && phase < 3 * BURST_TICKS;
             int trades = burst ? BURST / BURST_TICKS : phase % 25 == 0 ? 1 : 0;
             for (int i = 0; i < trades; i++) {
                 if (random.nextInt(4) == 0) {

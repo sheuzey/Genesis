@@ -51,6 +51,17 @@ class LadderTest {
     }
 
     @Test
+    void rowsThatGoAtTheTopMoveNoOtherPrice() {
+        LadderGrid g = grid("100.00", 21);
+        g.resizeTop(19);
+        assertEquals(px("100.08"), g.priceAt(0));
+        assertEquals(px("99.90"), g.priceAt(18));
+        g.resizeTop(21);
+        assertEquals(px("100.10"), g.priceAt(0));
+        assertEquals(px("99.90"), g.priceAt(20));
+    }
+
+    @Test
     void zoomedOutBucketsNeverShowABetterPriceThanExists() {
         LadderGrid g = grid("100.00", 21);
         g.zoom(2);

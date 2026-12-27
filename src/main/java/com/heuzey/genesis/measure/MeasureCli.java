@@ -51,6 +51,9 @@ public final class MeasureCli {
               news SYMBOL      List what each source of news has for one symbol
               speed            Compare how fast new press releases and articles arrive. Close Genesis first
                 --minutes N    How long to listen (default 5)
+              halts            Check whether Alpaca sends halts, for all stocks. Close Genesis first
+                --minutes N    How long to listen (default 10)
+                --alpaca FEED  iex (default) or sip
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
@@ -89,6 +92,7 @@ public final class MeasureCli {
             case "run" -> run(args);
             case "news" -> news(args);
             case "speed" -> speed(args);
+            case "halts" -> halts(args);
             case "preview" -> preview(args);
             case "logout" -> {
                 to.auth().logout();
@@ -210,6 +214,21 @@ public final class MeasureCli {
     private void speed(String[] args) throws Exception {
         check(args.length == 1 || args.length == 3 && args[1].equals("--minutes") && args[2].matches("[0-9]{1,3}"));
         new NewsCheck(to).speed(Duration.ofMinutes(args.length == 1 ? 5 : Integer.parseInt(args[2])));
+    }
+
+    private void halts(String[] args) throws Exception {
+        int minutes = 10;
+        String feed = "iex";
+        for (int i = 1; i < args.length; i += 2) {
+            String value = i + 1 < args.length ? args[i + 1] : "";
+            check(args[i].equals("--minutes") && value.matches("[1-9][0-9]{0,2}") || args[i].equals("--alpaca") && value.matches("iex|sip"));
+            if (args[i].equals("--minutes")) {
+                minutes = Integer.parseInt(value);
+            } else {
+                feed = value;
+            }
+        }
+        new HaltCheck(to).listen(feed, Duration.ofMinutes(minutes));
     }
 
     private static void check(boolean options) {

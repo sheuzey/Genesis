@@ -1,11 +1,14 @@
 package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.HaltTracker;
+import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Set;
 
 /** Turns Alpaca's stock messages into feed events. */
 final class AlpacaMessages {
@@ -19,13 +22,72 @@ final class AlpacaMessages {
         String exchange = m.path("x").asString("");
         return switch (type) {
             case "t" -> new FeedEvent.Trade(symbol, m.path("i").asLong(), exchange, number(m, "p"), number(m, "s"),
-                    Instant.parse(m.path("t").asString()), at);
+                    time(m), at);
             case "q" -> new FeedEvent.Quote(symbol, quoted(m, "bp"), quoted(m, "ap"));
             case "c" -> new FeedEvent.Correction(symbol, exchange, m.path("oi").asLong(), m.path("ci").asLong(),
                     number(m, "cp"), number(m, "cs"));
             case "x" -> new FeedEvent.Cancel(symbol, exchange, m.path("i").asLong());
             default -> null;
         };
+    }
+
+    /** Conditions of trades that are reported late or out of order. They can come during a halt. */
+    private static final Set<String> LATE = Set.of("4", "G", "L", "P", "U", "Z");
+
+    /** Whether the trade just happened, so that the stock does trade. */
+    static boolean isNew(JsonNode trade) {
+        return trade.path("c").valueStream().noneMatch(c -> LATE.contains(c.asString("")));
+    }
+
+    /** The reasons that mean a volatility pause, on both tapes. */
+    private static final Set<String> VOLATILITY = Set.of("M", "LUDP", "LUDS", "T5", "T7");
+
+    /**
+     * The messages that are about halts. An "imbalance" is not one: Alpaca only gives a price, without any shares, and its
+     * own example is from the second in which a pause began. That is when the exchanges publish the reference price of the
+     * reopening auction. VERIFY: that this price is always one of the two limits, with {@code ./measure halts}.
+     *
+     * @return whether anything changed
+     */
+    static boolean halt(HaltTracker tracker, String type, JsonNode m) {
+        return switch (type) {
+            case "l" -> tracker.limits(Px.of(number(m, "u")), Px.of(number(m, "d")));
+            case "i" -> tracker.reference(Px.of(number(m, "p")), time(m));
+            case "s" -> status(tracker, m.path("sc").asString(""), m.path("rc").asString("").strip(), m.path("rm").asString("").strip(), time(m));
+            default -> false;
+        };
+    }
+
+    /** The codes are those of the two tapes: numbers for NYSE and the smaller exchanges, letters for Nasdaq. The others are not about halts. */
+    private static boolean status(HaltTracker tracker, String code, String reason, String text, Instant at) {
+        boolean volatility = code.equals("P") || VOLATILITY.contains(reason);
+        return switch (code) {
+            case "2", "H", "P" -> tracker.halted(volatility ? "Volatility pause" : reason(reason, text), volatility, at);
+            case "Q" -> tracker.quoting(reason(reason, text), at);
+            case "3", "T" -> tracker.trading(at);
+            default -> false;
+        };
+    }
+
+    private static String reason(String code, String text) {
+        return switch (code) {
+            case "T1", "P" -> "News pending";
+            case "T2", "D" -> "News released";
+            case "T3" -> "News released, reopening is set";
+            case "T6" -> "Unusual market activity";
+            case "T12", "A" -> "The exchange asked the company for information";
+            case "H10" -> "Suspended by the SEC";
+            case "I" -> "Order imbalance";
+            case "IPO1", "IPOQ", "IPOE" -> "New listing, not trading yet";
+            case "MWC1", "1" -> "Market-wide halt, level 1";
+            case "MWC2", "2" -> "Market-wide halt, level 2";
+            case "MWC3", "3" -> "Market-wide halt, level 3";
+            default -> text;
+        };
+    }
+
+    private static Instant time(JsonNode m) {
+        return Instant.parse(m.path("t").asString());
     }
 
     private static BigDecimal number(JsonNode m, String field) {
