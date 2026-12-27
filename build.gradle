@@ -53,6 +53,9 @@ test {
     useJUnitPlatform()
     // JavaFX and the memory reading call macOS directly, as in the app.
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // Tests of a view run without a screen, so no window opens.
+    systemProperty 'glass.platform', 'headless'
+    systemProperty 'prism.order', 'sw'
     // The tests mostly wait for fake servers, so several classes can run at once.
     maxParallelForks = Math.clamp(Runtime.runtime.availableProcessors().intdiv(2), 1, 4)
 }

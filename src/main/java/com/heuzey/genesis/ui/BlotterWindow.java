@@ -6,6 +6,7 @@ import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.blotter.DayResult;
 import com.heuzey.genesis.blotter.Group;
 import com.heuzey.genesis.feed.AccountDay;
+import com.heuzey.genesis.orders.OrderManager.Notice;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
@@ -14,6 +15,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -31,11 +33,12 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/** The orders and trades of the day in one account, and under them what each stock made. It only shows, and never trades. */
+/** The orders and trades of the day in one account, and under them what each stock made. It can cancel orders, and never sends any. */
 final class BlotterWindow {
 
     private static final long REFRESH_EVERY = 250_000_000L;
     private static final int SETTLING = 30;
+    private static final long NEWS_STAYS = 10_000_000_000L;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US);
 
     private final Stage stage = new Stage();
@@ -43,7 +46,8 @@ final class BlotterWindow {
     private final List<ToggleButton> choices = new ArrayList<>();
     private final Label account = Look.badge();
     private final Label date = new Label();
-    private final Label trouble = new Label();
+    private final Label message = new Label();
+    private final Tooltip whole = new Tooltip();
     private final Label missing = new Label();
     private final TableCanvas orders;
     private final TableCanvas results;
@@ -60,6 +64,9 @@ final class BlotterWindow {
     private long nextRefresh;
     /** Whose orders the table has now, or null if it must be filled again. */
     private AccountDay listed;
+    /** The latest about a cancel, and when it came. */
+    private Notice news;
+    private long newsAt;
 
     /**
      * @param place   where it was last time
@@ -76,19 +83,20 @@ final class BlotterWindow {
             }
             listed = null;
             refresh();
-        });
+        }, id -> blotter.cancel(id));
         byBroker = services.books().stream().anyMatch(Book::real);
         results = new TableCanvas(byBroker ? Stream.concat(BlotterTables.RESULTS.stream(), Stream.of(BlotterTables.BY_BROKER)).toList()
                 : BlotterTables.RESULTS, heading -> {
+        }, id -> {
         });
         orders.columns().use(place.orders());
         results.columns().use(place.results());
 
-        trouble.setStyle(Look.textFill(Look.AMBER));
+        message.setTooltip(whole);
         missing.setStyle(Look.textFill(Look.AMBER));
         date.getStyleClass().add(Styles.TEXT_MUTED);
         date.setMinWidth(Region.USE_PREF_SIZE);
-        tables = new SplitPane(part(new HBox(12, title("Orders and trades"), chooser(), account, trouble, gap(), date), orders),
+        tables = new SplitPane(part(new HBox(12, title("Orders and trades"), chooser(), account, message, gap(), date), orders),
                 part(new HBox(12, title("P/L today"), muted("Before fees"), missing), results));
         tables.setOrientation(Orientation.VERTICAL);
         // The theme gives its background to the root, but not to a split pane.
@@ -159,9 +167,12 @@ final class BlotterWindow {
             if (blotter != null) {
                 blotter.close();
             }
-            blotter = next == null ? null : new Blotter(next.account(), services.depth(), services.history());
+            blotter = next == null ? null : new Blotter(next, services.depth(), services.history());
             book = next;
             listed = null;
+            news = null;
+            // A click that was meant for the other account must not find anything here.
+            orders.show(List.of(), null, "");
         }
         for (int i = 0; i < choices.size(); i++) {
             choices.get(i).setSelected(services.books().get(i) == book);
@@ -224,7 +235,7 @@ final class BlotterWindow {
     private void refresh() {
         AccountDay day = blotter.day();
         String unknown = blotter.unknown();
-        trouble.setText(day == null || unknown == null ? "" : "Not up to date: " + unknown);
+        tell(day == null || unknown == null ? "" : "Not up to date: " + unknown);
         date.setText(day == null ? "" : DATE.format(day.date()));
         if (day == null) {
             orders.show(List.of(), null, unknown);
@@ -236,10 +247,23 @@ final class BlotterWindow {
         List<DayResult> made = blotter.results();
         if (day != listed) {
             listed = day;
-            orders.show(BlotterTables.orders(day, closed), null, "");
+            orders.show(BlotterTables.orders(day, closed, blotter.canCancel()), null, "");
         }
         results.show(BlotterTables.results(made, byBroker), BlotterTables.total(made, byBroker), "No trades today");
         missing.setText(BlotterTables.missing(made));
+    }
+
+    /** Says how a cancel went for a while, and otherwise if something is wrong. */
+    private void tell(String trouble) {
+        Notice latest = blotter.notice();
+        if (latest != news) {
+            news = latest;
+            newsAt = System.nanoTime();
+        }
+        boolean isNews = !news.text().isEmpty() && System.nanoTime() - newsAt < NEWS_STAYS;
+        message.setText(isNews ? news.text() : trouble);
+        message.setStyle(Look.textFill(isNews ? Look.color(news.tone()) : Look.AMBER));
+        whole.setText(message.getText());
     }
 
     /** Where it is, or was before it was closed, minimized or full screen. */

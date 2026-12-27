@@ -33,7 +33,7 @@ final class BlotterTables {
 
     static final List<Column> ORDERS = List.of(new Column("TIME (ET)", false, 100, 92), new Column("SYMBOL", false, 80, 68),
             new Column("SIDE", false, 80, 70), new Column("FILLED", true, 130, 96), new Column("TYPE", false, 100, 70),
-            new Column("PRICE", true, 100, 84), new Column("AVG FILL", true, 100, 84), new Column("STATUS", false, 180, 100));
+            new Column("PRICE", true, 100, 84), new Column("AVG FILL", true, 100, 84), new Column("STATUS", false, 220, 190));
     static final List<Column> RESULTS = List.of(new Column("SYMBOL", false, 100, 76), new Column("TRADES", true, 80, 72),
             new Column("BOUGHT", true, 90, 76), new Column("SOLD", true, 90, 76), new Column("POSITION", true, 95, 84),
             new Column("REALIZED", true, 120, 104), new Column("OPEN", true, 120, 104), new Column("DAY P/L", true, 130, 104));
@@ -47,30 +47,33 @@ final class BlotterTables {
     private BlotterTables() {
     }
 
-    /** @param closed the groups of which only the heading shows */
-    static List<Row> orders(AccountDay day, Set<Group> closed) {
+    /**
+     * @param closed    the groups of which only the heading shows
+     * @param canCancel whether active orders get a Cancel button
+     */
+    static List<Row> orders(AccountDay day, Set<Group> closed, boolean canCancel) {
         Map<Group, List<Entry>> groups = day.orders().stream().sorted(NEWEST_FIRST).collect(Collectors.groupingBy(Group::of));
         List<Row> rows = new ArrayList<>();
         for (Group g : Group.values()) {
             List<Entry> all = groups.getOrDefault(g, List.of());
             rows.add(new Heading(g, g.title() + "   " + all.size(), !closed.contains(g)));
             if (!closed.contains(g)) {
-                all.forEach(e -> rows.add(order(e, day.date())));
+                all.forEach(e -> rows.add(order(e, day.date(), canCancel && g == Group.ACTIVE)));
             }
         }
         return rows;
     }
 
-    private static Row order(Entry e, LocalDate today) {
+    private static Row order(Entry e, LocalDate today, boolean canCancel) {
         Instant at = e.latest();
         String time = at == null ? "–" : AccountDay.isOn(at, today) ? TIME.format(at) : DAY.format(at);
         Instruction side = Instruction.parse(e.instruction());
         BigDecimal average = e.average();
         return new Cells(List.of(Cell.of(time), Cell.of(e.symbol()),
-                new Cell(side == null ? e.instruction() : side.label(), RowCanvas.BRIGHT, e.isBuy() ? RowCanvas.BUY : RowCanvas.SELL),
+                new Cell(side == null ? e.instruction() : side.label(), e.isBuy() ? TableCanvas.GREEN : TableCanvas.RED),
                 Cell.of(Look.shares(e.filled()) + " / " + Look.shares(e.ordered())), Cell.of(e.type() + (e.extended() ? " EXT" : "")),
                 e.price() == 0 ? Cell.muted("–") : Cell.of(Px.format(e.price())), average == null ? Cell.muted("–") : Cell.of(price(average)),
-                Cell.muted(status(e))));
+                Cell.muted(status(e))), canCancel ? e.id() : null);
     }
 
     private static String status(Entry e) {

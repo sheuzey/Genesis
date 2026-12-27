@@ -18,7 +18,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** A table for the blotter: rows that can be in groups, which open and close with a click, and a last row that is always there. */
+/**
+ * A table for the blotter: rows that can be in groups, which open and close with a click, and a last row that is always
+ * there. A row can have a Cancel button at its end.
+ */
 final class TableCanvas extends ColumnCanvas {
 
     /**
@@ -28,40 +31,55 @@ final class TableCanvas extends ColumnCanvas {
     record Column(String title, boolean isNumber, double usual, double least) {
     }
 
-    /** @param behind a color for the whole cell, or null */
-    record Cell(String text, Color color, Color behind) {
+    record Cell(String text, Color color) {
         static Cell of(String text) {
-            return new Cell(text, TEXT, null);
+            return new Cell(text, TEXT);
         }
 
         static Cell muted(String text) {
-            return new Cell(text, MUTED, null);
+            return new Cell(text, MUTED);
         }
 
-        /** Green for a gain, red for a loss, as on the ladder. */
+        /** Green for a gain, red for a loss. */
         static Cell money(BigDecimal n) {
-            int side = n == null ? 0 : n.setScale(2, RoundingMode.HALF_UP).signum();
-            return n == null ? muted("–") : side == 0 ? of(Look.money(n)) : new Cell(Look.money(n), BRIGHT, side > 0 ? BUY : SELL);
+            if (n == null) {
+                return muted("–");
+            }
+            int side = n.setScale(2, RoundingMode.HALF_UP).signum();
+            return side == 0 ? of(Look.money(n)) : new Cell(Look.money(n), side > 0 ? GREEN : RED);
         }
     }
 
     sealed interface Row {
     }
 
-    record Cells(List<Cell> cells) implements Row {
+    /** @param cancels what the Cancel button at the end of the row is for, or null if it has none */
+    record Cells(List<Cell> cells, String cancels) implements Row {
+        Cells(List<Cell> cells) {
+            this(cells, null);
+        }
     }
 
     /** @param key tells which one was clicked */
     record Heading(Object key, String text, boolean open) implements Row {
     }
 
+    static final Color GREEN = Color.web(Look.GOOD);
+    static final Color RED = Color.web(Look.BAD);
     private static final Color HEADING = Color.web(Look.PANEL);
     /** The width of one, for numbers and other text. */
     private static final double LETTER = width();
+    /** The Cancel button, and what is right of it, where the scroll bar can be. */
+    private static final double BUTTON = 54;
+    private static final double AFTER = 9;
+    private static final Color POINTED_AT = Color.web(Look.LIVE);
+    /** Rows move by themselves. A click this soon after was still meant for what was there before. */
+    private static final long REACTION = 500_000_000L;
     private static final Font BOLD = Font.font("Menlo", FontWeight.BOLD, 13);
 
     private final List<Column> titles;
     private final Consumer<Object> onHeading;
+    private final Consumer<String> onCancel;
     private final Tooltip whole = new Tooltip();
     private List<Row> rows = List.of();
     /** Null for none. */
@@ -69,28 +87,59 @@ final class TableCanvas extends ColumnCanvas {
     private String message = "";
     private int first;
     private double wheel;
+    private double mouseX = -1;
+    private double mouseY = -1;
+    /** What the button is for on which the mouse went down, or null. */
+    private String pressed;
+    private int pressedSlot;
+    /** What was on screen until the rows moved. */
+    private List<Row> earlier = List.of();
+    private int earlierFirst;
+    private long movedAt;
 
-    /** @param onHeading gets the key of a heading that was clicked */
-    TableCanvas(List<Column> titles, Consumer<Object> onHeading) {
+    /**
+     * @param onHeading gets the key of a heading that was clicked
+     * @param onCancel  gets what a Cancel button that was clicked is for
+     */
+    TableCanvas(List<Column> titles, Consumer<Object> onHeading, Consumer<String> onCancel) {
         super(titles.stream().mapToDouble(Column::usual).toArray(), titles.stream().mapToDouble(Column::least).toArray());
         this.titles = titles;
         this.onHeading = onHeading;
+        this.onCancel = onCancel;
+        movedByUser();
         setOnScroll(e -> {
             wheel -= e.getDeltaY() / ROW;
             int by = (int) wheel;
             wheel -= by;
             scroll(first + by);
+            movedByUser();
         });
         setOnMouseClicked(e -> {
             if (e.getButton() == MouseButton.PRIMARY && rowAt(e) instanceof Heading h) {
                 onHeading.accept(h.key);
+                movedByUser();
             }
         });
+        addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
+            boolean justMoved = System.nanoTime() - movedAt < REACTION;
+            pressed = e.getButton() != MouseButton.PRIMARY ? null
+                    : cancels(justMoved ? earlier : rows, justMoved ? earlierFirst : first, e.getX(), e.getY());
+            pressedSlot = slot(e.getY());
+        });
+        addEventHandler(MouseEvent.MOUSE_RELEASED, e -> {
+            if (pressed != null && isOnButton(e.getX()) && slot(e.getY()) == pressedSlot) {
+                onCancel.accept(pressed);
+            }
+            pressed = null;
+        });
+        addEventHandler(MouseEvent.MOUSE_EXITED, e -> point(-1, -1));
         addEventHandler(MouseEvent.MOUSE_MOVED, e -> {
-            if (rowAt(e) instanceof Heading) {
+            point(e.getX(), e.getY());
+            boolean isOnButton = pointed() != null;
+            if (isOnButton || rowAt(e) instanceof Heading) {
                 setCursor(Cursor.HAND);
             }
-            String cut = cut(e);
+            String cut = isOnButton ? "" : cut(e);
             whole.setText(cut);
             if (cut.isEmpty()) {
                 Tooltip.uninstall(this, whole);
@@ -106,9 +155,15 @@ final class TableCanvas extends ColumnCanvas {
      */
     void show(List<Row> newRows, Cells newLast, String text) {
         if (!newRows.equals(rows) || !Objects.equals(newLast, last) || !text.equals(message)) {
+            if (!newRows.equals(rows)) {
+                earlier = rows;
+                earlierFirst = first;
+                movedAt = System.nanoTime();
+            }
             rows = newRows;
             last = newLast;
             message = text;
+            scroll(first);
             redraw();
         }
     }
@@ -140,9 +195,51 @@ final class TableCanvas extends ColumnCanvas {
         }
     }
 
+    /** Whoever moves the rows knows what is where now. */
+    private void movedByUser() {
+        movedAt = System.nanoTime() - REACTION;
+    }
+
+    private static int slot(double y) {
+        return (int) Math.floor((y - HEADER) / ROW);
+    }
+
     private Row rowAt(MouseEvent e) {
-        int i = (int) Math.floor((e.getY() - HEADER) / ROW);
-        return i < 0 || i >= room() || first + i >= rows.size() ? null : rows.get(first + i);
+        return row(rows, first, e.getY());
+    }
+
+    /** @param top the first that is on screen */
+    private Row row(List<Row> all, int top, double y) {
+        int i = slot(y);
+        return i < 0 || i >= room() || top + i >= all.size() ? null : all.get(top + i);
+    }
+
+    /** The left edge of the Cancel buttons. */
+    private double button() {
+        return getWidth() - AFTER - BUTTON;
+    }
+
+    private boolean isOnButton(double x) {
+        return x >= button() && x < button() + BUTTON;
+    }
+
+    /** What the button at this place is for, or null if there is none. */
+    private String cancels(List<Row> all, int top, double x, double y) {
+        return isOnButton(x) && row(all, top, y) instanceof Cells c ? c.cancels : null;
+    }
+
+    /** What the button under the mouse is for, or null. */
+    private String pointed() {
+        return cancels(rows, first, mouseX, mouseY);
+    }
+
+    private void point(double x, double y) {
+        String before = pointed();
+        mouseX = x;
+        mouseY = y;
+        if (!Objects.equals(before, pointed())) {
+            redraw();
+        }
     }
 
     /** The whole text under the mouse if it does not fit, or empty. */
@@ -151,7 +248,7 @@ final class TableCanvas extends ColumnCanvas {
             for (int c = 0; c < titles.size(); c++) {
                 if (e.getX() >= columns().left(c) && e.getX() < columns().right(c)) {
                     String text = row.cells.get(c).text;
-                    return fit(text, c).equals(text) ? "" : text;
+                    return fit(row, c).equals(text) ? "" : text;
                 }
             }
         }
@@ -159,12 +256,14 @@ final class TableCanvas extends ColumnCanvas {
     }
 
     /** All letters of this font are equally wide. */
-    private String fit(String text, int column) {
+    private String fit(Cells row, int column) {
+        String text = row.cells.get(column).text;
         if (titles.get(column).isNumber) {
             // A number without its end would be wrong, so it gets narrower instead.
             return text;
         }
-        int most = (int) ((columns().right(column) - columns().left(column) - 2 * PAD + 1) / LETTER);
+        double end = row.cancels != null && column == titles.size() - 1 ? button() - AFTER : columns().right(column) - PAD;
+        int most = (int) ((end - columns().left(column) - PAD + 1) / LETTER);
         return text.length() <= most ? text : text.substring(0, Math.max(0, most - 1)).stripTrailing() + "…";
     }
 
@@ -217,16 +316,19 @@ final class TableCanvas extends ColumnCanvas {
     }
 
     private void cells(Cells row, double y, Font font) {
-        GraphicsContext g = graphics();
         for (int c = 0; c < titles.size(); c++) {
-            Cell cell = row.cells.get(c);
-            if (cell.behind != null) {
-                // One pixel short, so neighboring rows of the same color stay separate.
-                g.setFill(cell.behind);
-                g.fillRect(columns().left(c), y, columns().right(c) - columns().left(c), ROW - 1);
-            }
-            column(font, cell.color, align(c), fit(cell.text, c), c, y + ROW / 2);
+            column(font, row.cells.get(c).color, align(c), fit(row, c), c, y + ROW / 2);
         }
+        if (row.cancels != null) {
+            button(row.cancels.equals(pointed()), y);
+        }
+    }
+
+    private void button(boolean isPointedAt, double y) {
+        GraphicsContext g = graphics();
+        g.setFill(isPointedAt ? POINTED_AT : SELL);
+        g.fillRoundRect(button(), y + 2, BUTTON, ROW - 4, 6, 6);
+        text(g, LABELS, BRIGHT, TextAlignment.CENTER, "Cancel", button() + BUTTON / 2, y + ROW / 2, BUTTON);
     }
 
     private TextAlignment align(int column) {

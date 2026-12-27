@@ -11,6 +11,9 @@ import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.orders.OrderManager;
+import com.heuzey.genesis.orders.OrderManager.Notice;
+import com.heuzey.genesis.orders.OrderManager.Tone;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -29,12 +32,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
- * One account's orders and results of the day. It keeps nothing between launches: the broker has all of it. The feed calls
- * in on its own threads, and everything else is for the UI thread.
+ * One account's orders and results of the day. It keeps nothing between launches: the broker has all of it. It can cancel
+ * orders but never sends any. The feed calls in on its own threads, and everything else is for the UI thread.
  */
 public final class Blotter implements AccountFeed.DayListener, AutoCloseable {
 
-    private final AccountFeed account;
+    private static final Notice NOTHING = new Notice("", Tone.INFO);
+
+    private final Book book;
     private final DepthFeed depth;
     private final PriceHistory history;
     private final Openings openings = new Openings();
@@ -47,13 +52,15 @@ public final class Blotter implements AccountFeed.DayListener, AutoCloseable {
             Thread.ofPlatform().daemon().name("blotter-prices").factory());
     private AccountDay day;
     private String unknown = "Loading";
+    /** Null until something is cancelled. */
+    private OrderManager orders;
 
     /** @param history for the shares held from the day before, or null if there is none */
-    public Blotter(AccountFeed account, DepthFeed depth, PriceHistory history) {
-        this.account = account;
+    public Blotter(Book book, DepthFeed depth, PriceHistory history) {
+        this.book = book;
         this.depth = depth;
         this.history = history;
-        account.followDay(this);
+        book.account().followDay(this);
     }
 
     @Override
@@ -79,6 +86,23 @@ public final class Blotter implements AccountFeed.DayListener, AutoCloseable {
     /** Why {@link #day} may be old, or null if it is not. */
     public synchronized String unknown() {
         return unknown;
+    }
+
+    public boolean canCancel() {
+        return book.desk() != null;
+    }
+
+    /** Asks the broker to cancel an order of {@link #day}. Returns at once, and {@link #notice} tells how it went. */
+    public void cancel(String id) {
+        if (orders == null) {
+            orders = book.desk().get().manager();
+        }
+        orders.cancel(id);
+    }
+
+    /** The latest about a cancel. Empty before there was one. */
+    public Notice notice() {
+        return orders == null ? NOTHING : orders.notice();
     }
 
     /** One for each stock traded today, by symbol. Works them out with the prices of this moment. */
@@ -165,7 +189,10 @@ public final class Blotter implements AccountFeed.DayListener, AutoCloseable {
 
     @Override
     public void close() {
-        account.unfollowDay(this);
+        book.account().unfollowDay(this);
+        if (orders != null) {
+            orders.close();
+        }
         follow(Set.of());
         loader.shutdownNow();
     }

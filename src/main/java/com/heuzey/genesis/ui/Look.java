@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
+import com.heuzey.genesis.orders.OrderManager.Tone;
 import javafx.geometry.Insets;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
@@ -46,6 +47,14 @@ final class Look {
     static final String NO_SYMBOL = "Type a symbol, then press Return or Tab";
 
     private Look() {
+    }
+
+    static String color(Tone tone) {
+        return switch (tone) {
+            case INFO -> TEXT;
+            case GOOD -> GOOD;
+            case BAD -> BAD;
+        };
     }
 
     static String textFill(String color) {

@@ -169,6 +169,19 @@ public final class OrderDesk implements AutoCloseable {
         asker.cancelNow(id);
     }
 
+    /** Cancels an order that the account lists. If it is just being moved, that means the one it turns into. */
+    void cancelListed(String id, OrderManager asker) {
+        synchronized (arrivals) {
+            for (Map.Entry<String, Pending> p : pending.entrySet()) {
+                if (id.equals(p.getValue().replaces())) {
+                    cancelOnArrival(p.getKey(), asker);
+                    return;
+                }
+            }
+        }
+        asker.cancelNow(id);
+    }
+
     void cancelled(String id) {
         cancelled.put(id, System.nanoTime());
     }

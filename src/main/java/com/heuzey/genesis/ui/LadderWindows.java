@@ -31,7 +31,7 @@ public final class LadderWindows {
      * @param news         the news of each stock
      * @param drawings     what the user drew on the charts
      * @param orders       simulated orders, or none for view-only use
-     * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked
+     * @param connect      gives the desk for real orders, or null where that is not possible. Asked for only after Go live was clicked, or a real order was cancelled in the blotter
      * @param books        the accounts that the blotter can show, with simulated orders first
      * @param connections  keys and logins, or null on the simulated market
      * @param onLoad       runs whenever a window loads a symbol

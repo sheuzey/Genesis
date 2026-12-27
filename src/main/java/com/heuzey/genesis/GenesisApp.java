@@ -199,12 +199,12 @@ public class GenesisApp extends Application {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
                     OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
-            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account)), connections,
+            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account, null)), connections,
                     hours::refresh, launch.browser, launch.debug),
                     List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
         List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, releases, filings, account, hours));
-        // Every window trades the same account, so they share one desk. The first to go live makes it.
+        // Every window trades the same account, so they share one desk. The first to go live makes it, or a cancel in the blotter.
         Supplier<OrderDesk> live = new Supplier<>() {
             private OrderDesk desk;
 
@@ -239,8 +239,8 @@ public class GenesisApp extends Application {
         desk.onFill(CHIME::play);
         DepthFeed watched = broker.watching(depth);
         closing.addAll(0, List.of(trades, watched, desk, broker));
-        Book pretend = new Book("Simulated", false, broker);
-        List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account));
+        Book pretend = new Book("Simulated", false, broker, () -> desk);
+        List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));
         return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, onLoad,
                 launch.browser, launch.debug), closing);
     }

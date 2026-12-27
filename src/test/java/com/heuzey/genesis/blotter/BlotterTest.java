@@ -44,7 +44,7 @@ class BlotterTest {
 
     @BeforeEach
     void start() {
-        blotter = new Blotter(some(AccountFeed.class, (name, args) -> null), some(DepthFeed.class, (name, args) -> {
+        blotter = new Blotter(new Book("Test", false, some(AccountFeed.class, (name, args) -> null), null), some(DepthFeed.class, (name, args) -> {
             if (name.equals("subscribe")) {
                 quotes.put((String) args[0], (DepthListener) args[1]);
             } else if (name.equals("unsubscribe")) {

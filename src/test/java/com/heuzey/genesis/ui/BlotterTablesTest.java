@@ -57,9 +57,26 @@ class BlotterTablesTest {
                 "12:05:09|CCC|BUY|40 / 100|LMT|1.00|1.00|Rest cancelled",
                 "11:05:09|BBB|SHORT|100 / 100|MKT|–|20.00|Filled",
                 "- Cancelled and rejected   1",
-                "08:05:09|DDD|BUY|0 / 100|LMT|1.00|–|Rejected: Too little cash"), BlotterTables.orders(day, Set.of()).stream().map(BlotterTablesTest::line).toList());
+                "08:05:09|DDD|BUY|0 / 100|LMT|1.00|–|Rejected: Too little cash"), BlotterTables.orders(day, Set.of(), true).stream().map(BlotterTablesTest::line).toList());
         assertEquals(List.of("+ Active orders   2", "+ Filled orders (trades)   2", "+ Cancelled and rejected   1"),
-                BlotterTables.orders(day, Set.of(Group.values())).stream().map(BlotterTablesTest::line).toList());
+                BlotterTables.orders(day, Set.of(Group.values()), true).stream().map(BlotterTablesTest::line).toList());
+    }
+
+    @Test
+    void onlyActiveOrdersCanBeCancelled() {
+        AccountDay day = AccountDay.of(DAY, List.of(
+                new Entry("1", "AAA", "BUY", "LMT", 10_000, false, n("100"), n("40"), List.of(new Execution(n("40"), n("1"), at(23, 9))), Status.WORKING, at(23, 8), null, ""),
+                new Entry("2", "AAA", "SELL", "LMT", 10_000, false, n("100"), n("0"), List.of(), Status.UNKNOWN, at(23, 7), null, ""),
+                new Entry("3", "AAA", "BUY", "LMT", 10_000, false, n("100"), n("100"), List.of(new Execution(n("100"), n("1"), at(23, 9))), Status.FILLED, at(23, 8), at(23, 9), ""),
+                new Entry("4", "AAA", "BUY", "LMT", 10_000, false, n("100"), n("0"), List.of(), Status.CANCELLED, at(23, 8), at(23, 9), "")), Map.of(), 0);
+        assertEquals(List.of("1", "2"), cancels(day, true));
+        assertEquals(List.of(), cancels(day, false));
+        Cells bought = (Cells) BlotterTables.orders(day, Set.of(), true).get(1);
+        assertEquals(new Cell("BUY", TableCanvas.GREEN), bought.cells().get(2));
+    }
+
+    private static List<String> cancels(AccountDay day, boolean canCancel) {
+        return BlotterTables.orders(day, Set.of(), canCancel).stream().filter(r -> r instanceof Cells c && c.cancels() != null).map(r -> ((Cells) r).cancels()).toList();
     }
 
     @Test
@@ -73,9 +90,20 @@ class BlotterTablesTest {
         assertEquals("Total|2||||+1,250.50|0.00|+1,250.50|+1,250.50", line(BlotterTables.total(made.subList(0, 1), true)));
         assertEquals("The total is without CCC: a price is missing", BlotterTables.missing(made));
         assertEquals("", BlotterTables.missing(made.subList(0, 2)));
-        assertEquals(RowCanvas.BUY, ((Cells) BlotterTables.results(made, false).getFirst()).cells().get(7).behind());
-        assertEquals(RowCanvas.SELL, ((Cells) BlotterTables.results(made, false).get(1)).cells().get(7).behind());
+        assertEquals(TableCanvas.GREEN, ((Cells) BlotterTables.results(made, false).getFirst()).cells().get(7).color());
+        assertEquals(TableCanvas.RED, ((Cells) BlotterTables.results(made, false).get(1)).cells().get(7).color());
         assertEquals(8, ((Cells) BlotterTables.results(made, false).getFirst()).cells().size());
         assertNull(BlotterTables.total(List.of(), true));
+    }
+
+    @Test
+    void theTotalIsGreenOrRed() {
+        List<DayResult> made = List.of(new DayResult("AAA", 2, n("100"), n("100"), n("0"), n("50"), n("-20.5"), null),
+                new DayResult("BBB", 2, n("100"), n("100"), n("0"), n("-80"), n("20.5"), null));
+        List<Cell> up = BlotterTables.total(made.subList(0, 1), false).cells();
+        assertEquals(List.of(new Cell("+50.00", TableCanvas.GREEN), new Cell("-20.50", TableCanvas.RED),
+                new Cell("+29.50", TableCanvas.GREEN)), up.subList(5, 8));
+        List<Cell> both = BlotterTables.total(made, false).cells();
+        assertEquals(List.of(new Cell("-30.00", TableCanvas.RED), Cell.of("0.00"), new Cell("-30.00", TableCanvas.RED)), both.subList(5, 8));
     }
 }
