@@ -84,7 +84,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one. The blotter also returns if it was open.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
-- The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor.
+- The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor. Click it to [choose how much memory](#memory-and-other-java-options) Genesis may take.
 
 ## Try it
 
@@ -102,17 +102,33 @@ Type a symbol and press Return or Tab. Emptying the box clears the ladder and ta
 ### Install it as a Mac app
 
 ```bash
-./gradlew installApp
+./gradlew dmg
 ```
 
-This puts `Genesis.app` in the Applications folder. Open it from there, Spotlight or the Dock, like any other app. It has its own Java inside, and it uses the same keys, login and saved windows as `./gradlew run`.
+This builds `build/packages/Genesis-1.0.0.dmg`. Open it and drag Genesis to Applications. Then start it from there, Spotlight or the Dock, like any other app. It has its own Java inside, and it uses the same keys, login and saved windows as `./gradlew run`.
 
-- After changing the code, quit Genesis and run the command again to update the app.
-- It opens on the live feed. To pass an option, use the Terminal: `open -a Genesis --args --feed=replay`
+- To update the app, get the newest code, quit Genesis, do the same again and replace the old one. Your settings, drawings and keys are not in the app, so they stay.
+- `./gradlew installApp` does it in one step, without a DMG: it builds the app and puts it in Applications.
+- It opens on the live feed. To pass one of the options below, use the Terminal: `open -a Genesis --args --feed=replay`
 - `./gradlew installApp -Pto="$HOME/Applications"` picks another folder.
 - The app is not signed with an Apple developer certificate. That is fine on the Mac that built it, but another Mac would block it at first.
+- On GitHub, the `Package` workflow builds the DMG on a Mac there, installs it and checks that it runs. Start it by hand under **Actions**.
 
-In IntelliJ, pick a run configuration:
+### Memory and other Java options
+
+Click the chip icon at the top right, or press Cmd+comma.
+
+| Setting | Default | |
+|---|---|---|
+| Minimum | 32 MB | What Java takes at the start and keeps (`-Xms`) |
+| Target | 256 MB | Genesis cleans up to stay below it (`SoftMaxHeapSize`). Too little costs processor time. |
+| Maximum | 2 GB | Java never goes past it (`-Xmx`) |
+
+Other options go in the box below, with spaces between them. Everything counts from the next launch on, in the installed app and with `./gradlew run`. Genesis only saves options that Java starts with, so a typing error cannot keep it from opening. They are in `~/Library/Application Support/Genesis/java.options`. If Genesis ever does not open because of them, delete that file and `Genesis.cfg` beside it.
+
+### Run it from IntelliJ
+
+Pick a run configuration:
 
 | Run configuration | What it does |
 |---|---|
@@ -124,6 +140,7 @@ In IntelliJ, pick a run configuration:
 | `Check 3: news` | Asks for a symbol and lists the news that each source has for it. Quit Genesis first. |
 | `Check 4: news speed` | Listens for 5 minutes to all new press releases from MarketNewsAPI and all new articles from Alpaca, and shows how long after publication they arrive and who is first. Quit Genesis first. |
 | `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
+| `Package (DMG)` | Builds the DMG, in `build/packages` |
 
 ### Options
 
@@ -204,7 +221,7 @@ Click **Go live** at the top right. There is no further question: that window tu
 ```bash
 ./gradlew build    # compile, test and package
 ./gradlew test     # tests only; they never contact a real service
-./gradlew jlink    # standalone app: build/image/bin/Genesis
+./gradlew dmg      # the Mac app and its DMG, in build/packages
 ```
 
 Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collector, so memory cleanup never holds up the ladder; the settings are in `build.gradle`. The code is in `src/main/java/com/heuzey/genesis`:

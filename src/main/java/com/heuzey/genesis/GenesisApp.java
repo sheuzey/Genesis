@@ -18,6 +18,7 @@ import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.ReplayFeed;
 import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.launch.JavaSettings;
 import com.heuzey.genesis.marketnews.MarketNews;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.marketnews.MarketNewsStream;
@@ -49,6 +50,7 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.stage.Stage;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
@@ -88,7 +90,7 @@ public class GenesisApp extends Application {
      * @param time    when the replay begins, in New York
      * @param browser opens a web page
      */
-    private record Launch(String feed, boolean viewOnly, LocalTime time, boolean debug, Drawings drawings, Consumer<URI> browser) {
+    private record Launch(String feed, boolean viewOnly, LocalTime time, boolean debug, Drawings drawings, JavaSettings javaSettings, Consumer<URI> browser) {
     }
 
     private Setup setup;
@@ -101,9 +103,17 @@ public class GenesisApp extends Application {
         boolean madeUp = choice.equals("replay") || choice.equals("test");
         String set = madeUp ? choice : "real";
         Path folder = Path.of(System.getProperty("user.home"), "Library", "Application Support", "Genesis");
+        JavaSettings javaSettings = new JavaSettings(folder);
+        Thread.startVirtualThread(() -> {
+            try {
+                javaSettings.sync();
+            } catch (IOException e) {
+                // Then the next launch starts Java like this one.
+            }
+        });
         setup = connect(new Launch(choice, getParameters().getUnnamed().contains("--view-only"),
                 LocalTime.parse(getParameters().getNamed().getOrDefault("time", "10:00")), getParameters().getUnnamed().contains("--debug"),
-                new Drawings(folder.resolve("drawings.json"), set),
+                new Drawings(folder.resolve("drawings.json"), set), javaSettings,
                 // Unlike the open command, this keeps the address out of the list of running programs.
                 page -> Platform.runLater(() -> getHostServices().showDocument(page.toString()))));
         windows = new LadderWindows(setup.services, new SavedWindows(folder.resolve("windows.json"), set));
@@ -199,7 +209,7 @@ public class GenesisApp extends Application {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
                     OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
-            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account, null)), connections,
+            return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account, null)), connections, launch.javaSettings,
                     hours::refresh, launch.browser, launch.debug),
                     List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
@@ -241,7 +251,7 @@ public class GenesisApp extends Application {
         closing.addAll(0, List.of(trades, watched, desk, broker));
         Book pretend = new Book("Simulated", false, broker, () -> desk);
         List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));
-        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, onLoad,
+        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, launch.javaSettings, onLoad,
                 launch.browser, launch.debug), closing);
     }
 

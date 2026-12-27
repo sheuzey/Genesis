@@ -52,7 +52,7 @@ final class LadderWindow {
     private final ToggleButton news = new ToggleButton("News");
     /** All of these, and in front of them a view that fills the window. */
     private final StackPane content = new StackPane(all);
-    private final ResourceBadge resources = new ResourceBadge();
+    private final ResourceBadge resources;
     /** Null on the simulated market, which connects to nothing. */
     private final ConnectionsButton connections;
     /** The last place that was neither minimized nor full screen. */
@@ -87,12 +87,14 @@ final class LadderWindow {
         ladder.restore(place.settings().step(), place.settings().quantity());
         tape.restore(place.settings().minimumSize(), place.settings().columns());
         BorderPane root = new BorderPane(content);
+        resources = new ResourceBadge(() -> windows.openJavaSettings(stage));
         mode = services.connect() == null ? null : new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
         connections = services.connections() == null ? null : new ConnectionsButton(() -> windows.openConnections(stage));
         root.setTop(topBar(symbol, () -> windows.openBeside(this), () -> windows.openBlotter(stage)));
         Scene scene = new Scene(root);
         shortcut(scene, KeyCode.D, tape::toggleDebug);
         shortcut(scene, KeyCode.N, () -> windows.openBeside(this));
+        shortcut(scene, KeyCode.COMMA, () -> windows.openJavaSettings(stage));
         shortcut(scene, KeyCode.W, () -> Event.fireEvent(stage, new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST)));
         if (services.debug()) {
             tape.toggleDebug();

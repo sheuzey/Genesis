@@ -1,0 +1,52 @@
+#!/bin/bash
+# Installs Genesis from the DMG and checks that it runs without Java and with Java options of its own. For GitHub's
+# Macs only: it replaces the installed app and its settings, and hides every Java on the machine.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "This is only for GitHub's Macs."; exit 1; }
+
+app=/Applications/Genesis.app
+folder="$HOME/Library/Application Support/Genesis"
+hdiutil attach -nobrowse -mountpoint /tmp/genesis-dmg build/packages/Genesis-*.dmg
+[[ -L /tmp/genesis-dmg/Applications ]] || { echo "The DMG has no link to Applications."; exit 1; }
+rm -rf "$app"
+ditto /tmp/genesis-dmg/Genesis.app "$app"
+hdiutil detach /tmp/genesis-dmg
+codesign --verify --deep --strict "$app"
+
+./gradlew --stop
+java_home="$JAVA_HOME"
+unset JAVA_HOME
+# Java must be back at the end: the workflow's last step saves it for the next run.
+show_java() {
+    if [[ -e "$java_home.hidden" ]]; then mv "$java_home.hidden" "$java_home"; fi
+    if [[ -e /Library/Java.hidden ]]; then sudo mv /Library/Java.hidden /Library/Java; fi
+}
+trap show_java EXIT
+mv "$java_home" "$java_home.hidden"
+sudo mv /Library/Java /Library/Java.hidden
+if java -version; then
+    echo "There is still a Java on this machine."
+    exit 1
+fi
+
+# On the simulated market, so it needs no keys. It saves its windows once they are open.
+start() {
+    rm -f "$folder/windows.json"
+    open "$app" --args --feed=replay
+    for _ in {1..30}; do
+        [[ -f "$folder/windows.json" ]] && break
+        sleep 1
+    done
+    sleep 5
+    [[ -f "$folder/windows.json" ]] || { echo "Genesis did not open a window."; exit 1; }
+    pgrep -x Genesis || { echo "Genesis is not running any more."; exit 1; }
+}
+
+mkdir -p "$folder"
+echo "-Xmx3g" > "$folder/java.options"
+start
+/usr/bin/grep -q '^java-options=-Xmx3072m$' "$folder/Genesis.cfg" || { echo "The Java options did not reach the launcher."; exit 1; }
+pkill -x Genesis
+while pgrep -x Genesis; do sleep 1; done
+start
+echo "Genesis runs from Applications without Java, also with other Java options."

@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
@@ -21,7 +22,8 @@ final class ResourceBadge extends HBox {
     private final Label cpu = line();
     private final Label memory = line();
 
-    ResourceBadge() {
+    /** @param open opens the settings for it */
+    ResourceBadge(Runnable open) {
         super(6);
         SVGPath chip = new SVGPath();
         chip.setContent(CHIP);
@@ -36,7 +38,9 @@ final class ResourceBadge extends HBox {
         setAlignment(Pos.CENTER_RIGHT);
         setMinWidth(Region.USE_PREF_SIZE);
         Tooltip.install(this, new Tooltip("Processor and memory use of Genesis, all windows together.\n"
-                + "100% is one full processor core, as in Activity Monitor."));
+                + "100% is one full processor core, as in Activity Monitor.\nClick to choose how much memory it may take (Cmd+,)."));
+        setCursor(Cursor.HAND);
+        setOnMouseClicked(e -> open.run());
     }
 
     private static Label line() {

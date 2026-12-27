@@ -43,6 +43,14 @@ application {
     applicationDefaultJvmArgs = jvmFlags
 }
 
+// What was chosen in the app's Java settings. The last of two equal options counts.
+tasks.named('run') {
+    def chosen = file(System.getProperty('user.home') + '/Library/Application Support/Genesis/java.options')
+    if (chosen.exists()) {
+        jvmArgs = jvmFlags + chosen.readLines()*.trim().findAll { it.startsWith('-') }
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     // Every warning except those that say nothing here: nobody serializes the exceptions or uses the app as a library.
@@ -70,9 +78,19 @@ jlink {
     jpackage {
         appVersion = '1.0.0'
         icon = 'packaging/Genesis.icns'
-        imageOptions = ['--mac-package-identifier', 'com.heuzey.genesis', '--mac-app-category', 'finance']
+        // The file in packaging/app makes the app look for the user's own Java options, which JavaSettings writes.
+        imageOptions = ['--mac-package-identifier', 'com.heuzey.genesis', '--mac-app-category', 'finance', '--app-content', file('packaging/app').path]
         skipInstaller = true
     }
+}
+
+// The app in a disk image, to install by dragging it to the Applications folder.
+tasks.register('dmg', Exec) {
+    description = 'Builds Genesis.app and a DMG to install it from, in build/packages.'
+    group = 'distribution'
+    dependsOn 'jpackageImage'
+    commandLine 'packaging/dmg', layout.buildDirectory.file('jpackage/Genesis.app').get().asFile.path,
+            layout.buildDirectory.file("packages/Genesis-${jlink.jpackageData.get().appVersion}.dmg").get().asFile.path
 }
 
 // Puts the Mac app in the Applications folder, in place of an older one.
