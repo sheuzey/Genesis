@@ -61,7 +61,7 @@ public record Timeline(Timeframe timeframe, List<Bar> past, List<Bar> today) {
         return timeframe.within(at(i).time() + later * timeframe.seconds(), place - i - later);
     }
 
-    private int count() {
+    public int count() {
         return past.size() + today.size();
     }
 

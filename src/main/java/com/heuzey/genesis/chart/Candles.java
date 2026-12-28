@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -25,9 +26,9 @@ import static com.heuzey.genesis.feed.FeedInfo.MARKET;
 
 /**
  * The candles of one symbol, for all charts of a window. Days before today come from the price history, once per
- * timeframe, and older ones piece by piece while a chart asks for them. Today is kept as one-minute candles, whatever the
- * charts show: they too are read at first, and then the live quotes build the newest one until the feed sends that minute
- * in its final form.
+ * timeframe, and older ones piece by piece while a chart asks for them. The largest candles are put together from smaller
+ * ones. Today is kept as one-minute candles, whatever the charts show: they too are read at first, and then the live quotes
+ * build the newest one until the feed sends that minute in its final form.
  *
  * <p>Feed threads write and the UI thread reads.
  */
@@ -128,7 +129,7 @@ public final class Candles implements DepthListener {
                 }
             });
         }
-        for (Timeframe t : wanted) {
+        for (Timeframe t : wanted.stream().map(Timeframe::source).distinct().toList()) {
             if (!past.containsKey(t) && now >= nextPast && reading.add(t)) {
                 read(date, () -> t.join(t.read(history, symbol, date).stream().filter(b -> b.time() < midnight).toList()), (bars, wrong) -> {
                     reading.remove(t);
@@ -137,7 +138,7 @@ public final class Candles implements DepthListener {
                         nextPast = now + RETRY_SOON;
                     } else {
                         failure = null;
-                        past.put(t, List.copyOf(bars));
+                        know(t, List.copyOf(bars));
                     }
                 });
             }
@@ -162,9 +163,19 @@ public final class Candles implements DepthListener {
             if (bars.isEmpty()) {
                 complete.add(t);
             } else {
-                past.put(t, Stream.concat(bars.stream(), known.stream()).toList());
+                know(t, Stream.concat(bars.stream(), known.stream()).toList());
             }
         });
+    }
+
+    /** Keeps these, and the larger candles that come from them. One that goes on today is not one of the past. */
+    private void know(Timeframe source, List<Bar> bars) {
+        long midnight = Timeframe.midnight(day);
+        for (Timeframe t : Timeframe.values()) {
+            if (t.source() == source) {
+                past.put(t, t == source ? bars : t.join(bars.subList(0, Timeline.find(bars, t.start(midnight)))));
+            }
+        }
     }
 
     /** @param use runs with the result, or null and what went wrong, unless a new day has begun */
@@ -197,20 +208,48 @@ public final class Candles implements DepthListener {
         return triedToday ? past.get(t) : null;
     }
 
+    /**
+     * What a chart needs to know about these candles to choose between them and others.
+     *
+     * @param view what the user looks at
+     */
+    public synchronized Zoom.Known known(Timeframe t, Zoom.View view) {
+        List<Bar> before = past(t);
+        Timeline all = before == null ? null : new Timeline(t, before, today(t));
+        return all == null || all.count() == 0 ? Zoom.Known.unread(t.source().first(day)) : Zoom.Known.of(all, isComplete(t), view);
+    }
+
     /** Asks for candles before the first known one. They come with the next ticks, if there are any. */
     public synchronized void wantOlder(Timeframe t) {
-        if (past.containsKey(t) && !complete.contains(t) && wantOlder.add(t)) {
+        if (past.containsKey(t) && !isComplete(t) && wantOlder.add(t.source())) {
             version++;
         }
     }
 
-    /** Whether older candles are on their way, or why not. Null if nobody waits for any. */
-    public synchronized String olderMessage(Timeframe t) {
-        return !wantOlder.contains(t) ? null : olderFailure == null ? "Loading older prices…" : "No older prices yet: " + olderFailure;
+    /** Whether the first candle that there is anywhere is known. All days come at once. */
+    public synchronized boolean isComplete(Timeframe t) {
+        return past.containsKey(t) && (!t.isIntraday() || complete.contains(t.source()));
     }
 
+    /** Whether older candles are on their way, or why not. Null if nobody waits for any. */
+    public synchronized String olderMessage(Timeframe t) {
+        boolean first = !past.containsKey(t);
+        String wrong = first ? failure : olderFailure;
+        return !first && !wantOlder.contains(t.source()) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
+    }
+
+    /** The candles of today. For weeks and months that is the one that goes on, with its earlier days. */
     public synchronized List<Bar> today(Timeframe t) {
-        return t.join(t == Timeframe.DAY ? today.values().stream().filter(b -> isRegular(b.time())).toList() : today.values());
+        if (t.isIntraday()) {
+            return t.join(today.values());
+        }
+        List<Bar> parts = new ArrayList<>();
+        List<Bar> days = past.getOrDefault(Timeframe.DAY, List.of());
+        if (t != Timeframe.DAY) {
+            parts.addAll(days.subList(Timeline.find(days, t.start(Timeframe.midnight(day))), days.size()));
+        }
+        today.values().stream().filter(b -> isRegular(b.time())).forEach(parts::add);
+        return t.join(parts);
     }
 
     /** Why there is nothing to draw or it is not up to date, or null. */
