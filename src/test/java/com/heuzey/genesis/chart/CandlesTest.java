@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -169,6 +170,71 @@ class CandlesTest {
         assertEquals(1, candles.past(Timeframe.DAY).size());
         assertEquals(Instant.parse("2026-01-02T05:00:00Z").getEpochSecond(), candles.past(Timeframe.DAY).getFirst().time());
         assertEquals(List.of(bar(Instant.parse("2026-01-05T05:00:00Z").getEpochSecond(), 20, 22, 19, 21, 200)), candles.today(Timeframe.DAY));
+    }
+
+    private static long midnight(String day) {
+        return Timeframe.midnight(LocalDate.parse(day));
+    }
+
+    @Test
+    void weeksAndMonthsComeFromTheDays() {
+        // Today is Tuesday, the 6th.
+        clock.now = Instant.parse("2026-01-06T14:31:20Z");
+        days.add(bar(midnight("2025-12-23"), 10, 15, 9, 11, 100));
+        days.add(bar(midnight("2025-12-31"), 11, 12, 5, 12, 200));
+        days.add(bar(midnight("2026-01-02"), 12, 14, 11, 13, 300));
+        days.add(bar(midnight("2026-01-05"), 13, 20, 12, 18, 400));
+        minutes.add(bar(Instant.parse("2026-01-06T14:29:00Z").getEpochSecond(), 90, 99, 1, 90, 7));
+        minutes.add(bar(Instant.parse("2026-01-06T14:30:00Z").getEpochSecond(), 18, 19, 17, 17, 500));
+        live(Timeframe.WEEK, Timeframe.MONTH);
+        assertEquals(1, reads.stream().filter(r -> r.equals("days")).count(), "one request for all of them");
+        assertEquals(List.of(midnight("2025-12-22"), midnight("2025-12-29")), candles.past(Timeframe.WEEK).stream().map(Bar::time).toList());
+        Bar week = candles.past(Timeframe.WEEK).getLast();
+        assertEquals(List.of(11L, 14L, 5L, 13L, 500L), List.of(week.open(), week.high(), week.low(), week.close(), week.volume()));
+        assertEquals(List.of(midnight("2025-12-01")), candles.past(Timeframe.MONTH).stream().map(Bar::time).toList());
+        // The newest one goes on: yesterday belongs to it, and what traded today in regular hours.
+        Bar now = newest(Timeframe.WEEK);
+        assertEquals(List.of(midnight("2026-01-05"), 13L, 20L, 12L, 17L, 900L), List.of(now.time(), now.open(), now.high(), now.low(), now.close(), now.volume()));
+        assertEquals(1, candles.today(Timeframe.WEEK).size());
+        now = newest(Timeframe.MONTH);
+        assertEquals(List.of(midnight("2026-01-01"), 12L, 20L, 11L, 17L, 1_200L), List.of(now.time(), now.open(), now.high(), now.low(), now.close(), now.volume()));
+        assertTrue(candles.isComplete(Timeframe.WEEK));
+        assertFalse(candles.isComplete(Timeframe.M1));
+    }
+
+    @Test
+    void fourHoursComeFromTheHoursAndBeginAtFour() {
+        for (String day : List.of("2025-07-01", "2026-01-02")) {
+            for (int hour = 4; hour < 20; hour++) {
+                older.add(bar(midnight(day) + hour * 3600, hour, hour + 1, hour, hour, 100));
+            }
+        }
+        minutes.addAll(older.subList(16, 32));
+        older.subList(16, 32).clear();
+        live(Timeframe.H4);
+        assertEquals("30 from 2025-07-09T04:00:00Z", reads.getLast());
+        assertEquals(List.of(4L, 8L, 12L, 16L), candles.past(Timeframe.H4).stream().map(Bar::open).toList());
+        // Older ones are read for the hours too.
+        candles.wantOlder(Timeframe.H4);
+        assertEquals("Loading older prices…", candles.olderMessage(Timeframe.H4));
+        candles.tick(List.of(Timeframe.H4));
+        assertEquals(midnight("2025-07-01") + 16 * 3600, candles.past(Timeframe.H4).getFirst().time());
+        assertEquals(18, candles.past(Timeframe.H1).size());
+        assertEquals(5, candles.past(Timeframe.H4).size());
+    }
+
+    @Test
+    void aTimeHasTheSamePlaceInLargerCandles() {
+        for (Timeframe t : List.of(Timeframe.H4, Timeframe.DAY, Timeframe.WEEK, Timeframe.MONTH)) {
+            List<Bar> bars = new ArrayList<>();
+            for (long time = t.start(midnight("2025-03-03")); bars.size() < 5; time = t.start(time + t.seconds() * 3 / 2)) {
+                bars.add(bar(time, 1, 1, 1, 1, 1));
+            }
+            Timeline line = new Timeline(t, bars, List.of());
+            for (double place : new double[]{0, 1, 2.5, 4}) {
+                assertEquals(place, line.place(line.time(place)), 0.001, t + " " + place);
+            }
+        }
     }
 
     @Test

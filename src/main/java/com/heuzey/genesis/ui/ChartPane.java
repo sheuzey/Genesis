@@ -10,6 +10,7 @@ import com.heuzey.genesis.chart.Slice;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.chart.Timeline;
+import com.heuzey.genesis.chart.Zoom;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
@@ -39,8 +40,13 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * One chart, with its own timeframe and studies. TradingView's Lightweight Charts draws it in a web view, from chart.html
@@ -76,7 +82,7 @@ final class ChartPane extends DockedPane {
     private Candles candles;
 
     /** All known candles before today with their studies. They only change when more are read, so this is worked out once. */
-    private record Past(List<Bar> bars, List<ChartRow> rows, Indicators after) {
+    private record Past(Timeframe size, List<Bar> bars, List<ChartRow> rows, Indicators after) {
     }
 
     /** What the page gets of them, also as text. */
@@ -91,16 +97,17 @@ final class ChartPane extends DockedPane {
         }
     }
 
-    /** What the user looks at: the time of the candle in the middle, and how many fit. */
-    private record View(long middle, int count) {
-    }
+    /** How many candles are in view until the page tells, at most. */
+    private static final int AT_FIRST = 200;
 
-    /** Until the page tells, for the newest candles. */
-    private static final View NEWEST = new View(Long.MAX_VALUE, 200);
-
+    /** What the candles now show: those that the user picked, or larger ones while the chart is zoomed out. */
+    private Timeframe size;
+    /** The larger or smaller ones that come next, once they are read. Otherwise the same. */
+    private Timeframe next;
     /** Null until it is worked out for the current setup. */
     private Part part;
-    private View view = NEWEST;
+    /** What the user looks at, or null for the newest candles until the page tells. */
+    private Zoom.View view;
     private boolean viewChanged;
     /** What {@link #prepare} is busy with, or null. */
     private Object preparing;
@@ -112,6 +119,8 @@ final class ChartPane extends DockedPane {
     private Part drawnPart;
     private List<ChartRow> drawnToday = List.of();
     private String drawnMarks = "[]";
+    /** How many candles there are in all if the page has the first and the last one, or 0. */
+    private int drawnWhole;
     private long drawnDrawings = -1;
     private String drawnShapes = "";
     /** Today's candles, as last read. */
@@ -124,6 +133,8 @@ final class ChartPane extends DockedPane {
         this.setup = setup;
         this.drawings = drawings;
         macd = setup.macd();
+        size = setup.timeframe();
+        next = size;
         header(controls());
 
         web.setContextMenuEnabled(false);
@@ -157,7 +168,7 @@ final class ChartPane extends DockedPane {
     private Node[] controls() {
         List<Node> controls = new ArrayList<>();
         ToggleGroup group = new ToggleGroup();
-        for (Timeframe t : Timeframe.values()) {
+        for (Timeframe t : Timeframe.CHOICES) {
             ToggleButton b = new ToggleButton(t.label());
             Look.small(b);
             b.setToggleGroup(group);
@@ -198,7 +209,7 @@ final class ChartPane extends DockedPane {
         switch (words[0]) {
             case "latest" -> showNewest();
             case "macd" -> macd = Double.parseDouble(words[1]);
-            case "view" -> look(Integer.parseInt(words[1]), Integer.parseInt(words[2]));
+            case "view" -> look(Double.parseDouble(words[1]), Double.parseDouble(words[2]), Integer.parseInt(words[3]));
             case "drawn" -> {
                 finished = true;
                 tools.selectToggle(null);
@@ -256,24 +267,39 @@ final class ChartPane extends DockedPane {
 
     private void showNewest() {
         jump = true;
-        view = NEWEST;
+        view = null;
+        size = setup.timeframe();
+        next = size;
         redraw();
     }
 
     /**
      * The page tells what the user looks at now.
      *
-     * @param middle a place among the candles that the page has
+     * @param from  the left edge, as a place among the candles that the page has. It can be before the first one
+     * @param to    the right edge
+     * @param width in pixels
      */
-    private void look(int middle, int count) {
-        if (drawnPart == null || jump) {
+    private void look(double from, double to, int width) {
+        if (drawnPart == null || jump || width <= 0) {
             return;
         }
-        int later = middle - drawnPart.size();
-        if (later < drawnToday.size()) {
-            view = new View((later < 0 ? drawnPart.past.rows.get(drawnPart.slice.to() + later) : drawnToday.get(later)).bar().time(), count);
-            viewChanged = true;
+        Timeline all = timeline();
+        int first = drawnPart.slice.from();
+        int end = drawnPart.size() + drawnToday.size();
+        if (drawnPart.isNewest() && to >= end - 1) {
+            // Without the empty part after the newest candle, or the candles would get too small to fill the rest.
+            int filled = (int) Math.round(width * Math.clamp((end - from) / (to - from), 0, 1));
+            view = new Zoom.View(all.time(first + from), Zoom.View.NEWEST, Math.max(1, filled));
+        } else {
+            view = new Zoom.View(all.time(first + from), all.time(first + to), width);
         }
+        viewChanged = true;
+    }
+
+    /** The candles that this chart needs, now or next. */
+    Set<Timeframe> wanted() {
+        return EnumSet.of(setup.timeframe(), size, next);
     }
 
     private void redraw() {
@@ -353,7 +379,7 @@ final class ChartPane extends DockedPane {
     }
 
     private Timeline timeline() {
-        return new Timeline(setup.timeframe(), drawnPart.past.bars, today);
+        return new Timeline(drawnPart.past.size, drawnPart.past.bars, today);
     }
 
     /**
@@ -407,48 +433,79 @@ final class ChartPane extends DockedPane {
         }
         String why = candles.message(setup.timeframe());
         message.setText(why != null ? why : drawings.problem() != null ? drawings.problem() : "");
-        List<Bar> before = candles.past(setup.timeframe());
+        // The page would lose its place if its candles changed during a drag.
+        boolean held = part != null && drawnPart != null && web.isPressed();
+        Map<Timeframe, Zoom.Known> looked = new EnumMap<>(Timeframe.class);
+        Function<Timeframe, Zoom.Known> known = t -> looked.computeIfAbsent(t, k -> candles.known(k, view));
+        if (view != null && !held) {
+            zoom(known);
+        }
+        List<Bar> before = candles.past(size);
         if (before == null) {
             draw(null, List.of());
             return true;
         }
-        int middle = part == null ? 0 : Timeline.find(part.past.bars, view.middle);
-        boolean enough = part != null && part.past.bars == before && part.slice.covers(middle, view.count, before.size());
-        // The page would lose its place if its candles changed during a drag.
-        boolean held = part != null && drawnPart != null && web.isPressed();
+        List<Bar> now = candles.today(size);
+        Timeline all = new Timeline(size, before, now);
+        double to = view == null || view.to() == Zoom.View.NEWEST ? all.count() : all.place(view.to());
+        double from = view == null ? to - AT_FIRST : all.place(view.from());
+        // Too many only fit while larger candles are on their way. Until then the newest of them are enough.
+        int count = (int) Math.ceil(Math.min(to - from, Math.max(AT_FIRST, view == null ? 0 : view.width())));
+        int middle = (int) Math.clamp(to - count / 2.0, 0, before.size());
+        boolean enough = part != null && part.past.size == size && part.past.bars == before && part.slice.covers(middle, count, before.size());
         if (!enough && !held && (part == null || part == drawnPart)) {
-            prepare(before);
+            prepare(before, middle, count);
             return false;
         }
         Part shown = held ? drawnPart : part;
-        today = candles.today(setup.timeframe());
+        today = shown.past.size == size ? now : candles.today(shown.past.size);
         draw(shown, shown.isNewest() ? shown.past.after.copy().add(today) : List.of());
-        if (Slice.isNearStart(middle, view.count)) {
-            candles.wantOlder(setup.timeframe());
+        if (Slice.isNearStart(middle, count)) {
+            candles.wantOlder(size);
+        }
+        if (enough && !held) {
+            int whole = view != null && part.isNewest() && part.slice.from() == 0 && Zoom.isWhole(size, known) ? all.count() : 0;
+            if (whole != drawnWhole) {
+                drawnWhole = whole;
+                call("limit", String.valueOf(whole));
+            }
         }
         // Nobody has to know while the edge is out of sight.
-        String waiting = middle > view.count / 2 ? null : candles.olderMessage(setup.timeframe());
+        String waiting = from > 0 ? null : candles.olderMessage(candles.past(next) == null ? next : size);
         older.setText(waiting == null || why != null ? "" : waiting);
         return enough && !held;
     }
 
-    /** Works out thousands of candles on another thread, because the ladder cannot draw while this one is busy. */
-    private void prepare(List<Bar> before) {
+    /** Goes on to larger or smaller candles, and asks for better ones if they are not read as far as the user looks. */
+    private void zoom(Function<Timeframe, Zoom.Known> known) {
+        next = Zoom.pick(setup.timeframe(), size, view, false, known);
+        size = Zoom.pick(setup.timeframe(), size, view, true, known);
+        if (next != size) {
+            candles.wantOlder(next);
+        }
+    }
+
+    /**
+     * Works out thousands of candles on another thread, because the ladder cannot draw while this one is busy.
+     *
+     * @param middle the candle in the middle of the view
+     * @param count  how many fit into it
+     */
+    private void prepare(List<Bar> before, int middle, int count) {
         if (preparing != null) {
             return;
         }
         Object job = new Object();
         preparing = job;
-        ChartSetup asked = setup;
-        View wanted = view;
-        Past known = part != null && part.past.bars == before ? part.past : null;
+        ChartSetup asked = new ChartSetup(size, setup.studies());
+        Past known = part != null && part.past.size == size && part.past.bars == before ? part.past : null;
         Thread.ofVirtual().start(() -> {
             Past past = known;
             if (past == null) {
                 Indicators after = new Indicators(asked);
-                past = new Past(before, after.add(before), after);
+                past = new Past(asked.timeframe(), before, after.add(before), after);
             }
-            Slice slice = Slice.around(Timeline.find(before, wanted.middle), wanted.count, before.size());
+            Slice slice = Slice.around(middle, count, before.size());
             Part done = new Part(past, slice, text(past.rows.subList(slice.from(), slice.to())));
             Platform.runLater(() -> {
                 if (preparing == job) {
@@ -467,6 +524,7 @@ final class ChartPane extends DockedPane {
             drawnStudies = setup.studies();
             drawnPart = null;
             drawnToday = List.of();
+            drawnWhole = 0;
         }
         int same = 0;
         while (same < Math.min(today.size(), drawnToday.size()) && today.get(same).equals(drawnToday.get(same))) {
@@ -480,8 +538,12 @@ final class ChartPane extends DockedPane {
             }
         } else {
             long price = empty ? Px.DOLLAR : (today.isEmpty() ? shown.past.rows.get(shown.slice.to() - 1) : today.getLast()).bar().close();
-            call("show", "[" + (shown == null ? "" : shown.text) + text(today) + "]," + (setup.timeframe() != Timeframe.DAY) + ","
-                    + (Px.tick(price) == 1 ? 4 : 2) + "," + jump + "," + (shown != null && !shown.isNewest()));
+            Timeframe these = shown == null ? setup.timeframe() : shown.past.size;
+            call("show", "[" + (shown == null ? "" : shown.text) + text(today) + "],'" + (these == setup.timeframe() ? "" : these.words()) + "',"
+                    + these.isIntraday() + "," + (Px.tick(price) == 1 ? 4 : 2) + "," + jump + "," + (shown != null && !shown.isNewest()));
+            if (jump || drawnPart == null || drawnPart.past.size != these) {
+                drawnWhole = 0;
+            }
             // An empty chart is only a pause on the way to the next one.
             jump &= empty;
         }
