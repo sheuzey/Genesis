@@ -66,9 +66,9 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Entry point. {@code --feed=} picks the data: iex (default) or sip for live trades with Schwab depth,
- * test for Alpaca's test stream, or replay for a made-up market. {@code --debug} opens the timing box,
- * which Cmd+D also toggles. It never shows on the real feeds.
+ * Entry point. {@code --feed=} picks the data: sip (default, all exchanges, needs a paid Alpaca plan) or iex
+ * (free) for live trades with Schwab depth, test for Alpaca's test stream, or replay for a made-up market. {@code --debug}
+ * opens the timing box, which Cmd+D also toggles. It never shows on the real feeds.
  *
  * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones with the Go live button in
  * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry.
@@ -99,7 +99,7 @@ public class GenesisApp extends Application {
     @Override
     public void start(Stage stage) {
         Application.setUserAgentStylesheet(new PrimerDark().getUserAgentStylesheet());
-        String choice = getParameters().getNamed().getOrDefault("feed", "iex");
+        String choice = getParameters().getNamed().getOrDefault("feed", AlpacaStream.ALL_EXCHANGES);
         boolean madeUp = choice.equals("replay") || choice.equals("test");
         String set = madeUp ? choice : "real";
         Path folder = Path.of(System.getProperty("user.home"), "Library", "Application Support", "Genesis");

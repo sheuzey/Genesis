@@ -47,13 +47,13 @@ public final class MeasureCli {
               run SYMBOL       Measure every feed for one symbol
                 --minutes N    How long to measure (default 10)
                 --only NAME    Just one provider: schwab or alpaca
-                --alpaca FEED  iex (default), sip or test
+                --alpaca FEED  sip (default), iex or test
               news SYMBOL      List what each source of news has for one symbol
               speed            Compare how fast new press releases and articles arrive. Close Genesis first
                 --minutes N    How long to listen (default 5)
               halts            Check whether Alpaca sends halts, for all stocks. Close Genesis first
                 --minutes N    How long to listen (default 10)
-                --alpaca FEED  iex (default) or sip
+                --alpaca FEED  sip (default) or iex
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
@@ -218,7 +218,7 @@ public final class MeasureCli {
 
     private void halts(String[] args) throws Exception {
         int minutes = 10;
-        String feed = "iex";
+        String feed = AlpacaStream.ALL_EXCHANGES;
         for (int i = 1; i < args.length; i += 2) {
             String value = i + 1 < args.length ? args[i + 1] : "";
             check(args[i].equals("--minutes") && value.matches("[1-9][0-9]{0,2}") || args[i].equals("--alpaca") && value.matches("iex|sip"));
@@ -241,7 +241,7 @@ public final class MeasureCli {
         String symbol = null;
         double minutes = 10;
         String only = "";
-        String feed = "iex";
+        String feed = AlpacaStream.ALL_EXCHANGES;
         for (int i = 1; i < args.length; i++) {
             if (args[i].startsWith("--") && i + 1 == args.length) {
                 throw new IllegalArgumentException(args[i] + " needs a value");
