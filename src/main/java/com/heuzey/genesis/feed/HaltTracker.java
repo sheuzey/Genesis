@@ -51,6 +51,10 @@ public final class HaltTracker {
 
     /** All of these return whether {@link #halt} changed. */
     public boolean halted(String reason, boolean volatility, Instant at) {
+        if (isOn() && !volatility && reason.isEmpty()) {
+            // Some exchanges repeat a halt every five seconds until it ends, but only say why the first time.
+            return false;
+        }
         boolean goesOn = isOn() && halt.volatility() == volatility;
         if (!goesOn && Duration.between(referenceAt, at).abs().compareTo(pause.dividedBy(5)) > 0) {
             // From an earlier pause. The one for this pause can come just before it.
