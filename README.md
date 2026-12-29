@@ -25,7 +25,8 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 ## What it does
 
 **Ladder**
-- Market depth added up at each price, from the NYSE and Nasdaq books
+- Market depth added up at each price, from the NYSE and Nasdaq books. Schwab sends it about once a second.
+- The best bid, best ask and last price live from Alpaca's feed of all exchanges, or from Schwab when that is newer. The order buttons use the same prices.
 - Row steps from $0.01 to $100
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
 - Your average price highlighted in yellow, and your profit or loss at every price

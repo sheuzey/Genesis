@@ -251,7 +251,7 @@ public final class SchwabDepthFeed implements DepthFeed {
                 SchwabNews.subscribe(stream, symbol);
                 return;
             }
-            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,32,46,47,48,49");
+            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,32,34,35,46,47,48,49");
             for (String book : BOOKS) {
                 stream.subscribe(book, symbol, "0,1,2,3");
             }

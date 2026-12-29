@@ -315,12 +315,14 @@ class SchwabFeedsTest {
                 "NYSE_BOOK SUBS TEST", "NASDAQ_BOOK SUBS TEST", "CHART_EQUITY SUBS TEST"), requests);
         connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[{\"0\":10.03,\"1\":200},{\"0\":0,\"1\":5}]}"));
         connection.send(data("NASDAQ_BOOK", "{\"key\":\"OLD\",\"2\":[{\"0\":99,\"1\":1}],\"3\":[]}"));
-        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02,\"8\":5000}"));
+        connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02,\"8\":5000,\"34\":1798483635308,\"35\":1798483635149}"));
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"2\":10.04}"));
         until("the second quote", () -> m.top() != null && m.top().ask() == 100_400);
         assertEquals(100_100, m.top().bid());
         assertEquals(100_200, m.top().last());
         assertEquals(5000, m.top().volume());
+        assertEquals(Instant.ofEpochMilli(1798483635308L), m.top().quoted());
+        assertEquals(Instant.ofEpochMilli(1798483635149L), m.top().traded());
         assertEquals(1, m.books().size());
         assertEquals(1, m.books().iterator().next().asks().size());
         connection.send(data("ACCT_ACTIVITY", "{\"key\":\"CORREL\",\"1\":\"12345678\"}"));

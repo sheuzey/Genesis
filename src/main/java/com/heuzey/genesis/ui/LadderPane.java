@@ -71,7 +71,7 @@ public final class LadderPane extends BorderPane {
     private Runnable onHint = () -> {
     };
     private String symbol;
-    private MarketState market = new MarketState();
+    private MarketState market;
     private long drawnMarket = -1;
     private long drawnOrders = -1;
     private long drawnDrawings = -1;
@@ -93,6 +93,7 @@ public final class LadderPane extends BorderPane {
     public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, Drawings drawings, OrderManager orders) {
         this.feed = feed;
         this.trades = trades;
+        market = new MarketState(trades.info().hasEveryExchange());
         this.drawings = drawings;
         ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
         messageBar = new MessageBar(ticket);
@@ -188,7 +189,7 @@ public final class LadderPane extends BorderPane {
         drawnDrawings = -1;
         // A fresh mailbox: anything still arriving for the old symbol lands in the old one and is ignored.
         MarketState old = market;
-        market = new MarketState();
+        market = new MarketState(trades.info().hasEveryExchange());
         grid.reset();
         press = null;
         ticket.forgetQuestion();
@@ -459,7 +460,7 @@ public final class LadderPane extends BorderPane {
             dirty = true;
         }
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
-            depth.rebuild(market.books(), grid);
+            depth.rebuild(market.books(), grid, market.live());
             AccountFeed.Snapshot account = orders().account();
             canvas.draw(grid, depth, top, levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
                     ghost(), press instanceof DragPress d ? d.order.id() : null, message());

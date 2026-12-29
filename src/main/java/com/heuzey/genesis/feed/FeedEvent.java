@@ -8,12 +8,27 @@ import java.time.Instant;
 /** Anything a trade feed can report, in the order it happened. */
 public sealed interface FeedEvent {
 
+    /** @param setsLast false for odd lots, late reports and others that do not count as the stock's last price */
     record Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size,
-                 Instant time, Arrival arrival) implements FeedEvent {
+                 Instant time, Arrival arrival, boolean setsLast) implements FeedEvent {
+
+        public Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size, Instant time, Arrival arrival) {
+            this(symbol, id, exchange, price, size, time, arrival, true);
+        }
     }
 
-    /** The best bid and ask on the same feed as the trades. A side with no quote is null. */
-    record Quote(String symbol, BigDecimal bid, BigDecimal ask) implements FeedEvent {
+    /**
+     * The best bid and ask on the same feed as the trades. A side with no quote is null.
+     *
+     * @param bidSize shares at the one exchange that has the best bid
+     * @param time    when the exchange sent it, or null while unknown
+     */
+    record Quote(String symbol, BigDecimal bid, BigDecimal ask, long bidSize, long askSize, Instant time, Arrival arrival) implements FeedEvent {
+
+        /** Only the prices, which is enough to color trades. */
+        public Quote(String symbol, BigDecimal bid, BigDecimal ask) {
+            this(symbol, bid, ask, 0, 0, null, null);
+        }
     }
 
     /** Replaces an earlier trade. The corrected trade has a new id. */

@@ -69,7 +69,7 @@ final class SchwabMessages {
         private Boolean shortable;
 
         DepthListener.Top merge(JsonNode c, Arrival at) {
-            for (String field : List.of("1", "2", "3", "8", "11", "12", "47")) {
+            for (String field : List.of("1", "2", "3", "8", "11", "12", "34", "35", "47")) {
                 if (c.has(field)) {
                     fields.put(field, c.path(field).decimalValue(BigDecimal.ZERO));
                 }
@@ -81,7 +81,13 @@ final class SchwabMessages {
                 shortable = flag(c.path("49"));
             }
             return new DepthListener.Top(c.path("key").asString(""), price("1"), price("2"), price("3"),
-                    fields.getOrDefault("8", BigDecimal.ZERO).longValue(), at);
+                    fields.getOrDefault("8", BigDecimal.ZERO).longValue(), time("34"), time("35"), at);
+        }
+
+        /** The exchange's time of the quote or the last trade. Checked against Alpaca on 2026-12-28. */
+        private Instant time(String field) {
+            long millis = fields.getOrDefault(field, BigDecimal.ZERO).longValue();
+            return millis > 0 ? Instant.ofEpochMilli(millis) : null;
         }
 
         /**
