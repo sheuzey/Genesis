@@ -23,6 +23,11 @@ public record FeedInfo(String label, String closed, LocalTime opens, LocalTime c
     public static final FeedInfo TEST = new FeedInfo("TEST DATA", "", null, null);
     public static final FeedInfo REPLAY = new FeedInfo("SIMULATED", "", null, null);
 
+    /** Whether its quotes are the best bid and ask of the whole market, and not only of one exchange. */
+    public boolean hasEveryExchange() {
+        return equals(SIP);
+    }
+
     /** False for test and made-up data, which must never look like the market. */
     public boolean isReal() {
         return opens != null;

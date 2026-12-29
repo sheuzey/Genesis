@@ -1,13 +1,16 @@
 package com.heuzey.genesis.alpaca;
 
+import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -58,5 +61,32 @@ class AlpacaMessagesTest {
         assertTrue(halt("i", "14:38:31.473", "\"p\":2.94"));
         assertEquals(1, tracker.halt().extensions());
         assertEquals(Instant.parse("2026-12-28T14:43:31.473Z"), tracker.halt().earliest());
+    }
+
+    private static FeedEvent parse(String type, String rest) {
+        return AlpacaMessages.parse(type, Json.MAPPER.readTree("{\"T\":\"" + type + "\",\"S\":\"SPY\"," + rest + "}"), Arrival.now());
+    }
+
+    @Test
+    void readsTheSharesAndTheTimeOfAQuote() {
+        FeedEvent.Quote q = (FeedEvent.Quote) parse("q", "\"bx\":\"P\",\"bp\":738.41,\"bs\":120,\"ax\":\"T\",\"ap\":738.44,\"as\":280,\"c\":[\"R\"],\"z\":\"B\",\"t\":\"2026-12-28T18:47:15.903172363Z\"");
+        assertEquals(120, q.bidSize());
+        assertEquals(280, q.askSize());
+        assertEquals(Instant.parse("2026-12-28T18:47:15.903172363Z"), q.time());
+    }
+
+    @Test
+    void someTradesDoNotSetTheLastPrice() {
+        for (String c : List.of("\" \"", "\"@\",\"F\"", "\"@\",\"T\"", "\"@\",\"O\"")) {
+            assertTrue(trade(c).setsLast(), c);
+        }
+        // An odd lot, a price derived from another one, an average price, and a late report.
+        for (String c : List.of("\" \",\"F\",\"I\"", "\" \",\"4\",\"B\"", "\"@\",\"4\",\"W\"", "\"@\",\"Z\"")) {
+            assertFalse(trade(c).setsLast(), c);
+        }
+    }
+
+    private static FeedEvent.Trade trade(String conditions) {
+        return (FeedEvent.Trade) parse("t", "\"i\":1,\"x\":\"Q\",\"p\":344.56,\"s\":40,\"c\":[" + conditions + "],\"z\":\"C\",\"t\":\"2026-12-28T18:47:16Z\"");
     }
 }

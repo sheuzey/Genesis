@@ -3,6 +3,7 @@ package com.heuzey.genesis.feed;
 import com.heuzey.genesis.net.Arrival;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 /** Receives market state on a feed thread. Except for the candles, each message replaces the one before it. */
@@ -16,8 +17,18 @@ public interface DepthListener {
     record Book(String source, String symbol, List<Level> bids, List<Level> asks, Arrival arrival) {
     }
 
-    /** Best bid, best ask and last trade. Prices are in {@link Px} units, and 0 means unknown. */
-    record Top(String symbol, long bid, long ask, long last, long volume, Arrival arrival) {
+    /**
+     * Best bid, best ask and last trade. Prices are in {@link Px} units, and 0 means unknown.
+     *
+     * @param quoted when the exchange sent the bid and ask, or null while unknown
+     * @param traded when the last trade took place, or null while unknown
+     */
+    record Top(String symbol, long bid, long ask, long last, long volume, Instant quoted, Instant traded, Arrival arrival) {
+
+        /** Without the exchange's times. */
+        public Top(String symbol, long bid, long ask, long last, long volume, Arrival arrival) {
+            this(symbol, bid, ask, last, volume, null, null, arrival);
+        }
     }
 
     enum Borrow {

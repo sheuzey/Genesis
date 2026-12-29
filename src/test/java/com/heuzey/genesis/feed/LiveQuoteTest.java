@@ -1,0 +1,174 @@
+package com.heuzey.genesis.feed;
+
+import com.heuzey.genesis.feed.DepthListener.Book;
+import com.heuzey.genesis.feed.DepthListener.Level;
+import com.heuzey.genesis.feed.DepthListener.Top;
+import com.heuzey.genesis.ladder.Depth;
+import com.heuzey.genesis.ladder.LadderGrid;
+import com.heuzey.genesis.net.Arrival;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+/** Schwab's quote comes about once a second, and the trade feed's at once. */
+class LiveQuoteTest {
+
+    private static final Instant T = Instant.parse("2026-12-28T18:47:16Z");
+
+    private final MarketState m = new MarketState(true);
+
+    private static long px(String price) {
+        return Px.of(new BigDecimal(price));
+    }
+
+    private void schwab(int millis, String bid, String ask, String last) {
+        m.onTop(new Top("X", px(bid), px(ask), px(last), 1_000, T.plusMillis(millis), T.plusMillis(millis), Arrival.now()));
+    }
+
+    private static FeedEvent.Quote quote(int millis, String bid, long bidSize, String ask, long askSize) {
+        return new FeedEvent.Quote("X", new BigDecimal(bid), new BigDecimal(ask), bidSize, askSize, T.plusMillis(millis), Arrival.now());
+    }
+
+    private void trade(int millis, String price, boolean setsLast) {
+        m.on(new FeedEvent.Trade("X", millis, "Q", new BigDecimal(price), BigDecimal.TEN, T.plusMillis(millis), Arrival.now(), setsLast));
+    }
+
+    private void shows(String bid, String ask, String last) {
+        Top top = m.top();
+        assertEquals(List.of(px(bid), px(ask), px(last)), List.of(top.bid(), top.ask(), top.last()));
+    }
+
+    @Test
+    void theNewerQuoteCounts() {
+        schwab(0, "10.00", "10.02", "10.01");
+        shows("10.00", "10.02", "10.01");
+        m.on(quote(300, "10.03", 40, "10.05", 80));
+        shows("10.03", "10.05", "10.01");
+        assertEquals(1_000, m.top().volume(), "only Schwab has it");
+
+        // Schwab's next batch is from before that quote.
+        schwab(200, "10.01", "10.03", "10.02");
+        shows("10.03", "10.05", "10.02");
+
+        // The trade feed has fallen behind.
+        schwab(900, "10.06", "10.08", "10.07");
+        shows("10.06", "10.08", "10.07");
+        assertNull(m.live());
+    }
+
+    @Test
+    void theSameQuoteFromBothCountsAsLive() {
+        schwab(5, "10.00", "10.02", "10.01");
+        m.on(new FeedEvent.Quote("X", new BigDecimal("10.00"), new BigDecimal("10.02"), 40, 40, T.plusNanos(5_903_172), Arrival.now()));
+        assertNotNull(m.live(), "Schwab leaves out the part after the milliseconds");
+    }
+
+    @Test
+    void theLastPriceIsLiveToo() {
+        schwab(0, "10.00", "10.02", "10.01");
+        trade(100, "10.02", true);
+        shows("10.00", "10.02", "10.02");
+        trade(200, "9.50", false);
+        trade(50, "9.90", true);
+        shows("10.00", "10.02", "10.02");
+        schwab(150, "10.00", "10.02", "10.00");
+        shows("10.00", "10.02", "10.00");
+    }
+
+    @Test
+    void schwabTakesOverWhenTheTradeFeedIsLost() {
+        schwab(0, "10.00", "10.02", "10.01");
+        m.on(quote(300, "10.03", 40, "10.05", 80));
+        trade(300, "10.04", true);
+        long before = m.version();
+        m.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "gone"));
+        shows("10.00", "10.02", "10.01");
+        assertEquals(before + 1, m.version(), "the ladder has to draw it");
+    }
+
+    @Test
+    void withoutSchwabThereIsNoQuoteToTradeOn() {
+        m.on(quote(300, "10.03", 40, "10.05", 80));
+        assertNull(m.top());
+        schwab(0, "10.00", "10.02", "10.01");
+        shows("10.03", "10.05", "10.01");
+        m.onState(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "gone"));
+        assertNull(m.top());
+        assertNull(m.live());
+    }
+
+    @Test
+    void theQuoteOfOneExchangeIsNotUsed() {
+        MarketState iex = new MarketState(FeedInfo.IEX.hasEveryExchange());
+        iex.onTop(new Top("X", px("10.00"), px("10.02"), px("10.01"), 0, Arrival.now()));
+        iex.on(quote(300, "9.80", 40, "10.40", 80));
+        assertEquals(px("10.00"), iex.top().bid());
+        assertNull(iex.live());
+    }
+
+    @Test
+    void aQuoteThatLooksTheSameDrawsNothing() {
+        schwab(0, "10.00", "10.02", "10.01");
+        m.on(quote(300, "10.03", 40, "10.05", 80));
+        long before = m.version();
+        m.on(quote(400, "10.03", 40, "10.05", 80));
+        assertEquals(before, m.version());
+        m.on(quote(500, "10.03", 40, "10.05", 120));
+        assertEquals(before + 1, m.version());
+    }
+
+    // The depth is older than the quote
+
+    private final LadderGrid grid = new LadderGrid();
+    private final Depth depth = new Depth();
+    private final List<Book> books = List.of(
+            new Book("NYSE_BOOK", "X", List.of(new Level(px("10.02"), 300), new Level(px("10.01"), 200)), List.of(new Level(px("10.03"), 100), new Level(px("10.05"), 500)), Arrival.now()),
+            new Book("NASDAQ_BOOK", "X", List.of(new Level(px("10.02"), 50)), List.of(new Level(px("10.04"), 70)), Arrival.now()));
+
+    private void bids(long at02, long at01, long at00) {
+        assertEquals(List.of(at02, at01, at00), List.of(depth.bid(grid.bidRow(px("10.02"))), depth.bid(grid.bidRow(px("10.01"))), depth.bid(grid.bidRow(px("10.00")))));
+    }
+
+    private void asks(long at02, long at03, long at04, long at05) {
+        assertEquals(List.of(at02, at03, at04, at05), List.of(depth.ask(grid.askRow(px("10.02"))), depth.ask(grid.askRow(px("10.03"))),
+                depth.ask(grid.askRow(px("10.04"))), depth.ask(grid.askRow(px("10.05")))));
+    }
+
+    @Test
+    void pricesThatTheMarketHasLeftDisappear() {
+        depth.rebuild(books, grid, null);
+        bids(350, 200, 0);
+        asks(0, 100, 70, 500);
+
+        // It fell: the bids at 10.02 are gone, and someone new sells there.
+        depth.rebuild(books, grid, quote(0, "10.01", 40, "10.02", 120));
+        bids(0, 200, 0);
+        asks(120, 100, 70, 500);
+
+        // It rose.
+        depth.rebuild(books, grid, quote(0, "10.03", 40, "10.05", 40));
+        assertEquals(40, depth.bid(grid.bidRow(px("10.03"))));
+        bids(350, 200, 0);
+        asks(0, 0, 0, 500);
+    }
+
+    @Test
+    void theBestPriceNeverShowsLessThanTheQuoteAndNeverAddsItTwice() {
+        depth.rebuild(books, grid, quote(0, "10.02", 400, "10.03", 40));
+        bids(400, 200, 0);
+        asks(0, 100, 70, 500);
+    }
+
+    @Test
+    void aSideWithoutAQuoteKeepsItsDepth() {
+        depth.rebuild(books, grid, new FeedEvent.Quote("X", null, new BigDecimal("10.04"), 0, 40, T, Arrival.now()));
+        bids(350, 200, 0);
+        asks(0, 0, 70, 500);
+    }
+}

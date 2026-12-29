@@ -22,8 +22,8 @@ final class AlpacaMessages {
         String exchange = m.path("x").asString("");
         return switch (type) {
             case "t" -> new FeedEvent.Trade(symbol, m.path("i").asLong(), exchange, number(m, "p"), number(m, "s"),
-                    time(m), at);
-            case "q" -> new FeedEvent.Quote(symbol, quoted(m, "bp"), quoted(m, "ap"));
+                    time(m), at, setsLast(m));
+            case "q" -> new FeedEvent.Quote(symbol, quoted(m, "bp"), quoted(m, "ap"), m.path("bs").asLong(0), m.path("as").asLong(0), time(m), at);
             case "c" -> new FeedEvent.Correction(symbol, exchange, m.path("oi").asLong(), m.path("ci").asLong(),
                     number(m, "cp"), number(m, "cs"));
             case "x" -> new FeedEvent.Cancel(symbol, exchange, m.path("i").asLong());
@@ -37,6 +37,16 @@ final class AlpacaMessages {
     /** Whether the trade just happened, so that the stock does trade. */
     static boolean isNew(JsonNode trade) {
         return trade.path("c").valueStream().noneMatch(c -> LATE.contains(c.asString("")));
+    }
+
+    /**
+     * Conditions of trades that leave the last price as it is: odd lots, average and other special prices, late reports and
+     * the summary messages of the exchanges. Schwab's last price agreed in all 96 comparisons on 2026-12-28.
+     */
+    private static final Set<String> NOT_LAST = Set.of("B", "C", "H", "I", "M", "N", "Q", "R", "V", "W", "7", "9");
+
+    static boolean setsLast(JsonNode trade) {
+        return isNew(trade) && trade.path("c").valueStream().noneMatch(c -> NOT_LAST.contains(c.asString("")));
     }
 
     /** The reasons that mean a volatility pause, on both tapes. */
