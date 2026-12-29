@@ -34,6 +34,12 @@ class HaltBarTest {
     }
 
     @Test
+    void aRangeFromTheExchangeIsCertainAlsoWhenThePauseGetsLonger() {
+        Halt h = new Halt(Phase.HALTED, "Volatility pause", true, TEN, TEN.plusSeconds(600), 1, RANGE, true);
+        assertEquals("Can reopen from 4.50 to 5.78", Words.of(h, TEN).prices());
+    }
+
+    @Test
     void newsHaltsHaveNoTimeOrRange() {
         Halt h = new Halt(Phase.HALTED, "News pending", false, TEN, null, 0, List.of());
         assertEquals(new Words("HALTED", "News pending", "No reopening time yet", "No price range is given for this kind of halt", "Since 10:00:00"), Words.of(h, TEN.plusSeconds(5)));
@@ -46,6 +52,6 @@ class HaltBarTest {
     @Test
     void whatOnlyTheBrokerKnowsIsSaidThatWay() {
         Halt h = new Halt(Phase.HALTED, "", false, null, null, 0, List.of());
-        assertEquals(new Words("HALTED", "Trading is halted", "No reopening time yet", "Schwab says so. Alpaca has sent no details", ""), Words.of(h, TEN));
+        assertEquals(new Words("HALTED", "Trading is halted", "No reopening time yet", "Schwab says so. No details have come", ""), Words.of(h, TEN));
     }
 }

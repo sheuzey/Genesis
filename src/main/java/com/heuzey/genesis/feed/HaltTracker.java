@@ -31,6 +31,9 @@ public final class HaltTracker {
     /** Of the reopening auction, or 0. */
     private long reference;
     private Instant referenceAt = Instant.EPOCH;
+    /** The range for the reopening, if the exchange sent it, or 0. */
+    private long high;
+    private long low;
 
     public HaltTracker() {
         this(PAUSE);
@@ -58,21 +61,32 @@ public final class HaltTracker {
         boolean goesOn = isOn() && halt.volatility() == volatility;
         if (!goesOn && Duration.between(referenceAt, at).abs().compareTo(pause.dividedBy(5)) > 0) {
             // From an earlier pause. The one for this pause can come just before it.
-            reference = 0;
+            forgetAuction();
         }
         Instant since = goesOn && halt.since() != null ? halt.since() : at;
         return change(new Halt(Halt.Phase.HALTED, reason, volatility, since, !volatility ? null : goesOn ? halt.earliest() : at.plus(pause),
-                goesOn ? halt.extensions() : 0, volatility ? levels() : List.of()));
+                goesOn ? halt.extensions() : 0, volatility || high > 0 ? levels() : List.of(), high > 0));
     }
 
     /** Orders come in for the reopening. After a volatility pause that is so from the start. */
     public boolean quoting(String reason, Instant at) {
-        return change(isOn() ? new Halt(Halt.Phase.QUOTING, halt.reason(), halt.volatility(), halt.since(), halt.earliest(), halt.extensions(), halt.levels())
+        return change(isOn() ? new Halt(Halt.Phase.QUOTING, halt.reason(), halt.volatility(), halt.since(), halt.earliest(), halt.extensions(), halt.levels(), halt.exact())
                 : new Halt(Halt.Phase.QUOTING, reason, false, at, null, 0, List.of()));
     }
 
     public boolean trading(Instant at) {
-        return isOn() && change(Halt.trading(at));
+        if (!isOn()) {
+            return false;
+        }
+        // The next pause can begin within seconds, with other prices.
+        forgetAuction();
+        return change(Halt.trading(at));
+    }
+
+    private void forgetAuction() {
+        reference = 0;
+        high = 0;
+        low = 0;
     }
 
     /** A trade proves that a halt is over, if the message about that was missed. */
@@ -106,8 +120,25 @@ public final class HaltTracker {
         return change(with(halt.extensions() == 0 ? at.plus(pause) : at, halt.extensions() + 1));
     }
 
+    /**
+     * The range for the reopening as the exchange sent it, so nothing has to be worked out. It comes when a pause begins, and
+     * again, wider, each time it gets longer.
+     */
+    public boolean collar(long newReference, long newLow, long newHigh, Instant at) {
+        boolean again = high > 0 && Duration.between(referenceAt, at).compareTo(pause.dividedBy(2)) > 0;
+        reference = newReference;
+        low = newLow;
+        high = newHigh;
+        referenceAt = at;
+        if (!isOn()) {
+            return false;
+        }
+        boolean longer = again && halt.volatility();
+        return change(with(!longer ? halt.earliest() : halt.extensions() == 0 ? at.plus(pause) : at, halt.extensions() + (longer ? 1 : 0)));
+    }
+
     private Halt with(Instant earliest, int extensions) {
-        return new Halt(halt.phase(), halt.reason(), true, halt.since(), earliest, extensions, levels());
+        return new Halt(halt.phase(), halt.reason(), halt.volatility(), halt.since(), earliest, extensions, levels(), high > 0);
     }
 
     private boolean change(Halt next) {
@@ -121,7 +152,10 @@ public final class HaltTracker {
         boolean limits = up > 0;
         boolean fromUp = limits && reference == up;
         boolean fromDown = limits && reference == down;
-        if (fromUp || fromDown) {
+        if (high > 0) {
+            levels.add(new Halt.Level(Halt.Mark.REOPEN_HIGH, high));
+            levels.add(new Halt.Level(Halt.Mark.REOPEN_LOW, low));
+        } else if (fromUp || fromDown) {
             levels.add(new Halt.Level(Halt.Mark.REOPEN_HIGH, fromUp ? beyond(up, 1) : up));
             levels.add(new Halt.Level(Halt.Mark.REOPEN_LOW, fromUp ? down : beyond(down, -1)));
         } else if (limits) {

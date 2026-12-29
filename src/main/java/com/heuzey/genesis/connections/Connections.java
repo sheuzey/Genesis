@@ -1,6 +1,7 @@
 package com.heuzey.genesis.connections;
 
 import com.heuzey.genesis.alpaca.AlpacaStream;
+import com.heuzey.genesis.databento.DatabentoStream;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.schwab.SchwabAuth;
@@ -60,6 +61,7 @@ public final class Connections implements AutoCloseable {
     private final SchwabLogin login;
     private final Provider schwab;
     private final Provider alpaca;
+    private final Provider databento;
     private final Provider marketNews;
     private final Provider sec;
     private final Clock clock;
@@ -70,6 +72,7 @@ public final class Connections implements AutoCloseable {
     /** Null until the Keychain was read. */
     private volatile Boolean schwabKeys;
     private volatile Boolean alpacaKeys;
+    private volatile Boolean databentoKey;
     private volatile Boolean marketNewsKey;
     private volatile Boolean contact;
     private volatile Instant loggedInAt;
@@ -79,15 +82,17 @@ public final class Connections implements AutoCloseable {
     /**
      * @param auth   null if this session does not use Schwab, like login and schwab
      * @param schwab its reconnect also runs when a new login appears
+     * @param databento  null if this session does not use it
      * @param marketNews null if this session has no news, like sec
      */
-    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca,
+    public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca, Provider databento,
                        Provider marketNews, Provider sec, Clock clock, ZoneId zone) {
         this.secrets = secrets;
         this.auth = auth;
         this.login = login;
         this.schwab = schwab;
         this.alpaca = alpaca;
+        this.databento = databento;
         this.marketNews = marketNews;
         this.sec = sec;
         this.clock = clock;
@@ -99,6 +104,10 @@ public final class Connections implements AutoCloseable {
 
     public boolean usesSchwab() {
         return auth != null;
+    }
+
+    public boolean usesDatabento() {
+        return databento != null;
     }
 
     public boolean usesNews() {
@@ -139,20 +148,30 @@ public final class Connections implements AutoCloseable {
     }
 
     public Line alpaca() {
-        if (alpacaKeys == null) {
+        return prices(alpaca, alpacaKeys, "add keys", "Add your key ID and secret key", "check keys", databento == null
+                ? "Keys stored. Connects when you load a symbol" : "Keys stored. Used for older candles and news");
+    }
+
+    public Line databento() {
+        return prices(databento, databentoKey, "add key", "Add your key", "check key", "Key stored. Connects when you load a symbol");
+    }
+
+    /** One that the trades and quotes come from. */
+    private static Line prices(Provider provider, Boolean stored, String add, String addFull, String check, String ready) {
+        if (stored == null) {
             return new Line(Light.UNKNOWN, "", "Checking");
         }
-        if (!alpacaKeys) {
-            return new Line(Light.ACTION, "add keys", "Add your key ID and secret key");
+        if (!stored) {
+            return new Line(Light.ACTION, add, addFull);
         }
-        FeedEvent.State s = alpaca.state.get();
+        FeedEvent.State s = provider.state.get();
         if (s != null && s.status() == FeedEvent.Status.FAILED) {
-            return new Line(Light.ACTION, "check keys", s.detail());
+            return new Line(Light.ACTION, check, s.detail());
         }
         if (s != null && s.status() == FeedEvent.Status.RECONNECTING) {
             return new Line(Light.BUSY, "retrying", "Reconnecting: " + s.detail());
         }
-        return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : "Keys stored. Connects when you load a symbol");
+        return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : ready);
     }
 
     public Line marketNews() {
@@ -213,6 +232,10 @@ public final class Connections implements AutoCloseable {
         }
     }
 
+    public boolean hasDatabentoKey() {
+        return Boolean.TRUE.equals(databentoKey);
+    }
+
     /** Blank values keep what is stored. Uses the Keychain, so never call it on the UI thread. */
     public void saveSchwabKeys(String key, String secret) throws IOException {
         boolean changed = save(SchwabAuth.APP_KEY, key) | save(SchwabAuth.APP_SECRET, secret);
@@ -233,6 +256,15 @@ public final class Connections implements AutoCloseable {
             if (hasAlpacaKeys()) {
                 alpaca.reconnect.run();
             }
+        });
+    }
+
+    /** Connects at once, which shows whether the key is right. */
+    public void saveDatabentoKey(String key) throws IOException {
+        save(DatabentoStream.KEY, key);
+        run(() -> {
+            readKeys();
+            databento.reconnect.run();
         });
     }
 
@@ -285,6 +317,9 @@ public final class Connections implements AutoCloseable {
             if (sec != null) {
                 contact = secrets.has(SecRest.CONTACT);
                 marketNewsKey = secrets.has(MarketNewsRest.KEY);
+            }
+            if (databento != null) {
+                databentoKey = secrets.has(DatabentoStream.KEY);
             }
             alpacaKeys = secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET);
         } catch (IOException | RuntimeException e) {

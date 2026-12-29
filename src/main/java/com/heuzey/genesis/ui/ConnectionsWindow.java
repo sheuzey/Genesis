@@ -110,7 +110,9 @@ final class ConnectionsWindow {
     private final Stage stage = new Stage();
     private final Connections connections;
     private final Card schwab = new Card("Schwab", "Prices on the ladder, your position and your orders", "App key", "App secret");
-    private final Card alpaca = new Card("Alpaca", "Trades in Time & Sales, older candles and news articles", "Key ID", "Secret key");
+    private final Card alpaca;
+    private final Card databento = new Card("Databento", "Live trades, the quotes of every exchange and halts. Needs the Standard plan, and one connection of its ten for each stock.",
+            "Save key", List.of("Key"), List.of(new PasswordField()));
     private final Card marketNews = new Card("MarketNewsAPI", "Optional. Press releases from Business Wire, PR Newswire, GlobeNewswire and others, and articles from "
             + "many publishers, as they come out. It costs $15 a month after a trial of 7 days. Get the key at marketnewsapi.com.",
             "Save key", List.of("Key"), List.of(new PasswordField()));
@@ -125,13 +127,19 @@ final class ConnectionsWindow {
 
     ConnectionsWindow(Connections connections) {
         this.connections = connections;
+        alpaca = new Card("Alpaca", connections.usesDatabento() ? "Older candles and news articles. The free plan is enough."
+                : "Trades in Time & Sales, older candles and news articles", "Key ID", "Secret key");
         alpaca.save.setOnAction(e -> save(alpaca, () -> connections.saveAlpacaKeys(alpaca.typed(0), alpaca.typed(1))));
+        databento.save.setOnAction(e -> save(databento, () -> connections.saveDatabentoKey(databento.typed(0))));
         marketNews.save.setOnAction(e -> save(marketNews, () -> connections.saveMarketNewsKey(marketNews.typed(0))));
         sec.save.setOnAction(e -> save(sec, () -> connections.saveContact(sec.typed(0))));
         VBox cards = new VBox(14);
         if (connections.usesSchwab()) {
             schwab();
             cards.getChildren().add(schwab);
+        }
+        if (connections.usesDatabento()) {
+            cards.getChildren().add(databento);
         }
         cards.getChildren().add(alpaca);
         cards.setPrefWidth(WIDTH);
@@ -151,7 +159,7 @@ final class ConnectionsWindow {
         stage.setScene(scene);
         stage.setOnHidden(e -> {
             // Nothing typed stays behind.
-            List.of(schwab, alpaca, marketNews, sec).forEach(Card::clear);
+            List.of(schwab, databento, alpaca, marketNews, sec).forEach(Card::clear);
             address.clear();
             connections.cancelLogin();
         });
@@ -268,7 +276,7 @@ final class ConnectionsWindow {
         update();
         if (!stage.isShowing()) {
             show(loginResult, "", Look.MUTED);
-            List.of(schwab, alpaca, marketNews, sec).forEach(c -> show(c.result, "", Look.MUTED));
+            List.of(schwab, databento, alpaca, marketNews, sec).forEach(c -> show(c.result, "", Look.MUTED));
             stage.show();
             // A key field in focus hides that its key is stored.
             if (connections.usesSchwab() && connections.hasSchwabKeys()) {
@@ -289,6 +297,9 @@ final class ConnectionsWindow {
     /** Called often, to keep up with the connections. */
     void update() {
         alpaca.show(connections.alpaca(), connections.hasAlpacaKeys());
+        if (connections.usesDatabento()) {
+            databento.show(connections.databento(), connections.hasDatabentoKey());
+        }
         if (connections.usesNews()) {
             marketNews.show(connections.marketNews(), connections.hasMarketNewsKey());
             sec.show(connections.sec(), connections.hasContact());
