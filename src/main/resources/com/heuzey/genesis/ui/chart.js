@@ -7,8 +7,10 @@ const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
 const GRID = 'rgba(139, 148, 158, 0.07)';
-/** Around each pane. The page's style makes the lines thicker, in the same color. */
+/** Around each pane, and around the strips in the page's style. */
 const FRAME = '#57606a';
+/** The height of a strip, and the least that a pane must have for one. */
+const STRIP = 22, LEAST = 56;
 const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, CLOSES = 7;
 /** How many rows the live series begin with. */
 const LIVE = 60;
@@ -180,8 +182,6 @@ function setup(chosen, newHeights) {
         // Each bar has the color of its candle.
         const volume = part(1, L.HistogramSeries, {...quiet, priceFormat: {type: 'volume'}, autoscaleInfoProvider: volumeScale},
             r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? UP : DOWN}));
-        // With room for the number above the bars.
-        volume.live.priceScale().applyOptions({scaleMargins: {top: 0.3, bottom: 0}});
         volume.whole = true;
         parts.push(volume);
     }
@@ -803,6 +803,7 @@ get('remove').addEventListener('click', () => {
 
 const text = (value, decimals) => value === null ? '–' : value.toFixed(decimals);
 const plain = (name, value) => `<span>${name} <b>${value}</b></span>`;
+const cell = (value, color = '#c9d1d9', name = '') => `<span>${name}<b style="color:${color}">${value}</b></span>`;
 const entry = (color, name, value) => `<span><i style="background:${color}"></i>${name} <b>${value}</b></span>`;
 
 function legend() {
@@ -814,15 +815,34 @@ function legend() {
         + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
-    get('volume').innerHTML = !r || !has('VOLUME') || small ? '' : plain('Volume', r[VOLUME].toLocaleString('en-US'));
     const macd = studies.find(s => s.kind === 'MACD');
-    get('macd').innerHTML = !r || !macd || small ? '' : entry(FAST, 'MACD', text(r[macd.column], digits + 1))
-        + entry(SLOW, 'Signal', text(r[macd.column + 1], digits + 1)) + plain('Histogram', text(histogram(r, macd), digits + 1));
+    strips({
+        volume: cell('Volume') + (r ? cell(r[VOLUME].toLocaleString('en-US'), r[CLOSE] >= r[OPEN] ? UP : DOWN) : ''),
+        macd: cell('MACD') + (r && macd ? cell(text(r[macd.column], digits + 1), FAST) + cell(text(r[macd.column + 1], digits + 1), SLOW, 'Signal ')
+            + cell(text(histogram(r, macd), digits + 1), histogram(r, macd) >= 0 ? UP : DOWN, 'Histogram ') : ''),
+    });
+}
+
+/** Puts each strip on top of its pane, and keeps what the pane draws below it. The library has no room between panes. */
+function strips(cells) {
+    const shown = below();
     let top = 0;
-    below().forEach((name, i) => {
-        // There is a line of one pixel between two panes.
-        top += chart.panes()[i].getHeight() + 1;
-        get(name).style.top = top + 7 + 'px';
+    Object.keys(cells).forEach(name => {
+        const strip = get(name), i = shown.indexOf(name) + 1;
+        strip.style.display = i > 0 ? 'flex' : 'none';
+        if (i > 0) {
+            top += chart.panes()[i - 1].getHeight();
+            const height = chart.panes()[i].getHeight(), fits = height >= LEAST;
+            strip.innerHTML = fits ? cells[name] : '';
+            strip.style.top = top + 'px';
+            strip.style.width = chart.timeScale().width() + 'px';
+            // There is a line of one pixel between two panes, under the strip.
+            top += 1;
+            const scale = chart.priceScale('right', i), free = Math.min(0.5, ((fits ? STRIP : 2) + 4) / Math.max(1, height));
+            if (Math.abs(scale.options().scaleMargins.top - free) > 0.001) {
+                scale.applyOptions({scaleMargins: {top: free, bottom: name === 'volume' ? 0 : 0.08}});
+            }
+        }
     });
 }
 
@@ -846,7 +866,12 @@ document.addEventListener('wheel', e => {
     }
 }, {capture: true, passive: true});
 
-// The user can drag the lines above the volume and the MACD. The app keeps where they end up.
+// The user can drag the lines above the volume and the MACD. The strips move along, and the app keeps where they end up.
+window.addEventListener('mousemove', e => {
+    if (chart && e.buttons) {
+        requestAnimationFrame(legend);
+    }
+});
 document.addEventListener('mouseup', () => setTimeout(() => {
     const [upper, ...lower] = chart ? chart.panes().map(p => p.getStretchFactor()) : [];
     const all = lower.reduce((sum, height) => sum + height, upper);
