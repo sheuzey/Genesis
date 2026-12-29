@@ -2,6 +2,7 @@ package com.heuzey.genesis.chart;
 
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.MarketHours;
 import com.heuzey.genesis.feed.PriceHistory;
 
 import java.time.DayOfWeek;
@@ -103,6 +104,22 @@ public enum Timeframe {
             }
             default -> Math.floorDiv(time, seconds()) * seconds();
         };
+    }
+
+    /** When regular hours begin and end within a candle, each from 0 to 1. Both are the same if none of it is in them. */
+    public record Regular(double from, double to) {
+
+        private static final Regular ALL = new Regular(0, 1);
+    }
+
+    /** @param start when the candle began. One of a day or more has nothing else, because it is made from regular hours */
+    public Regular regular(long start) {
+        if (!isIntraday()) {
+            return Regular.ALL;
+        }
+        LocalDate day = date(start);
+        return new Regular(Math.clamp((MarketHours.open(day) - start) / (double) seconds(), 0, 1),
+                Math.clamp((MarketHours.close(day) - start) / (double) seconds(), 0, 1));
     }
 
     /** How much of its candle has passed at this moment, from 0 to 1. A day counts from the first trades to the last. */

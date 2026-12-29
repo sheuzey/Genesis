@@ -38,7 +38,7 @@ final class MadeUpHistory {
             if (FeedInfo.isWeekend(t.toLocalDate()) || minute < 4 * 60 || minute >= 20 * 60) {
                 continue;
             }
-            boolean regular = minute >= 570 && minute < 960;
+            boolean regular = MarketHours.isRegular(time);
             Bar bar = before(random, time, price, (int) ((regular ? 900 : 300) * busier), (regular ? 20_000_000 : 4_000_000) * size);
             result.add(bar);
             price = bar.open();

@@ -9,6 +9,7 @@ import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.MarketState;
+import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.ladder.Depth;
@@ -57,7 +58,7 @@ public final class LadderPane extends BorderPane {
     /** For the price levels, which the user draws on the charts. */
     private final Drawings drawings;
     private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
-    private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::hoursChosen);
+    private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::offsetChosen, this::hoursChosen);
     private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
     private final OrderTicket ticket;
     private final MessageBar messageBar;
@@ -174,11 +175,17 @@ public final class LadderPane extends BorderPane {
         return orderBar.quantity();
     }
 
+    /** In cents. */
+    long offset() {
+        return orderBar.offset();
+    }
+
     /** Puts back what the user had set. */
-    void restore(int step, long quantity) {
+    void restore(int step, long quantity, long offset) {
         grid.step(step);
         titleBar.zoom(grid);
         orderBar.quantity(quantity);
+        orderBar.offset(offset);
     }
 
     // Symbol and view
@@ -407,13 +414,18 @@ public final class LadderPane extends BorderPane {
     /** What an order button would send at this moment. */
     private Intent intent(QuickOrder q) {
         return q.quote == null ? new Intent.Market(q.side, orderBar.quantity(), orderBar.hours())
-                : new Intent.AtQuote(q.side, q.quote, quote(q.atBid()), orderBar.quantity(), orderBar.hours());
+                : new Intent.AtQuote(q.side, q.quote, quote(q.atBid()), orderBar.offset() * Px.CENT, orderBar.quantity(), orderBar.hours());
     }
 
     /** The best bid or ask now, or 0. */
     private long quote(boolean bid) {
         Top top = market.top();
         return top == null ? 0 : bid ? top.bid() : top.ask();
+    }
+
+    private void offsetChosen() {
+        dirty = true;
+        quickBar.offset(orderBar.offset());
     }
 
     private void hoursChosen() {
@@ -516,7 +528,7 @@ public final class LadderPane extends BorderPane {
         }
         QuickOrder hovered = quickBar.hovered();
         if (hovered != null) {
-            return ghost(orders().decide(intent(hovered)), quoteRow(hovered.atBid()), quote(hovered.atBid()));
+            return ghost(orders().decide(intent(hovered)));
         }
         if (hoverRow >= 0) {
             long price = grid.priceAt(hoverRow);
@@ -531,19 +543,23 @@ public final class LadderPane extends BorderPane {
                 return ghost(orders().decide(click(side, price, control)), hoverRow, price);
             }
         }
-        Decision d = ticket.waiting();
-        if (d != null) {
-            boolean buy = d.request().instruction().side() == Side.BUY;
-            long price = d.request().price();
-            if (price == 0) {
-                return ghost(d, quoteRow(!buy), quote(!buy));
-            }
-            // A resting limit sits with its own side's sizes, and one that crosses with the other side's.
-            long row = d.request().type() == OrderRequest.Type.STOP ? grid.rowOf(price)
-                    : buy != d.crosses() ? grid.bidRow(price) : grid.askRow(price);
-            return ghost(d, grid.indexOf(row), price);
+        return ticket.waiting() == null ? null : ghost(ticket.waiting());
+    }
+
+    /** At the order's own price. */
+    private LadderCanvas.Ghost ghost(Decision d) {
+        if (d.request() == null) {
+            return null;
         }
-        return null;
+        boolean buy = d.request().instruction().side() == Side.BUY;
+        long price = d.request().price();
+        if (price == 0) {
+            return ghost(d, quoteRow(!buy), quote(!buy));
+        }
+        // A resting limit sits with its own side's sizes, and one that crosses with the other side's.
+        long row = d.request().type() == OrderRequest.Type.STOP ? grid.rowOf(price)
+                : buy != d.crosses() ? grid.bidRow(price) : grid.askRow(price);
+        return ghost(d, grid.indexOf(row), price);
     }
 
     private long quoteRow(boolean bid) {

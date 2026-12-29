@@ -84,7 +84,7 @@ final class LadderWindow {
         all.getItems().add(views);
         charts = new ChartArea(services, ladder::orders, this::cover, this::withoutCharts);
         ladder.onHint(() -> charts.expand(-1));
-        ladder.restore(place.settings().step(), place.settings().quantity());
+        ladder.restore(place.settings().step(), place.settings().quantity(), place.settings().offset());
         tape.restore(place.settings().minimumSize(), place.settings().columns());
         BorderPane root = new BorderPane(content);
         resources = new ResourceBadge(() -> windows.openJavaSettings(stage));
@@ -288,7 +288,7 @@ final class LadderWindow {
         double part = charts.isEmpty() ? 0 : settling > 0 ? share : all.getDividerPositions()[0];
         Dock<PaneSetup> layout = charts.setups();
         String symbol = context.symbol().orElse(null);
-        Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), tape.minimumSize(), tape.columns());
+        Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), ladder.offset(), tape.minimumSize(), tape.columns());
         if (!stage.isIconified() && !stage.isFullScreen()) {
             bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, part, layout, symbol, settings);
         }

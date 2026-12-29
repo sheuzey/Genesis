@@ -3,6 +3,7 @@ package com.heuzey.genesis.chart;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.MarketHours;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.TradeListener;
@@ -10,7 +11,6 @@ import com.heuzey.genesis.feed.TradeListener;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -41,9 +41,6 @@ public final class Candles implements DepthListener, TradeListener {
     private static final long READ_EVERY = 300;
     private static final long RETRY_SOON = 10;
     private static final long RETRY_LATER = 60;
-    // Regular hours, for the daily candle. On the few days that close early it also counts trades after the close.
-    private static final LocalTime OPEN = LocalTime.of(9, 30);
-    private static final LocalTime CLOSE = LocalTime.of(16, 0);
 
     private final String symbol;
     private final PriceHistory history;
@@ -256,7 +253,7 @@ public final class Candles implements DepthListener, TradeListener {
         if (t != Timeframe.DAY) {
             parts.addAll(days.subList(Timeline.find(days, t.start(Timeframe.midnight(day))), days.size()));
         }
-        today.values().stream().filter(b -> isRegular(b.time())).forEach(parts::add);
+        today.values().stream().filter(b -> MarketHours.isRegular(b.time())).forEach(parts::add);
         return t.join(parts);
     }
 
@@ -268,11 +265,6 @@ public final class Candles implements DepthListener, TradeListener {
             case CONNECTING, LIVE -> past(t) == null ? failure != null ? failure : "Loading…"
                     : past(t).isEmpty() && today.isEmpty() ? "No price history for " + symbol : null;
         };
-    }
-
-    private static boolean isRegular(long time) {
-        LocalTime t = Instant.ofEpochSecond(time).atZone(MARKET).toLocalTime();
-        return !t.isBefore(OPEN) && t.isBefore(CLOSE);
     }
 
     @Override
