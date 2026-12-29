@@ -801,7 +801,6 @@ get('remove').addEventListener('click', () => {
 const text = (value, decimals) => value === null ? '–' : value.toFixed(decimals);
 const plain = (name, value) => `<span>${name} <b>${value}</b></span>`;
 const entry = (color, name, value) => `<span><i style="background:${color}"></i>${name} <b>${value}</b></span>`;
-const short = v => v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : String(v);
 
 function legend() {
     const last = cut ? Math.min(rows.length - 1, Math.max(0, Math.floor(chart.timeScale().getVisibleLogicalRange()?.to ?? 0))) : rows.length - 1;
@@ -812,7 +811,7 @@ function legend() {
         + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
-    get('volume').innerHTML = !r || !has('VOLUME') || small ? '' : plain('Volume', short(r[VOLUME]));
+    get('volume').innerHTML = !r || !has('VOLUME') || small ? '' : plain('Volume', r[VOLUME].toLocaleString('en-US'));
     const macd = studies.find(s => s.kind === 'MACD');
     get('macd').innerHTML = !r || !macd || small ? '' : entry(FAST, 'MACD', text(r[macd.column], digits + 1))
         + entry(SLOW, 'Signal', text(r[macd.column + 1], digits + 1)) + plain('Histogram', text(histogram(r, macd), digits + 1));
