@@ -194,6 +194,7 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 | Flatten | Cancels all orders in the symbol, then closes the position |
 | Reverse | Flattens, then opens the same size on the other side |
 
+- **Offset ¢** adds cents to the price of a buy, or takes them off a sell, for Join Bid, Buy Ask, Sell Bid and Join Ask. With 3, Buy Ask sends a limit 3¢ above the ask, so it still fills if the price moves away a little. The limit is only the worst price you accept: an order fills at the market's price if that is better. The buttons show the offset, it stays when you load another stock, and each window remembers its own. The other buttons and clicks on the ladder do not use it.
 - **Auto Send** is off at every launch, so each order asks first. Escape dismisses the question.
 - **REG** orders work in regular hours only. **EXT** orders also work pre-market and after hours.
 - Outside regular hours, Flatten and Reverse use a limit 0.5% through the bid or ask, because market orders are not accepted then. It may not fill completely.

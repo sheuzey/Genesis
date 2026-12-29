@@ -40,16 +40,17 @@ public final class SavedWindows {
      * @param expanded    which chart (or the news) fills the window, counted as in {@link Dock#items}, or -1
      * @param step        how many price steps one ladder row covers
      * @param quantity    shares per order
+     * @param offset      how many cents beyond the quote the order buttons go
      * @param minimumSize the smallest trade on the tape
      * @param columns     each tape column's part of the width, or empty for the usual ones
      */
-    public record Settings(int expanded, int step, long quantity, long minimumSize, List<Double> columns) {
+    public record Settings(int expanded, int step, long quantity, long offset, long minimumSize, List<Double> columns) {
 
-        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, List.of());
+        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, 0, List.of());
 
         /** For another window that opens beside this one, with another symbol. */
         Settings another() {
-            return new Settings(-1, 1, DEFAULT.quantity, minimumSize, columns);
+            return new Settings(-1, 1, DEFAULT.quantity, DEFAULT.offset, minimumSize, columns);
         }
     }
 
@@ -117,7 +118,7 @@ public final class SavedWindows {
                 w.put("symbol", s.symbol);
             }
             Settings t = s.settings;
-            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity)
+            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity).put("offset", t.offset)
                     .put("minimumSize", t.minimumSize).putArray("columns");
             t.columns.forEach(columns::add);
         }
@@ -150,6 +151,7 @@ public final class SavedWindows {
         w.path("columns").forEach(c -> columns.add(c.asDouble(0)));
         return new Settings(w.path("expanded").asInt(usual.expanded), w.path("step").asInt(usual.step),
                 Math.clamp(w.path("quantity").asLong(usual.quantity), 0, OrderBar.MOST_SHARES),
+                Math.clamp(w.path("offset").asLong(usual.offset), 0, OrderBar.MOST_CENTS),
                 Math.clamp(w.path("minimumSize").asLong(usual.minimumSize), 0, TapePane.MOST_MINIMUM), List.copyOf(columns));
     }
 

@@ -59,8 +59,23 @@ public final class OrderRules {
         if (i.price() <= 0) {
             return Decision.blocked(i, i.quote() == Intent.Quote.BID ? "There is no bid right now" : "There is no ask right now");
         }
-        return check(i, new OrderRequest(c.symbol, Instruction.of(i.side(), c.position.shares()), Type.LIMIT, i.price(), i.shares(),
+        long price = offset(i);
+        if (price <= 0) {
+            return Decision.blocked(i, "The offset is more than the price");
+        }
+        return check(i, new OrderRequest(c.symbol, Instruction.of(i.side(), c.position.shares()), Type.LIMIT, price, i.shares(),
                 i.hours()), true, null, c);
+    }
+
+    /** The limit with the offset. If that is between two valid prices, the one closer to the quote, so it never costs more than asked for. */
+    private static long offset(Intent.AtQuote i) {
+        if (i.offset() == 0) {
+            return i.price();
+        }
+        boolean buy = i.side() == Side.BUY;
+        long price = i.price() + (buy ? i.offset() : -i.offset());
+        long over = Math.floorMod(price, Px.tick(price));
+        return over == 0 ? price : buy ? price - over : price - over + Px.tick(price);
     }
 
     private Decision market(Intent.Market i, Context c) {
