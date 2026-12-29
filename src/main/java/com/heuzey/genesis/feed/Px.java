@@ -7,6 +7,7 @@ import java.math.RoundingMode;
 public final class Px {
 
     public static final long DOLLAR = 10_000;
+    public static final long CENT = 100;
 
     private Px() {
     }
@@ -22,7 +23,7 @@ public final class Px {
 
     /** The quoting step at this price: a cent, or $0.0001 below one dollar. */
     public static long tick(long price) {
-        return price < DOLLAR ? 1 : 100;
+        return price < DOLLAR ? 1 : CENT;
     }
 
     public static String format(long units) {

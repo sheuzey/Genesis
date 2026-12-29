@@ -1,0 +1,214 @@
+package com.heuzey.genesis.ui;
+
+import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.feed.DepthFeed;
+import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.DepthListener.Borrow;
+import com.heuzey.genesis.feed.DepthListener.Shorting;
+import com.heuzey.genesis.feed.DepthListener.Top;
+import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.feed.SymbolContext;
+import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.feed.TradeListener;
+import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.orders.OrderDesk;
+import com.heuzey.genesis.orders.OrderLog;
+import com.heuzey.genesis.orders.OrderManager;
+import com.heuzey.genesis.orders.OrderRules;
+import com.heuzey.genesis.orders.SessionClock;
+import com.heuzey.genesis.orders.SimulatedGateway;
+import com.heuzey.genesis.orders.TradingDay;
+import com.heuzey.genesis.testing.Fx;
+import com.heuzey.genesis.testing.TestClock;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Labeled;
+import javafx.scene.control.TextField;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.heuzey.genesis.testing.Wait.until;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** The controls of the ladder, clicked as a user would, against the simulated broker. The market is 99.95 bid, 100.05 ask. */
+class LadderPaneTest {
+
+    private DepthListener feed;
+    private SimulatedGateway broker;
+    private OrderDesk desk;
+    private OrderManager orders;
+    private LadderPane ladder;
+    @TempDir
+    private Path folder;
+
+    @BeforeAll
+    static void toolkit() {
+        Fx.start();
+    }
+
+    @BeforeEach
+    void start() throws Exception {
+        TestClock time = new TestClock();
+        time.now = Instant.parse("2026-01-05T15:00:00Z");
+        SessionClock clock = new SessionClock(time, TradingDay::standard);
+        broker = new SimulatedGateway(clock, Duration.ZERO, 1_000);
+        desk = new OrderDesk(broker, broker, new OrderRules(), clock, OrderLog.NONE, OrderManager.Timing.NORMAL, null);
+        orders = desk.manager();
+        DepthFeed depth = broker.watching(new DepthFeed() {
+            @Override
+            public void subscribe(String symbol, DepthListener listener) {
+                feed = listener;
+            }
+
+            @Override
+            public void unsubscribe(DepthListener listener) {
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+        SymbolContext context = new SymbolContext();
+        Fx.run(() -> {
+            ladder = new LadderPane(context, depth, noTrades(), new Drawings(folder.resolve("drawings.json"), "test"), orders);
+            new Scene(ladder, 740, 800);
+            context.load("TEST");
+        });
+        feed.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
+        feed.onShorting(new Shorting("TEST", Borrow.EASY, null, false));
+        feed.onTop(new Top("TEST", px("99.95"), px("100.05"), px("100.00"), 0, Arrival.now()));
+        until("the account", () -> orders.account() != null);
+        Fx.run(() -> ladder.frame(1));
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        Fx.run(() -> ladder.close());
+        desk.close();
+        broker.close();
+    }
+
+    private static TradeFeed noTrades() {
+        return new TradeFeed() {
+            @Override
+            public FeedInfo info() {
+                return FeedInfo.REPLAY;
+            }
+
+            @Override
+            public void subscribe(String symbol, TradeListener listener) {
+            }
+
+            @Override
+            public void unsubscribe(TradeListener listener) {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static long px(String price) {
+        return Px.of(new BigDecimal(price));
+    }
+
+    private static <N extends Node> List<N> all(Parent in, Class<N> kind) {
+        List<N> found = new ArrayList<>();
+        for (Node n : in.getChildrenUnmodifiable()) {
+            if (kind.isInstance(n)) {
+                found.add(kind.cast(n));
+            } else if (n instanceof Parent p) {
+                found.addAll(all(p, kind));
+            }
+        }
+        return found;
+    }
+
+    private ButtonBase button(String text) {
+        List<ButtonBase> found = all(ladder, ButtonBase.class).stream().filter(b -> b.getText().equals(text)).toList();
+        assertEquals(1, found.size(), text);
+        return found.getFirst();
+    }
+
+    /** Clicks a button and returns what the ladder asks. */
+    private String ask(String text) throws Exception {
+        Fx.run(() -> {
+            button(text).fire();
+            ladder.frame(System.nanoTime());
+        });
+        return all(ladder, Labeled.class).stream().map(Labeled::getText).filter(t -> t != null && t.startsWith("Send ") && t.endsWith("?")).findFirst().orElse("nothing");
+    }
+
+    private void type(int box, String text) throws Exception {
+        Fx.run(() -> all(ladder, TextField.class).get(box).setText(text));
+    }
+
+    @Test
+    void theOffsetMakesBuysPayMoreAndSalesBringLess() throws Exception {
+        assertEquals("Send BUY +100 LMT at 99.95?", ask("Join Bid"));
+        type(1, "3");
+        assertEquals("Send BUY +100 LMT at 99.98?", ask("Join Bid +3¢"));
+        assertEquals("Send BUY +100 MKTBL LMT at 100.08?", ask("Buy Ask +3¢"));
+        assertEquals("Send SHORT -100 MKTBL LMT at 99.92?", ask("Sell Bid -3¢"));
+        assertEquals("Send SHORT -100 LMT at 100.02?", ask("Join Ask -3¢"));
+        assertEquals("Send BUY +100 MKT?", ask("Buy MKT"));
+        type(1, "");
+        assertEquals("Send BUY +100 MKTBL LMT at 100.05?", ask("Buy Ask"));
+    }
+
+    @Test
+    void anOrderWithAnOffsetFillsAtTheMarketsPrice() throws Exception {
+        type(1, "10");
+        Fx.run(() -> button("Auto Send: off").fire());
+        Fx.run(() -> button("Buy Ask +10¢").fire());
+        until("the fill", () -> orders.account().position().shares().signum() > 0);
+        assertEquals(0, new BigDecimal("100.05").compareTo(orders.account().position().averagePrice()));
+    }
+
+    @Test
+    void anOrderThatWaitsForSendKeepsItsPrice() throws Exception {
+        type(1, "3");
+        ask("Join Bid +3¢");
+        type(1, "50");
+        Fx.run(() -> button("Send").fire());
+        until("the order", () -> orders.working().size() == 1);
+        assertEquals(px("99.98"), orders.working().getFirst().price());
+    }
+
+    @Test
+    void theOffsetGoesUpAndDownByACentAndStopsAtZero() throws Exception {
+        List<ButtonBase> up = all(ladder, ButtonBase.class).stream().filter(b -> b.getText().equals("▲")).toList();
+        List<ButtonBase> down = all(ladder, ButtonBase.class).stream().filter(b -> b.getText().equals("▼")).toList();
+        assertTrue(down.get(1).isDisabled());
+        Fx.run(() -> {
+            up.get(1).fire();
+            up.get(1).fire();
+        });
+        assertEquals(2, ladder.offset());
+        assertEquals(100, ladder.quantity());
+        Fx.run(() -> {
+            down.get(1).fire();
+            down.get(1).fire();
+        });
+        assertEquals(0, ladder.offset());
+        assertTrue(down.get(1).isDisabled());
+        assertNotNull(button("Join Bid"));
+        type(1, "9999");
+        assertTrue(up.get(1).isDisabled());
+    }
+}

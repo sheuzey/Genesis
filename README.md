@@ -74,8 +74,10 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - The arrows at the top right of a chart make it fill the window, and put it back. The ladder and tape keep running behind it.
 - 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9) and EMAs of any length from 2 to 500, also for each chart on its own. A new chart has volume, VWAP, MACD and the 9 and 20 EMA.
-- The top left of a chart shows the open, high, low, close, range (high minus low) and volume of the candle under the mouse, or of the newest one.
+- Volume and MACD have their own sections below the candles, volume first. Each volume bar is green or red like its candle. The closing auction at 4 PM is so large that its bar is cut off at the top, or the other bars would shrink to nothing; point at it for its number. Drag the lines between the sections to resize them.
+- The top left of a chart shows the open, high, low, close and range (high minus low) of the candle under the mouse, or of the newest one. The volume and the MACD show their numbers in their own sections.
 - Your average price and open orders as lines
+- Pre-market and after hours have a light gray background, so regular hours stand out. That also goes for nights, weekends and holidays, and for the afternoon of days when the market closes at 1 PM. It fades away as you zoom out so far that days are only a few pixels wide.
 - **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch. The color box beside the two buttons sets one color for all of them, on every chart and the ladder.
 - **Zoom out as far as the history goes**, on every timeframe: scroll down on the chart. When the candles no longer fit, larger ones take over, from 5 minutes up to a month, and the top left says which ("Weekly candles"). The studies are then worked out from those. Zoom in and the smaller ones come back. Prices rescale to what is in view.
 - Daily, weekly and monthly candles go back as far as Schwab has prices, for older companies to the 1980s. Smaller ones go back to 2016 and load as you scroll to the left or zoom in. Years back, a 1-minute chart stops at larger candles, because millions of small ones would have to load first. **Latest** returns to the newest candle.
@@ -194,6 +196,7 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 | Flatten | Cancels all orders in the symbol, then closes the position |
 | Reverse | Flattens, then opens the same size on the other side |
 
+- **Offset ¢** adds cents to the price of a buy, or takes them off a sell, for Join Bid, Buy Ask, Sell Bid and Join Ask. With 3, Buy Ask sends a limit 3¢ above the ask, so it still fills if the price moves away a little. The limit is only the worst price you accept: an order fills at the market's price if that is better. The buttons show the offset, it stays when you load another stock, and each window remembers its own. The other buttons and clicks on the ladder do not use it.
 - **Auto Send** is off at every launch, so each order asks first. Escape dismisses the question.
 - **REG** orders work in regular hours only. **EXT** orders also work pre-market and after hours.
 - Outside regular hours, Flatten and Reverse use a limit 0.5% through the bid or ask, because market orders are not accepted then. It may not fill completely.

@@ -1,18 +1,23 @@
-// Draws what ChartPane sends. A row is [time, open, high, low, close, volume, ...the numbers of each study], with null
-// where there is none. Times are New York time written as if it were UTC, because the library only shows UTC.
+// Draws what ChartPane sends. A row is [time, open, high, low, close, volume, opens, closes, ...the numbers of each study],
+// with null where there is none. Regular hours begin and end within the candle at opens and closes, each from 0 to 1. Times are New York time written as if it were UTC, because the library only shows UTC.
 // The app has more rows than it sends: this page tells it what the user looks at, and gets the rows around that.
 'use strict';
 
 const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
-const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5;
+const GRID = 'rgba(139, 148, 158, 0.07)';
+/** Around each pane. The page's style makes the lines thicker, in the same color. */
+const FRAME = '#57606a';
+const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, CLOSES = 7;
 /** How many rows the live series begin with. */
 const LIVE = 60;
 /** Pixels from one candle to the next: at first, and how close they can get while larger ones are on their way. */
 const SPACING = 6, CLOSEST = 0.05;
 /** Empty places after the newest candle: at first, and at least. */
 const AFTER = 6, ROOM = 2;
+/** The closing auction prints within this many seconds. */
+const AUCTION = 600;
 
 let chart = null;
 /** As sent: kind, name, color, and column, the place of the study's first number in a row. */
@@ -32,6 +37,10 @@ let pointed = null;
 /** Where the crosshair is: a point, and its pane. Or null. */
 let cross = null;
 let marks = [];
+/** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
+let outside = [];
+/** The places of the candles that can have the closing auction. */
+let auctions = new Set();
 let lines = [];
 /** The view to go back to after a new setup, or null. */
 let back = null;
@@ -39,8 +48,8 @@ let back = null;
 let cut = false;
 /** The timer that will tell the app about a new view, or null. */
 let telling = null;
-/** The MACD's part of the height, as the app knows it. */
-let lower = 0;
+/** The volume's and the MACD's parts of the height, as the app knows them. */
+let heights = {};
 /** What the user drew: an id with a price, or with two ends, each a place among the rows and a price. */
 let drawn = [];
 /** The color of all of it, as the user chose it, and one for text on it. */
@@ -63,6 +72,8 @@ const CATCH = 9;
 
 const get = id => document.getElementById(id);
 const has = kind => studies.some(s => s.kind === kind);
+/** The studies with a pane of their own below the candles, from top to bottom. */
+const below = () => ['volume', 'macd'].filter(name => has(name.toUpperCase()));
 
 /** The time at a place among the rows, which can be before the first or after the last one. */
 function timeAt(place) {
@@ -117,14 +128,15 @@ function tell() {
 
 /**
  * Starts over with these studies. The rows must follow, because their columns belong to the studies.
- * The last number is the part of the height that the MACD gets.
+ * The heights are the parts of it that the volume and the MACD get, if they are there.
  */
-function setup(chosen, macdShare) {
+function setup(chosen, newHeights) {
     back = look() || back;
     if (chart) {
         chart.remove();
     }
     studies = chosen;
+    heights = newHeights;
     rows = [];
     lines = [];
     pointed = null;
@@ -134,12 +146,13 @@ function setup(chosen, macdShare) {
         autoSize: true,
         layout: {
             background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: 11, fontFamily: '-apple-system, sans-serif',
-            panes: {separatorColor: '#30363d', separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
+            panes: {separatorColor: FRAME, separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
         },
-        grid: {vertLines: {color: '#161b22'}, horzLines: {color: '#161b22'}},
+        // See-through, so that it also shows on the gray background.
+        grid: {vertLines: {color: GRID}, horzLines: {color: GRID}},
         crosshair: {mode: L.CrosshairMode.Normal},
-        rightPriceScale: {borderColor: '#21262d', minimumWidth: 64},
-        timeScale: {borderColor: '#21262d', rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
+        rightPriceScale: {borderColor: FRAME, minimumWidth: 64},
+        timeScale: {borderColor: FRAME, rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
     });
 
     const quiet = {lastValueVisible: false, priceLineVisible: false};
@@ -154,24 +167,27 @@ function setup(chosen, macdShare) {
 
     // From back to front.
     parts = [];
-    if (has('VOLUME')) {
-        const volume = part(0, L.HistogramSeries, {...quiet, priceScaleId: 'volume', priceFormat: {type: 'volume'}},
-            r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? 'rgba(63, 185, 80, 0.35)' : 'rgba(248, 81, 73, 0.35)'}));
-        volume.live.priceScale().applyOptions({scaleMargins: {top: 0.82, bottom: 0}});
-        volume.whole = true;
-        parts.push(volume);
-    }
     const main = part(0, L.CandlestickSeries, {upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false},
         r => ({time: r[TIME], open: r[OPEN], high: r[HIGH], low: r[LOW], close: r[CLOSE]}));
     candles = main.live;
-    candles.priceScale().applyOptions({scaleMargins: {top: 0.1, bottom: has('VOLUME') ? 0.2 : 0.06}});
+    candles.priceScale().applyOptions({scaleMargins: {top: 0.1, bottom: 0.06}});
     parts.push(main);
     for (const s of studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP')) {
         // They never change the price scale. One far away, such as the VWAP on a strong day, would flatten the candles.
         parts.push(part(0, L.LineSeries, {...line(s.color), autoscaleInfoProvider: () => null}, point(s.column)));
     }
+    if (has('VOLUME')) {
+        // Each bar has the color of its candle.
+        const volume = part(1, L.HistogramSeries, {...quiet, priceFormat: {type: 'volume'}, autoscaleInfoProvider: volumeScale},
+            r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? UP : DOWN}));
+        // With room for the number above the bars.
+        volume.live.priceScale().applyOptions({scaleMargins: {top: 0.3, bottom: 0}});
+        volume.whole = true;
+        parts.push(volume);
+    }
+    const lowest = below().length;
     for (const s of studies.filter(s => s.kind === 'MACD')) {
-        parts.push(part(1, L.HistogramSeries, quiet, (r, i) => {
+        parts.push(part(lowest, L.HistogramSeries, quiet, (r, i) => {
             const value = histogram(r, s);
             if (value === null) {
                 return {time: r[TIME]};
@@ -181,11 +197,11 @@ function setup(chosen, macdShare) {
             const grows = before === null || Math.abs(value) >= Math.abs(before);
             return {time: r[TIME], value, color: (value >= 0 ? 'rgba(63, 185, 80, ' : 'rgba(248, 81, 73, ') + (grows ? 0.75 : 0.35) + ')'};
         }));
-        parts.push(part(1, L.LineSeries, line(SLOW), point(s.column + 1)), part(1, L.LineSeries, line(FAST), point(s.column)));
-        chart.panes()[0].setStretchFactor(1 - macdShare);
-        chart.panes()[1].setStretchFactor(macdShare);
-        lower = macdShare;
+        parts.push(part(lowest, L.LineSeries, line(SLOW), point(s.column + 1)), part(lowest, L.LineSeries, line(FAST), point(s.column)));
     }
+    const lower = below().map(name => heights[name]);
+    // The candles always keep some room.
+    [Math.max(0.1, lower.reduce((left, height) => left - height, 1)), ...lower].forEach((height, i) => chart.panes()[i].setStretchFactor(height));
 
     chart.subscribeCrosshairMove(e => {
         const place = e.time === undefined ? undefined : places.get(e.time);
@@ -204,6 +220,7 @@ function setup(chosen, macdShare) {
     mark(marks);
     tags = [];
     candles.attachPrimitive(sketch);
+    chart.panes().forEach(pane => pane.attachPrimitive({paneViews: () => [shade]}));
 }
 
 const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd.column] - row[macd.column + 1];
@@ -229,6 +246,7 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
     caught = null;
     places = new Map(rows.map((r, i) => [r[TIME], i]));
     pointed = under !== null && places.has(under) ? places.get(under) : null;
+    findOutside();
     if (ends && rows.length) {
         ends.forEach((time, i) => draft.ends[i][0] = placeAt(time));
     } else if (draft && draft.ends && view && places.has(view.time)) {
@@ -286,6 +304,8 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
     refresh();
     tell();
     legend();
+    // Once more when the panes have their heights.
+    requestAnimationFrame(legend);
 }
 
 /**
@@ -305,6 +325,7 @@ function limit(all) {
 
 /** Changes the newest rows, or adds some. */
 function update(changed) {
+    const before = rows.length;
     for (const row of changed) {
         const newest = rows.length === 0 || row[TIME] >= rows[rows.length - 1][TIME];
         let i = places.get(row[TIME]);
@@ -315,9 +336,80 @@ function update(changed) {
         rows[i] = row;
         parts.forEach(p => p.live.update(p.value(row, i), !newest));
     }
+    if (rows.length !== before) {
+        findOutside();
+    }
     pointAt(near);
     legend();
 }
+
+/**
+ * Up to the largest volume in view. The closing auction can have a hundred times the shares of any other minute, which
+ * would leave nothing to see of the others. So its bar is only a little higher than they are, and cut off at the top.
+ */
+function volumeScale() {
+    const range = chart.timeScale().getVisibleLogicalRange();
+    let most = 0, auction = 0;
+    for (let i = Math.max(0, Math.ceil(range?.from ?? 0)); i <= Math.min(rows.length - 1, range?.to ?? -1); i++) {
+        if (auctions.has(i)) {
+            auction = Math.max(auction, rows[i][VOLUME]);
+        } else {
+            most = Math.max(most, rows[i][VOLUME]);
+        }
+    }
+    const top = Math.max(most, most > 0 ? Math.min(auction, 1.2 * most) : auction);
+    return top > 0 ? {priceRange: {minValue: 0, maxValue: top}} : null;
+}
+
+function findOutside() {
+    outside = [];
+    auctions = new Set();
+    let open = false, closed = -Infinity;
+    rows.forEach((row, i) => {
+        if (open && row[CLOSES] < 1) {
+            closed = row[TIME];
+        }
+        open = row[OPENS] < 1 && row[CLOSES] === 1;
+        if (row[TIME] - closed < AUCTION) {
+            auctions.add(i);
+        }
+        // A candle has the room from half a place before its own to half a place after it.
+        const left = i - 0.5;
+        for (const [from, to] of [[left, left + row[OPENS]], [left + row[CLOSES], left + 1]]) {
+            const last = outside[outside.length - 1];
+            if (last && last[1] === from) {
+                last[1] = to;
+            } else if (from < to) {
+                outside.push([from, to]);
+            }
+        }
+    });
+    const last = outside[outside.length - 1];
+    if (last && !cut && last[1] === rows.length - 0.5) {
+        // The empty part after the newest candle looks like the session that is on now.
+        last[1] = Infinity;
+    }
+}
+
+/** Behind everything else, in each pane. */
+const shade = {
+    zOrder: () => 'bottom',
+    renderer: () => ({draw: target => target.useBitmapCoordinateSpace(({context, bitmapSize, horizontalPixelRatio}) => {
+        if (outside.length === 0) {
+            return;
+        }
+        // Zoomed far out, days get so narrow that this would only be stripes.
+        const day = chart.timeScale().options().barSpacing * rows.length / outside.length;
+        context.fillStyle = `rgba(139, 148, 158, ${0.12 * Math.min(1, Math.max(0, (day - 8) / 16))})`;
+        for (const [from, to] of outside) {
+            const left = Math.max(0, Math.round(across(from) * horizontalPixelRatio));
+            const right = to === Infinity ? bitmapSize.width : Math.min(bitmapSize.width, Math.round(across(to) * horizontalPixelRatio));
+            if (left < right) {
+                context.fillRect(left, 0, right - left, bitmapSize.height);
+            }
+        }
+    })}),
+};
 
 /** Prices to mark: [price, color, title]. */
 function mark(prices) {
@@ -712,7 +804,6 @@ get('remove').addEventListener('click', () => {
 const text = (value, decimals) => value === null ? '–' : value.toFixed(decimals);
 const plain = (name, value) => `<span>${name} <b>${value}</b></span>`;
 const entry = (color, name, value) => `<span><i style="background:${color}"></i>${name} <b>${value}</b></span>`;
-const short = v => v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : String(v);
 
 function legend() {
     const last = cut ? Math.min(rows.length - 1, Math.max(0, Math.floor(chart.timeScale().getVisibleLogicalRange()?.to ?? 0))) : rows.length - 1;
@@ -720,21 +811,25 @@ function legend() {
     // In a small chart only the studies, or the text would cover the candles.
     const small = get('chart').clientWidth < 420 || get('chart').clientHeight < 240;
     get('prices').innerHTML = !r ? '' : (note ? `<span class="note">${note}</span>` : '') + (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
-        + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + (has('VOLUME') ? plain('Vol', short(r[VOLUME])) : '') + '<br>')
+        + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
+    get('volume').innerHTML = !r || !has('VOLUME') || small ? '' : plain('Volume', r[VOLUME].toLocaleString('en-US'));
     const macd = studies.find(s => s.kind === 'MACD');
     get('macd').innerHTML = !r || !macd || small ? '' : entry(FAST, 'MACD', text(r[macd.column], digits + 1))
         + entry(SLOW, 'Signal', text(r[macd.column + 1], digits + 1)) + plain('Histogram', text(histogram(r, macd), digits + 1));
-    if (macd) {
-        get('macd').style.top = chart.panes()[0].getHeight() + 6 + 'px';
-    }
+    let top = 0;
+    below().forEach((name, i) => {
+        // There is a line of one pixel between two panes.
+        top += chart.panes()[i].getHeight() + 1;
+        get(name).style.top = top + 7 + 'px';
+    });
 }
 
 get('latest').addEventListener('click', () => cut ? alert('latest') : chart.timeScale().scrollToRealTime());
 new ResizeObserver(() => {
     if (chart) {
-        legend();
+        requestAnimationFrame(legend);
         limit(whole);
         tell();
     }
@@ -751,14 +846,18 @@ document.addEventListener('wheel', e => {
     }
 }, {capture: true, passive: true});
 
-// The user can drag the line above the MACD. The app keeps where it ends up.
+// The user can drag the lines above the volume and the MACD. The app keeps where they end up.
 document.addEventListener('mouseup', () => setTimeout(() => {
-    const [upper, macd] = chart ? chart.panes().map(p => p.getStretchFactor()) : [];
-    const share = macd / (upper + macd);
-    if (Math.abs(share - lower) > 0.002) {
-        lower = share;
-        alert('macd ' + share.toFixed(3));
-    }
+    const [upper, ...lower] = chart ? chart.panes().map(p => p.getStretchFactor()) : [];
+    const all = lower.reduce((sum, height) => sum + height, upper);
+    below().forEach((name, i) => {
+        const height = lower[i] / all;
+        if (Math.abs(height - heights[name]) > 0.002) {
+            heights[name] = height;
+            alert(name + ' ' + height.toFixed(3));
+            legend();
+        }
+    });
 }), true);
 
 // The TradingView logo is a link. A page can only ask the app to open it.

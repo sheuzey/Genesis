@@ -235,7 +235,50 @@ class OrdersTest {
     }
 
     private Decision atQuote(Side side, Intent.Quote quote, String price, Hours hours) {
-        return orders.decide(new Intent.AtQuote(side, quote, px(price), 100, hours));
+        return atQuote(side, quote, price, 0, hours);
+    }
+
+    private Decision atQuote(Side side, Intent.Quote quote, String price, int cents, Hours hours) {
+        return orders.decide(new Intent.AtQuote(side, quote, px(price), cents * Px.CENT, 100, hours));
+    }
+
+    private static String shown(Decision d) {
+        return d.label() + " " + Px.format(d.request().price());
+    }
+
+    @Test
+    void anOffsetGoesFurtherIntoTheMarket() throws Exception {
+        assertEquals("BUY +100 LMT 100.00", shown(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 1, Hours.REG)));
+        assertEquals("BUY +100 MKTBL LMT 100.01", shown(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 2, Hours.REG)));
+        assertEquals("BUY +100 MKTBL LMT 100.06", shown(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", 5, Hours.REG)));
+        assertEquals("SHORT -100 MKTBL LMT 99.94", shown(atQuote(Side.SELL, Intent.Quote.BID, "99.99", 5, Hours.REG)));
+        assertEquals("SHORT -100 LMT 100.00", shown(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", 1, Hours.REG)));
+        assertEquals("There is no ask right now", atQuote(Side.BUY, Intent.Quote.ASK, "0", 5, Hours.REG).blocked());
+        // It fills at the market's price, not at the limit.
+        send(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", 5, Hours.REG));
+        fillUntil("the buy", () -> held() == 100);
+        assertEquals(0, new BigDecimal("100.01").compareTo(orders.account().position().averagePrice()));
+    }
+
+    @Test
+    void anOffsetAlwaysGivesAPriceThatExists() {
+        // Below a dollar there are smaller steps than above it.
+        quote("0.9950", "0.9975", "0.9950");
+        assertEquals("BUY +100 MKTBL LMT 1.00", shown(atQuote(Side.BUY, Intent.Quote.ASK, "0.9975", 1, Hours.REG)));
+        assertEquals("SHORT -100 MKTBL LMT 0.985", shown(atQuote(Side.SELL, Intent.Quote.BID, "0.9950", 1, Hours.REG)));
+        quote("0.0100", "0.0200", "0.0100");
+        assertEquals("The offset is more than the price", atQuote(Side.SELL, Intent.Quote.BID, "0.0100", 1, Hours.REG).blocked());
+    }
+
+    @Test
+    void theOtherRulesLookAtThePriceWithTheOffset() {
+        shorting(Borrow.EASY, true);
+        assertNull(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", 1, Hours.REG).blocked());
+        assertTrue(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", 2, Hours.REG).blocked().contains("restriction"));
+        at("08:00");
+        assertNull(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 1, Hours.REG).blocked());
+        assertTrue(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 2, Hours.REG).blocked().contains("EXT"));
+        assertEquals("BUY +100 MKTBL LMT EXT 100.01", shown(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 2, Hours.EXT)));
     }
 
     @Test

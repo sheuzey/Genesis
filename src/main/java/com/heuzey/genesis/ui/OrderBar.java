@@ -2,28 +2,26 @@ package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.orders.Hours;
-import javafx.geometry.Pos;
 import javafx.scene.control.Button;
-import javafx.scene.control.Label;
-import javafx.scene.control.TextField;
-import javafx.scene.control.TextFormatter;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.VBox;
 
 import java.util.List;
 
-/** How the next order goes out: its size, regular or extended hours, and whether it asks first. */
+/** How the next order goes out: its size, how far beyond the quote, regular or extended hours, and whether it asks first. */
 final class OrderBar {
 
-    private static final int STEP = 200;
-    /** The most the quantity box has room for. */
-    static final long MOST_SHARES = 999_999;
+    private static final int SHARE_DIGITS = 6;
+    private static final int CENT_DIGITS = 4;
+    /** The most that the two boxes have room for. */
+    static final long MOST_SHARES = StepBox.most(SHARE_DIGITS);
+    static final long MOST_CENTS = StepBox.most(CENT_DIGITS);
 
-    private final TextField quantity = new TextField("100");
+    private final StepBox quantity;
+    private final StepBox offset;
     private final ToggleButton regular = new ToggleButton("REG");
     private final ToggleButton extended = new ToggleButton("EXT");
     private final ToggleButton autoSend = new ToggleButton("Auto Send: off");
@@ -31,28 +29,22 @@ final class OrderBar {
 
     /**
      * @param onQuantity called after the size changed
+     * @param onOffset   called after the offset changed
      * @param onHours    called after REG or EXT was chosen, by the user or by {@link #choose}
      */
-    OrderBar(Runnable onQuantity, Runnable onHours) {
-        quantity.setPrefColumnCount(5);
-        quantity.getStyleClass().add(Styles.SMALL);
-        quantity.setTextFormatter(new TextFormatter<>(c -> c.getControlNewText().matches("\\d{0,6}") ? c : null));
-        Button up = arrow("▲", STEP);
-        Button down = arrow("▼", -STEP);
-        quantity.textProperty().addListener((o, before, now) -> {
-            up.setDisable(quantity() + STEP > MOST_SHARES);
-            down.setDisable(quantity() == 0);
-            onQuantity.run();
-        });
-        HBox box = new HBox(2, new Label("Qty "), quantity, new VBox(1, up, down));
-        box.setAlignment(Pos.CENTER_LEFT);
-        bar.left(box);
+    OrderBar(Runnable onQuantity, Runnable onOffset, Runnable onHours) {
+        quantity = new StepBox("Qty", SHARE_DIGITS, 200, "shares", onQuantity);
+        quantity.value(100);
+        offset = new StepBox("Offset ¢", CENT_DIGITS, 1, "cent", onOffset).emptyForZero()
+                .help("Cents added to the price of a buy, or taken off a sell, for Join Bid, Buy Ask, Sell Bid and Join Ask");
+        bar.left(quantity);
         for (int preset : new int[]{100, 300, 500, 1_000, 2_000}) {
             Button b = new Button(preset < 1_000 ? String.valueOf(preset) : preset / 1_000 + "k");
             Look.small(b);
-            b.setOnAction(e -> quantity.setText(String.valueOf(preset)));
+            b.setOnAction(e -> quantity.value(preset));
             bar.left(b);
         }
+        bar.left(offset);
         hoursButtons(onHours);
         Look.small(autoSend);
         autoSend.setTooltip(new Tooltip("When off, every order asks first"));
@@ -84,29 +76,25 @@ final class OrderBar {
         hours.selectedToggleProperty().addListener((o, before, now) -> onHours.run());
     }
 
-    /** One of the two small buttons beside the quantity. It stops at zero, where nothing can be sent. */
-    private Button arrow(String text, int by) {
-        Button b = new Button(text);
-        b.setFocusTraversable(false);
-        b.setStyle("-fx-font-size: 7; -fx-padding: 0; -fx-background-radius: 3; -fx-border-radius: 3;");
-        b.setMinSize(20, 13);
-        b.setPrefSize(20, 13);
-        b.setMaxSize(20, 13);
-        b.setTooltip(new Tooltip((by > 0 ? "Add " : "Take off ") + Math.abs(by) + " shares"));
-        b.setOnAction(e -> quantity.setText(String.valueOf(Math.max(0, quantity() + by))));
-        return b;
-    }
-
     FlowBar view() {
         return bar;
     }
 
     long quantity() {
-        return quantity.getText().isEmpty() ? 0 : Long.parseLong(quantity.getText());
+        return quantity.value();
     }
 
     void quantity(long shares) {
-        quantity.setText(String.valueOf(shares));
+        quantity.value(shares);
+    }
+
+    /** In cents. */
+    long offset() {
+        return offset.value();
+    }
+
+    void offset(long cents) {
+        offset.value(cents);
     }
 
     Hours hours() {

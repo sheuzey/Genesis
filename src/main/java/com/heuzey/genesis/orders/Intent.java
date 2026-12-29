@@ -14,11 +14,12 @@ public sealed interface Intent {
     }
 
     /**
-     * A limit at the current bid or ask, from one of the order buttons.
+     * A limit at the current bid or ask, or a little beyond it, from one of the order buttons.
      *
-     * @param price the bid or ask at the moment of the click, 0 if there was none
+     * @param price  the bid or ask at the moment of the click, 0 if there was none
+     * @param offset how much more a buy may pay, or how much less a sale may bring. Never negative
      */
-    record AtQuote(Side side, Quote quote, long price, long shares, Hours hours) implements Intent {
+    record AtQuote(Side side, Quote quote, long price, long offset, long shares, Hours hours) implements Intent {
     }
 
     enum Quote {

@@ -5,7 +5,7 @@ import com.heuzey.genesis.ui.TableCanvas.Cells;
 import com.heuzey.genesis.ui.TableCanvas.Column;
 import com.heuzey.genesis.ui.TableCanvas.Heading;
 import com.heuzey.genesis.ui.TableCanvas.Row;
-import javafx.application.Platform;
+import com.heuzey.genesis.testing.Fx;
 import javafx.event.Event;
 import javafx.event.EventType;
 import javafx.scene.input.MouseButton;
@@ -28,8 +28,7 @@ class TableCanvasTest {
 
     @BeforeAll
     static void toolkit() {
-        Platform.startup(() -> {
-        });
+        Fx.start();
     }
 
     @BeforeEach
