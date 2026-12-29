@@ -4,6 +4,7 @@ import com.heuzey.genesis.chart.Timeframe.Regular;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static com.heuzey.genesis.chart.Timeframe.*;
 import static com.heuzey.genesis.feed.FeedInfo.MARKET;
@@ -42,6 +43,18 @@ class TimeframeTest {
         assertEquals(ALL, regular(M5, "2026-12-24T12:55"));
         assertEquals(AFTER, regular(M5, "2026-12-24T13:00"));
         assertEquals(new Regular(0, 0.25), regular(H4, "2026-12-24T12:00"));
+    }
+
+    @Test
+    void nothingIsRegularOnAWeekendOrHoliday() {
+        for (String day : List.of("2026-12-25", "2026-12-26", "2026-12-27")) {
+            for (String time : List.of("08:00", "09:00", "12:00", "16:00")) {
+                for (Timeframe size : List.of(M1, M30, H1, H4)) {
+                    Regular r = regular(size, day + "T" + time);
+                    assertEquals(r.from(), r.to(), day + " " + time + " " + size);
+                }
+            }
+        }
     }
 
     @Test
