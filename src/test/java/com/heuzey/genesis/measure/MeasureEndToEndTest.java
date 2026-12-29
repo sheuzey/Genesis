@@ -268,6 +268,13 @@ class MeasureEndToEndTest {
     }
 
     @Test
+    void measuresTheTradesOfAllExchangesUnlessAskedOtherwise() throws Exception {
+        assertEquals(0, new MeasureCli(access()).dispatch(new String[]{"run", "TEST", "--only", "alpaca", "--minutes", "0.01"}));
+        String report = Files.readString(dir.resolve("docs/feed-measurements.md"));
+        assertTrue(report.contains("| Alpaca sip trades | 1 |"), report);
+    }
+
+    @Test
     void previewChecksOrdersWithoutPlacingAny() throws Exception {
         try (FakeSchwab fake = new FakeSchwab()) {
             MeasureCli cli = new MeasureCli(Access.of(HttpClient.newHttpClient(), secrets, fake.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(),

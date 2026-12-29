@@ -28,7 +28,8 @@ Gradle itself needs an installed JDK 17 or later to start. If `JAVA_HOME` points
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew build    # compile, test and package
-./gradlew run      # launch the app on Alpaca's IEX feed
+./gradlew run      # launch the app on Alpaca's paid feed of all exchanges
+./gradlew run --args='--feed=iex'              # the same on Alpaca's free feed
 ./gradlew run --args='--feed=replay --debug'   # made-up market, 5,000 trades in one second every 10 s
 ./gradlew run --args='--feed=replay --time=08:30'  # the same, starting in pre-market
 ./gradlew run --args='--view-only'             # real Schwab position and orders, no order entry

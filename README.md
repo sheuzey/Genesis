@@ -84,7 +84,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - The **News** button in the top bar shows or hides the headlines for the window's symbol, newest first, with new ones as they come in and older ones as you scroll down. Click a headline to read its story or open the article in the browser, if the source has them.
 - The panel sits to the left of the ladder with the charts. Dock it, resize it or make it fill the window in the same way.
 - **Show** picks what to list: articles, press releases, SEC filings, and insider trades with other routine filings. The last group is off at first, because there are many of them. Each window remembers its choice.
-- Articles, mostly from Benzinga, come from Alpaca: older ones back to 2015, and new ones over its live stream. If your Alpaca plan does not have the stream, Genesis finds new ones by asking every 10 seconds. Schwab's live feed adds its newest headlines. Schwab's own documentation does not mention that feed, so it could change or stop.
+- Articles come from Alpaca: older ones, which go back to April 2026 and are all from fiscal.ai, and new ones over its live stream. If your Alpaca plan does not have the stream, Genesis finds new ones by asking every 10 seconds. Schwab's live feed adds its newest headlines. Schwab's own documentation does not mention that feed, so it could change or stop.
 - Press releases from Business Wire, PR Newswire, GlobeNewswire and other wires come from [MarketNewsAPI](https://marketnewsapi.com), as do articles from many publishers, back to 2000. It is optional and costs $15 a month after a 7-day trial. New ones arrive over its live stream. Press releases have their full text, and articles have a summary and a link. Notices from law firms that look for plaintiffs are left out.
 - News that several sources have is listed once.
 - Filings come from the SEC's free service, often back to the 1990s. Genesis looks for new ones every 30 seconds, and for large banks every few minutes, because their lists are long. Each says what it is about, such as "Results; Investor information (8-K)", and links to the document. The many notes that banks sell are left out.
@@ -149,7 +149,7 @@ Pick a run configuration:
 | Run configuration | What it does |
 |---|---|
 | `Genesis (replay)` | The simulated market |
-| `Genesis (live IEX)` | Live data, starting with simulated orders |
+| `Genesis (live)` | Live data, starting with simulated orders |
 | `Genesis (view only)` | Your real Schwab position and orders, without order entry |
 | `Check 1: connections` | Tests the Schwab login, account access and market hours, and shows how far back prices go |
 | `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
@@ -165,8 +165,8 @@ Pass these through `--args='...'`:
 
 | Option | Effect |
 |---|---|
-| `--feed=iex` | Live trades from Alpaca's free IEX feed, with Schwab depth. This is the default. |
-| `--feed=sip` | The same with trades from all US exchanges. Needs a paid Alpaca plan. |
+| `--feed=sip` | Live trades from all US exchanges, with Schwab depth. This is the default, and needs a paid Alpaca plan. |
+| `--feed=iex` | The same with only the trades on IEX, from Alpaca's free plan |
 | `--feed=test` | Alpaca's test stream |
 | `--feed=replay` | The simulated market |
 | `--time=08:30` | Starting time of the simulated market, in New York |
@@ -200,7 +200,7 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 
 ## Live data
 
-You need a Schwab developer app with Trader API access (callback `https://127.0.0.1:8182`) and an Alpaca account.
+You need a Schwab developer app with Trader API access (callback `https://127.0.0.1:8182`) and an Alpaca account. Trades of all exchanges need a paid Alpaca plan. With a free one, start Genesis with `--feed=iex`.
 
 1. Start Genesis with `./gradlew run` and click **Schwab / Alpaca** in the top bar.
 2. Paste the keys from Schwab and Alpaca and save them.
@@ -210,7 +210,7 @@ You need a Schwab developer app with Trader API access (callback `https://127.0.
 
 Open ladders then connect by themselves. A Schwab login lasts about 7 days. The top bar turns orange a day before it ends, and logging in again at any time renews it.
 
-Keys, logins and the email address are kept only in the macOS Keychain, never in this repository. The free IEX feed covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
+Keys, logins and the email address are kept only in the macOS Keychain, never in this repository. The paid feed runs from 4:00 AM to 8:00 PM ET. The free one, IEX, covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
 The same from the terminal, plus five checks:
 

@@ -29,6 +29,9 @@ public final class AlpacaStream extends SocketStream {
     public static final String KEY_ID = "alpaca-key-id";
     public static final String SECRET = "alpaca-secret-key";
     static final String NO_KEYS = "No Alpaca keys stored";
+    /** Trades and quotes of all US exchanges, which need a paid plan. Used unless the user picks another feed. */
+    public static final String ALL_EXCHANGES = "sip";
+    private static final int NOT_IN_PLAN = 409;
 
     /** Opens a logged-in stream. Runs off the UI thread, so it may read the Keychain. */
     @FunctionalInterface
@@ -37,7 +40,7 @@ public final class AlpacaStream extends SocketStream {
     }
 
     /** Wrong keys, a bad symbol, too many symbols, or something that this account does not have. */
-    private static final Set<Integer> PERMANENT = Set.of(400, 402, 405, 409, 410);
+    private static final Set<Integer> PERMANENT = Set.of(400, 402, 405, NOT_IN_PLAN, 410);
 
     /** What the exchanges say about halts, their reopening, and the price limits that cause some of them. */
     public static final String STATUSES = "statuses";
@@ -178,7 +181,8 @@ public final class AlpacaStream extends SocketStream {
             step.get(seconds, TimeUnit.SECONDS);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof ErrorMessage m) {
-                throw new ServiceException("Alpaca " + name + " failed: code " + m.code + ", " + m.getMessage(), PERMANENT.contains(m.code));
+                String hint = m.code == NOT_IN_PLAN ? ". Your Alpaca plan does not include this. The free feed is iex" : "";
+                throw new ServiceException("Alpaca " + name + " failed: code " + m.code + ", " + m.getMessage() + hint, PERMANENT.contains(m.code));
             }
             throw new IOException("Alpaca " + name + " failed: " + e.getCause().getMessage());
         } catch (TimeoutException e) {

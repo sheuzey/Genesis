@@ -32,7 +32,9 @@ class AlpacaTradeFeedTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private final AtomicInteger connections = new AtomicInteger();
     private volatile Connection connection;
-    private volatile boolean refuseKeys;
+    private static final String WRONG_KEYS = "[{\"T\":\"error\",\"code\":402,\"msg\":\"auth failed\"}]";
+    /** The answer to a login that fails, or null. */
+    private volatile String refusal;
     /** What was asked about halts, and what of it the account does not have. */
     private final List<String> haltRequests = new CopyOnWriteArrayList<>();
     private volatile String refuseHalts = "none";
@@ -49,8 +51,7 @@ class AlpacaTradeFeedTest {
             public void connected(Connection c, String head) throws Exception {
                 connections.incrementAndGet();
                 c.send("[{\"T\":\"success\",\"msg\":\"connected\"}]");
-                c.send(refuseKeys ? "[{\"T\":\"error\",\"code\":402,\"msg\":\"auth failed\"}]"
-                        : "[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
+                c.send(refusal != null ? refusal : "[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
                 connection = c;
             }
 
@@ -162,14 +163,25 @@ class AlpacaTradeFeedTest {
     }
 
     @Test
+    void aFeedThatThePlanLacksStopsAndNamesTheFreeOne() throws Exception {
+        refusal = "[{\"T\":\"error\",\"code\":409,\"msg\":\"insufficient subscription\"}]";
+        feed.subscribe("TEST", inbox);
+        until("failure", () -> model.state().status() == Status.FAILED);
+        assertEquals("Alpaca login failed: code 409, insufficient subscription. Your Alpaca plan does not include this. The free feed is iex",
+                model.state().detail());
+        Thread.sleep(300);
+        assertEquals(1, connections.get());
+    }
+
+    @Test
     void wrongKeysStopInsteadOfRetrying() throws Exception {
-        refuseKeys = true;
+        refusal = WRONG_KEYS;
         feed.subscribe("TEST", inbox);
         until("failure", () -> model.state().status() == Status.FAILED);
         assertEquals("Alpaca login failed: code 402, auth failed", model.state().detail());
         Thread.sleep(300);
         assertEquals(1, connections.get());
-        refuseKeys = false;
+        refusal = null;
         feed.subscribe("TEST", inbox);
         until("live", () -> model.state().status() == Status.LIVE);
     }
@@ -197,11 +209,11 @@ class AlpacaTradeFeedTest {
 
     @Test
     void newKeysConnectAtOnceEvenWithoutASymbol() throws Exception {
-        refuseKeys = true;
+        refusal = WRONG_KEYS;
         assertNull(feed.connection());
         feed.connect(true);
         until("the refusal", () -> feed.connection() != null && feed.connection().status() == Status.FAILED);
-        refuseKeys = false;
+        refusal = null;
         feed.connect(true);
         until("the connection", () -> feed.connection().status() == Status.LIVE);
         int before = connections.get();
