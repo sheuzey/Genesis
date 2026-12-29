@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -339,5 +340,49 @@ class CandlesTest {
         candles.tick(List.of(Timeframe.M1));
         assertEquals(1, candles.past(Timeframe.M1).size());
         assertTrue(candles.today(Timeframe.M1).isEmpty());
+    }
+
+    // With live trades of all exchanges
+
+    private void trade(Instant at, String price, boolean setsLast) {
+        candles.on(new FeedEvent.Trade("TEST", 0, "XNYS", new BigDecimal(price), BigDecimal.TEN, at, Arrival.now(), setsLast));
+    }
+
+    @Test
+    void liveTradesSetThePricesAndQuotesAddTheShares() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        quote(100_000, 5_000);
+        trade(NOW, "10.00", true);
+        trade(NOW.plusSeconds(1), "10.04", true);
+        trade(NOW.plusSeconds(2), "10.02", true);
+        trade(NOW.plusSeconds(3), "12.00", false);
+        // Schwab's last price is older than the trades.
+        quote(100_100, 5_300);
+        Bar b = newest(Timeframe.M1);
+        assertEquals(List.of(MINUTE, 100_000L, 100_400L, 100_000L, 100_200L, 300L), List.of(b.time(), b.open(), b.high(), b.low(), b.close(), b.volume()));
+    }
+
+    @Test
+    void aLateTradeDoesNotChangeAFinishedMinute() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        Bar done = bar(MINUTE, 100_000, 100_400, 99_900, 100_200, 900);
+        candles.onMinute(done);
+        trade(NOW, "10.50", true);
+        assertEquals(done, newest(Timeframe.M1));
+        trade(NOW.plusSeconds(60), "10.03", true);
+        assertEquals(MINUTE + 60, newest(Timeframe.M1).time());
+    }
+
+    @Test
+    void withoutTradesTheQuotesSetThePricesAgain() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        quote(100_000, 5_000);
+        trade(NOW, "10.00", true);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", NOW));
+        quote(100_700, 5_100);
+        assertEquals(100_700, newest(Timeframe.M1).close());
     }
 }

@@ -17,6 +17,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
 | 6. Login screen | Done; not yet tried with a real Schwab login |
 | Charts | In use with live Schwab data; the older prices from Alpaca are not yet tried |
+| Databento for live prices | Built, as an option; not yet tried with a real account |
 | Halts on the ladder | Done on the simulated market; not yet seen with a real halt |
 | News | In use with live Schwab data. Alpaca's archive and live stream, MarketNewsAPI and the SEC filings are not yet tried with real accounts |
 | Blotter | Done on the simulated market; not yet compared with a real day at Schwab |
@@ -25,7 +26,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 ## What it does
 
 **Ladder**
-- Market depth added up at each price, from the NYSE and Nasdaq books. Schwab sends it about once a second.
+- Market depth added up at each price, from the NYSE and Nasdaq books. Schwab sends it about once a second. With [Databento](#databento-instead-of-alpacas-paid-plan) it is the best quote of every exchange, live.
 - The best bid, best ask and last price live from Alpaca's feed of all exchanges, or from Schwab when that is newer. The order buttons use the same prices.
 - Row steps from $0.01 to $100
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
@@ -42,9 +43,10 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 
 - After a volatility pause it counts down to the earliest reopening, and shows the range in which the stock can reopen: `REOPEN HIGH` and `REOPEN LOW` on the ladder, with a line beside the prices in between. An arrow points to the ones out of sight. `REFERENCE` is the price that the exchange works out the range from: the limit that caused the pause, which is usually close to the last trade. It is not where the stock is expected to open.
 - If the exchange finds no price in the range, the pause takes 5 minutes more and the range gets wider on one side. The bar says so, but the new price on that side is not known. After a second time the stock can reopen at any moment.
-- Other halts, such as for news, show the reason, without a countdown or a range. Nasdaq has a range for those too, but Alpaca does not send it.
+- Other halts, such as for news, show the reason, without a countdown or a range. Nasdaq has a range for those too, but Alpaca does not send it. Databento does.
 - The reason, the range and the reference price come from Alpaca, and Genesis works out the range by the exchanges' rules. Alpaca does not say which of its plans include these messages; `./measure halts` finds out. Without them the ladder only shows that the stock is halted, which comes from Schwab.
-- Neither service has the expected opening price or the number of shares on each side (the imbalance). The exchanges sell those as separate feeds.
+- With Databento the range is the one that the exchange itself sends, also after the pause got longer.
+- None of these services has the expected opening price or the number of shares on each side (the imbalance). The exchanges sell those as separate feeds.
 - Genesis does not hold orders back during a halt: real ones go to Schwab as always. Simulated orders wait and fill after the reopening.
 
 **Orders** (simulated, or real after clicking **Go live**)
@@ -79,7 +81,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch. The color box beside the two buttons sets one color for all of them, on every chart and the ladder.
 - **Zoom out as far as the history goes**, on every timeframe: scroll down on the chart. When the candles no longer fit, larger ones take over, from 5 minutes up to a month, and the top left says which ("Weekly candles"). The studies are then worked out from those. Zoom in and the smaller ones come back. Prices rescale to what is in view.
 - Daily, weekly and monthly candles go back as far as Schwab has prices, for older companies to the 1980s. Smaller ones go back to 2016 and load as you scroll to the left or zoom in. Years back, a 1-minute chart stops at larger candles, because millions of small ones would have to load first. **Latest** returns to the newest candle.
-- Prices come from Schwab, and for the older minute candles from Alpaca, whose free plan is enough. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
+- Prices come from Schwab, and for the older minute candles from Alpaca, whose free plan is enough. With a feed of all exchanges the newest candle follows each trade; otherwise it follows Schwab's quotes, about once a second. Minute charts include pre-market and after hours, and so do their studies. VWAP starts over each day with the first pre-market trade.
 
 **News**
 - The **News** button in the top bar shows or hides the headlines for the window's symbol, newest first, with new ones as they come in and older ones as you scroll down. Click a headline to read its story or open the article in the browser, if the source has them.
@@ -100,7 +102,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
 - The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one. The blotter also returns if it was open.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
-- The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
+- The top bar shows whether Schwab and Alpaca, or Databento, are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor. Click it to [choose how much memory](#memory-and-other-java-options) Genesis may take.
 
 ## Try it
@@ -151,12 +153,14 @@ Pick a run configuration:
 |---|---|
 | `Genesis (replay)` | The simulated market |
 | `Genesis (live)` | Live data, starting with simulated orders |
+| `Genesis (Databento)` | Live data from Databento instead of Alpaca, with simulated orders only |
 | `Genesis (view only)` | Your real Schwab position and orders, without order entry |
 | `Check 1: connections` | Tests the Schwab login, account access and market hours, and shows how far back prices go |
 | `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
 | `Check 3: news` | Asks for a symbol and lists the news that each source has for it. Quit Genesis first. |
 | `Check 4: news speed` | Listens for 5 minutes to all new press releases from MarketNewsAPI and all new articles from Alpaca, and shows how long after publication they arrive and who is first. Quit Genesis first. |
 | `Check 5: halts` | Listens for 10 minutes to the halts of all stocks, and shows which of the messages about them your Alpaca plan has. Best on a trading day right after 9:30 AM ET, when most pauses happen. Quit Genesis first. |
+| `Check 6: Databento history` | Asks for a symbol, says what it takes from your Databento credit, and checks one past minute. See [below](#databento-instead-of-alpacas-paid-plan). |
 | `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
 | `Package (DMG)` | Builds the DMG, in `build/packages` |
 
@@ -168,6 +172,7 @@ Pass these through `--args='...'`:
 |---|---|
 | `--feed=sip` | Live trades from all US exchanges, with Schwab depth. This is the default, and needs a paid Alpaca plan. |
 | `--feed=iex` | The same with only the trades on IEX, from Alpaca's free plan |
+| `--feed=databento` | Live trades, the quotes of every exchange and halts from [Databento](#databento-instead-of-alpacas-paid-plan). Real orders are not offered on it yet. |
 | `--feed=test` | Alpaca's test stream |
 | `--feed=replay` | The simulated market |
 | `--time=08:30` | Starting time of the simulated market, in New York |
@@ -213,7 +218,7 @@ Open ladders then connect by themselves. A Schwab login lasts about 7 days. The 
 
 Keys, logins and the email address are kept only in the macOS Keychain, never in this repository. The paid feed runs from 4:00 AM to 8:00 PM ET. The free one, IEX, covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
-The same from the terminal, plus five checks:
+The same from the terminal, plus six checks:
 
 ```bash
 ./measure keys     # store the keys
@@ -223,13 +228,29 @@ The same from the terminal, plus five checks:
 ./measure speed    # compare how fast new press releases and articles arrive
 ./measure halts    # check which messages about halts Alpaca sends
 ./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
+./measure databento SYMBOL    # check one past minute from Databento
 ```
 
 `./measure run SYMBOL` records how fast each feed delivers and adds the result to [docs/feed-measurements.md](docs/feed-measurements.md).
 
+### Databento instead of Alpaca's paid plan
+
+Schwab sends the depth only once a second, and Alpaca only has the best quote of the whole market. [Databento](https://databento.com) has the quote of every exchange live, together with all trades and halts. `--feed=databento` uses it for the ladder, Time & Sales, halts and the newest candle. Schwab still supplies your account, borrow status and the history of the charts, and its depth takes over whenever Databento is not connected. Alpaca's free plan is then enough, for older minute candles and news.
+
+1. Create an account at databento.com and an API key. A new account has $125 of credit for past data.
+2. Store the key with `./measure keys`.
+3. Run `Check 6: Databento history`, or `./measure databento SPY 2026-12-28T13:47` for a minute of your choice, in New York time. It says what the minute costs and asks before it downloads anything. The best of the exchanges' quotes should agree with the official best quote nearly all the time. Databento sells past data by its size, also without a monthly plan, if it is more than a day old. Whether the credit covers this dataset before you have passed the questionnaire is not certain.
+4. Live data needs the Standard plan, $199 a month in December 2026, and a short questionnaire about private use. Then start `Genesis (Databento)`.
+
+- Apart from that check, Genesis never downloads Databento's past data, which is billed by usage. The live connection sends up to the last day of quotes and halts of a stock when you load it; look at **Data usage** in your Databento account after the first day to see that this costs nothing extra.
+- It only offers simulated orders for now, until its prices have been compared with thinkorswim.
+- Each stock takes one of the ten connections that the plan allows.
+- Databento leaves out corrections and cancellations of trades, and trades of less than one share.
+- The depth is each exchange's best price, not all orders behind it. Schwab's books have the same.
+
 ### Real orders
 
-Click **Go live** at the top right. There is no further question: that window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on the live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
+Click **Go live** at the top right. There is no further question: that window turns red, its Auto Send goes off, and its orders now go to Schwab with real money. Other windows stay as they are. This is only offered on Alpaca's live feeds, and every launch and every new window starts simulated. Work through [the checklist](docs/first-live-orders.md) with 1 share first.
 
 - An order that gets no clear answer is never sent again. Genesis looks for it, and blocks new orders in that symbol until it is found or you confirm that it does not exist.
 - Orders placed in thinkorswim appear on the ladder too. Good-till-cancelled and linked orders can be cancelled but not dragged, because Genesis would turn them into plain day orders.
@@ -253,7 +274,7 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `orders` | Order rules, sessions, the simulated broker |
 | `blotter` | The day's orders and the profit or loss of each stock, without UI code |
 | `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
-| `schwab`, `alpaca`, `marketnews`, `sec` | Connections to the four services. Only `SchwabGateway` can send real orders. |
+| `schwab`, `alpaca`, `databento`, `marketnews`, `sec` | Connections to the five services. Only `SchwabGateway` can send real orders. |
 | `net` | JSON, file and WebSocket helpers |
 | `connections` | What is connected, and what is missing. No UI code |
 | `secrets` | Keys and logins in the macOS Keychain |

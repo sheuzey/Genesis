@@ -4,6 +4,8 @@ import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.PriceHistory;
+import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.feed.TradeListener;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -28,11 +30,12 @@ import static com.heuzey.genesis.feed.FeedInfo.MARKET;
  * The candles of one symbol, for all charts of a window. Days before today come from the price history, once per
  * timeframe, and older ones piece by piece while a chart asks for them. The largest candles are put together from smaller
  * ones. Today is kept as one-minute candles, whatever the charts show: they too are read at first, and then the live quotes
- * build the newest one until the feed sends that minute in its final form.
+ * build the newest one until the feed sends that minute in its final form. With live trades of all exchanges those set its
+ * prices, and the quotes only add the shares, which they have in full.
  *
  * <p>Feed threads write and the UI thread reads.
  */
-public final class Candles implements DepthListener {
+public final class Candles implements DepthListener, TradeListener {
 
     /** Reading today again fills any gap and picks up corrections. All times here are in seconds. */
     private static final long READ_EVERY = 300;
@@ -53,6 +56,10 @@ public final class Candles implements DepthListener {
     private FeedEvent.State feed = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
     /** The day's volume in the last quote, or -1 before the first one. */
     private long lastVolume = -1;
+    /** Whether the trades themselves come, too. */
+    private boolean trades;
+    /** The newest minute that is known in its final form. */
+    private long finished;
 
     private final Set<Timeframe> reading = EnumSet.noneOf(Timeframe.class);
     private final Set<Timeframe> wantOlder = EnumSet.noneOf(Timeframe.class);
@@ -102,6 +109,7 @@ public final class Candles implements DepthListener {
             day = date;
             past.clear();
             today.clear();
+            finished = 0;
             reading.clear();
             wantOlder.clear();
             readingOlder.clear();
@@ -277,7 +285,7 @@ public final class Candles implements DepthListener {
         lastVolume = top.volume();
         long minute = Timeframe.M1.start(top.arrival().wall().getEpochSecond());
         if (shares > 0 && Timeframe.date(minute).equals(day)) {
-            today.merge(minute, Bar.first(minute, top.last(), shares), (bar, first) -> bar.then(first));
+            today.merge(minute, Bar.first(minute, top.last(), shares), (bar, first) -> trades ? bar.with(first.volume(), first.traded()) : bar.then(first));
             version++;
         }
     }
@@ -287,7 +295,22 @@ public final class Candles implements DepthListener {
         // On connecting the feed can repeat the last minute of an earlier day.
         if (Timeframe.date(minute.time()).equals(day)) {
             today.put(minute.time(), minute);
+            finished = Math.max(finished, minute.time());
             version++;
+        }
+    }
+
+    /** From a feed of all exchanges only: the last price of one of them is not the last price of the stock. */
+    @Override
+    public synchronized void on(FeedEvent event) {
+        if (event instanceof FeedEvent.State s) {
+            trades = s.status() == FeedEvent.Status.LIVE;
+        } else if (event instanceof FeedEvent.Trade t && t.setsLast()) {
+            long minute = Timeframe.M1.start(t.time().getEpochSecond());
+            if (minute > finished && Timeframe.date(minute).equals(day)) {
+                today.merge(minute, Bar.first(minute, Px.of(t.price()), 0), Bar::then);
+                version++;
+            }
         }
     }
 

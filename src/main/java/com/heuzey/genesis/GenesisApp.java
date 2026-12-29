@@ -9,6 +9,7 @@ import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
 import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.databento.DatabentoFeed;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedEvent;
@@ -67,12 +68,14 @@ import java.util.function.Supplier;
 
 /**
  * Entry point. {@code --feed=} picks the data: sip (default, all exchanges, needs a paid Alpaca plan) or iex
- * (free) for live trades with Schwab depth, test for Alpaca's test stream, or replay for a made-up market. {@code --debug}
- * opens the timing box, which Cmd+D also toggles. It never shows on the real feeds.
+ * (free) for live trades with Schwab depth, databento for trades and live depth from Databento, test for Alpaca's test
+ * stream, or replay for a made-up market. {@code --debug} opens the timing box, which Cmd+D also toggles. It never shows
+ * on the real feeds.
  *
  * <p>Orders are simulated at every launch. On the real feeds the user can switch to real ones with the Go live button in
- * the window. No option does that. {@code --view-only} shows the real position and orders, without order entry.
- * {@code --time=08:30} sets the replay's starting time in New York, to try the other sessions.
+ * the window, but not yet with Databento, whose prices have to be checked first. No option does that. {@code --view-only}
+ * shows the real position and orders, without order entry. {@code --time=08:30} sets the replay's starting time in New
+ * York, to try the other sessions.
  */
 public class GenesisApp extends Application {
 
@@ -142,6 +145,7 @@ public class GenesisApp extends Application {
             case "test" -> testStream(launch);
             case "iex" -> real(FeedInfo.IEX, launch);
             case "sip" -> real(FeedInfo.SIP, launch);
+            case "databento" -> real(null, launch);
             default -> throw new IllegalArgumentException("Unknown feed: " + launch.feed);
         };
     }
@@ -149,7 +153,7 @@ public class GenesisApp extends Application {
     private static Setup replay(Launch launch) {
         ReplayFeed replay = new ReplayFeed();
         SessionClock clock = SessionClock.weekdays(startingAt(launch.time));
-        return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, null, null, () -> {
+        return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, false, null, null, () -> {
         }, new CopyOnWriteArrayList<>());
     }
 
@@ -158,9 +162,9 @@ public class GenesisApp extends Application {
         SecretStore secrets = new KeychainSecretStore();
         AlpacaTradeFeed trades = trades(FeedInfo.TEST, launch, http(), secrets);
         Connections connections = new Connections(secrets, null, null, null, new Connections.Provider(trades::connection, () -> trades.connect(true)),
-                null, null, Clock.systemUTC(), ZoneId.systemDefault());
+                null, null, null, Clock.systemUTC(), ZoneId.systemDefault());
         String why = "The test feed has trades only";
-        return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, null, connections, () -> {
+        return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, false, null, connections, () -> {
         }, new CopyOnWriteArrayList<>(List.of(connections)));
     }
 
@@ -172,11 +176,17 @@ public class GenesisApp extends Application {
         return new AlpacaTradeFeed(info, listener -> AlpacaStream.connect(http, AlpacaStream.BASE, launch.feed, secrets, listener));
     }
 
-    /** Live data from Alpaca and Schwab, and the one Schwab account. */
+    /**
+     * Live data from Schwab and Alpaca or Databento, and the one Schwab account.
+     *
+     * @param info Alpaca's feed, or null for Databento
+     */
     private static Setup real(FeedInfo info, Launch launch) {
         HttpClient http = http();
         SecretStore secrets = new KeychainSecretStore();
-        AlpacaTradeFeed trades = trades(info, launch, http, secrets);
+        AlpacaTradeFeed alpaca = info == null ? null : trades(info, launch, http, secrets);
+        DatabentoFeed databento = info == null ? new DatabentoFeed(secrets) : null;
+        TradeFeed trades = info == null ? databento : alpaca;
         URI api = SchwabAuth.API;
         SchwabAuth auth = new SchwabAuth(http, api, secrets, Clock.systemUTC());
         SchwabRest rest = new SchwabRest(http, api, auth);
@@ -189,7 +199,7 @@ public class GenesisApp extends Application {
         SchwabDepthFeed.Connector connector = listener -> SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener);
         SchwabDepthFeed depth = new SchwabDepthFeed(connector, rest, account::refresh);
         AlpacaNews articles = new AlpacaNews(archive, listener -> AlpacaStream.news(http, AlpacaStream.BASE, secrets, listener),
-                () -> trades.connection() != null && trades.connection().status() == FeedEvent.Status.LIVE);
+                () -> alpaca == null || alpaca.connection() != null && alpaca.connection().status() == FeedEvent.Status.LIVE);
         MarketNews releases = new MarketNews(http, MarketNewsStream.ADDRESS, new MarketNewsRest(http, MarketNewsRest.BASE, secrets));
         SecNews filings = new SecNews(new SecRest(http, SecRest.DATA, SecRest.SITE, secrets));
         NewsFeed news = new JoinedNews(new JoinedNews.Source("Schwab", depth.news()), new JoinedNews.Source("Alpaca", articles),
@@ -200,10 +210,12 @@ public class GenesisApp extends Application {
             depth.connect(false);
             account.refresh();
             hours.refresh();
-        }), new Connections.Provider(trades::connection, () -> {
-            trades.connect(true);
+        }), new Connections.Provider(alpaca == null ? () -> null : alpaca::connection, () -> {
+            if (alpaca != null) {
+                alpaca.connect(true);
+            }
             articles.retry();
-        }), new Connections.Provider(releases::connection, releases::retry),
+        }), databento == null ? null : new Connections.Provider(databento::connection, databento::connect), new Connections.Provider(releases::connection, releases::retry),
                 new Connections.Provider(filings::connection, filings::retry), Clock.systemUTC(), ZoneId.systemDefault());
         if (launch.viewOnly) {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
@@ -229,7 +241,8 @@ public class GenesisApp extends Application {
                 return desk;
             }
         };
-        return simulated(launch, trades, depth, prices, news, clock, live, account, connections, hours::refresh, closing);
+        // Real orders at prices that nobody has compared with the market yet would be a gamble. Cancelling is fine.
+        return simulated(launch, trades, depth, prices, news, clock, live, databento == null, account, connections, hours::refresh, closing);
     }
 
     private static Path logs() {
@@ -240,10 +253,11 @@ public class GenesisApp extends Application {
      * Real or made-up prices, starting with pretend orders.
      *
      * @param live    makes the desk for real orders, or null where there are none
+     * @param goLive  whether a window can switch to them. Without it the blotter can still cancel them
      * @param account the real account, or null where there is none
      */
     private static Setup simulated(Launch launch, TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, SessionClock clock,
-                                   Supplier<OrderDesk> live, AccountFeed account, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
+                                   Supplier<OrderDesk> live, boolean goLive, AccountFeed account, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
@@ -251,7 +265,7 @@ public class GenesisApp extends Application {
         closing.addAll(0, List.of(trades, watched, desk, broker));
         Book pretend = new Book("Simulated", false, broker, () -> desk);
         List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));
-        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, launch.javaSettings, onLoad,
+        return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, goLive ? live : null, books, connections, launch.javaSettings, onLoad,
                 launch.browser, launch.debug), closing);
     }
 

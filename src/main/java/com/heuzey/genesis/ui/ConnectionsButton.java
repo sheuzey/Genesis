@@ -38,9 +38,11 @@ final class ConnectionsButton extends Button {
 
     private final Part schwab = new Part("Schwab");
     private final Part alpaca = new Part("Alpaca");
+    private final Part databento = new Part("Databento");
     private final Tooltip tip = new Tooltip();
     private Line lastSchwab;
     private Line lastAlpaca;
+    private Line lastDatabento;
 
     ConnectionsButton(Runnable open) {
         getStyleClass().add(Styles.SMALL);
@@ -68,18 +70,23 @@ final class ConnectionsButton extends Button {
     void show(Connections c) {
         Line s = c.usesSchwab() ? c.schwab() : null;
         Line a = c.alpaca();
-        if (a.equals(lastAlpaca) && Objects.equals(s, lastSchwab)) {
+        Line d = c.usesDatabento() ? c.databento() : null;
+        if (a.equals(lastAlpaca) && Objects.equals(d, lastDatabento) && Objects.equals(s, lastSchwab)) {
             return;
         }
         lastSchwab = s;
         lastAlpaca = a;
-        alpaca.show(a);
-        HBox parts = new HBox(14, alpaca);
+        lastDatabento = d;
+        HBox parts = new HBox(14);
         if (s != null) {
             schwab.show(s);
-            parts.getChildren().setAll(schwab, alpaca);
+            parts.getChildren().add(schwab);
         }
+        // Alpaca then only has older candles and news, so it is just in the tooltip.
+        Part prices = d == null ? alpaca : databento;
+        prices.show(d == null ? a : d);
+        parts.getChildren().add(prices);
         setGraphic(parts);
-        tip.setText((s == null ? "" : "Schwab: " + s.full() + "\n") + "Alpaca: " + a.full());
+        tip.setText((s == null ? "" : "Schwab: " + s.full() + "\n") + (d == null ? "" : "Databento: " + d.full() + "\n") + "Alpaca: " + a.full());
     }
 }

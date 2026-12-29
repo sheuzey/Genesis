@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class MarketState implements DepthListener, TradeListener {
 
     private final Map<String, Book> books = new ConcurrentHashMap<>();
+    /** The quote of each exchange as a book of its own, if the trade feed has them. They are live, so they count instead of the broker's. */
+    private final Map<String, Book> venues = new ConcurrentHashMap<>();
     private final AtomicLong version = new AtomicLong();
     /** Whether the trade feed has the best quote of the whole market. */
     private final boolean everyExchange;
@@ -122,7 +124,9 @@ public final class MarketState implements DepthListener, TradeListener {
                     changed(top != null && top.last() == price(t.price()));
                 }
             }
+            case FeedEvent.VenueQuote v when everyExchange -> venue(v);
             case FeedEvent.State s when s.status() != FeedEvent.Status.LIVE -> {
+                venues.clear();
                 quote = null;
                 trade = null;
                 changed(false);
@@ -130,6 +134,18 @@ public final class MarketState implements DepthListener, TradeListener {
             default -> {
             }
         }
+    }
+
+    private void venue(FeedEvent.VenueQuote v) {
+        Book book = new Book(v.venue(), v.symbol(), level(v.bid(), v.bidSize()), level(v.ask(), v.askSize()), v.arrival());
+        Book old = book.bids().isEmpty() && book.asks().isEmpty() ? venues.remove(v.venue()) : venues.put(v.venue(), book);
+        if (old == null ? venues.containsKey(v.venue()) : !old.bids().equals(book.bids()) || !old.asks().equals(book.asks())) {
+            version.incrementAndGet();
+        }
+    }
+
+    private static List<Level> level(long price, long size) {
+        return price > 0 && size > 0 ? List.of(new Level(price, size)) : List.of();
     }
 
     /** @param same whether it looks the same, so there is nothing to draw */
@@ -167,8 +183,9 @@ public final class MarketState implements DepthListener, TradeListener {
         return version.get();
     }
 
+    /** The depth: live from the trade feed if it has it, otherwise the broker's, which is up to a second old. */
     public Collection<Book> books() {
-        return isBroken() ? List.of() : books.values();
+        return isBroken() ? List.of() : venues.isEmpty() ? books.values() : venues.values();
     }
 
     /** The latest quote, or null if there is none to trust. */

@@ -27,6 +27,11 @@ public record Bar(long time, long open, long high, long low, long close, long vo
         return new Bar(time, open, Math.max(high, next.high), Math.min(low, next.low), next.close, volume + next.volume, traded + next.traded);
     }
 
+    /** The same prices with more shares. */
+    public Bar with(long moreShares, long moreTraded) {
+        return new Bar(time, open, high, low, close, volume + moreShares, traded + moreTraded);
+    }
+
     public Bar at(long newTime) {
         return new Bar(newTime, open, high, low, close, volume, traded);
     }

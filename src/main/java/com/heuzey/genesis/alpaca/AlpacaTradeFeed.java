@@ -2,6 +2,7 @@ package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.Followers;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.TradeFeed;
@@ -10,57 +11,15 @@ import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Alpaca trades for any number of symbols over one connection. Reconnects by itself, and reports each break in the data. */
 public final class AlpacaTradeFeed implements TradeFeed {
 
-    /** Everyone who follows one symbol. */
-    private static final class Route {
-        private final List<TradeListener> listeners = new ArrayList<>();
-        private FeedEvent state;
-        private FeedEvent quote;
-        private FeedEvent halt;
-
-        Route(FeedEvent halt) {
-            this.halt = halt;
-        }
-
-        synchronized void add(TradeListener listener) {
-            listeners.add(listener);
-            for (FeedEvent known : Arrays.asList(state, quote, halt)) {
-                if (known != null) {
-                    listener.on(known);
-                }
-            }
-        }
-
-        /** Returns true if nobody is left. */
-        synchronized boolean remove(TradeListener listener) {
-            listeners.remove(listener);
-            return listeners.isEmpty();
-        }
-
-        synchronized void on(FeedEvent event) {
-            if (event instanceof FeedEvent.State) {
-                state = event;
-                quote = null;
-            } else if (event instanceof FeedEvent.Quote) {
-                quote = event;
-            } else if (event instanceof FeedEvent.HaltChange) {
-                halt = event;
-            }
-            listeners.forEach(l -> l.on(event));
-        }
-    }
-
     private final FeedInfo info;
     private final KeptConnection<AlpacaStream> connection;
-    private final Map<String, Route> routes = new ConcurrentHashMap<>();
+    private final Map<String, Followers> routes = new ConcurrentHashMap<>();
     /** Also of stocks that no window shows, because a halt is only told once. */
     private final Map<String, HaltTracker> halts = new ConcurrentHashMap<>();
 
@@ -80,7 +39,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
     @Override
     public synchronized void subscribe(String symbol, TradeListener listener) {
-        Route route = routes.computeIfAbsent(symbol, s -> new Route(halt(s)));
+        Followers route = routes.computeIfAbsent(symbol, s -> new Followers(halt(s)));
         route.add(listener);
         connection.follow(symbol, route::on);
     }
@@ -129,7 +88,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
     }
 
     private void deliver(FeedEvent event) {
-        Route route = routes.get(symbolOf(event));
+        Followers route = routes.get(symbolOf(event));
         if (route != null) {
             route.on(event);
         }
@@ -148,6 +107,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
             case FeedEvent.Correction c -> c.symbol();
             case FeedEvent.Cancel c -> c.symbol();
             case FeedEvent.HaltChange h -> h.symbol();
+            case FeedEvent.VenueQuote v -> v.symbol();
             case FeedEvent.State s -> "";
         };
     }

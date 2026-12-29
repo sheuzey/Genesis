@@ -380,9 +380,13 @@ final class ChartArea extends StackPane {
         if (symbol != null && !charts.isEmpty()) {
             candles = new Candles(symbol, services.history());
             services.depth().subscribe(symbol, candles);
+            if (services.trades().info().hasEveryExchange()) {
+                services.trades().subscribe(symbol, candles);
+            }
         }
         if (old != null) {
             services.depth().unsubscribe(old);
+            services.trades().unsubscribe(old);
         }
         charts.forEach(c -> c.show(candles));
     }
