@@ -76,7 +76,8 @@ final class ChartPane extends DockedPane {
     private long nextDraw;
 
     private ChartSetup setup;
-    /** The MACD's part of the height. The user drags it on the page, which then tells. */
+    /** Their parts of the height. The user drags them on the page, which then tells. */
+    private double volume;
     private double macd;
     /** Null without a symbol. */
     private Candles candles;
@@ -132,6 +133,7 @@ final class ChartPane extends DockedPane {
         super("this chart", expand, close);
         this.setup = setup;
         this.drawings = drawings;
+        volume = setup.volume();
         macd = setup.macd();
         size = setup.timeframe();
         next = size;
@@ -208,6 +210,7 @@ final class ChartPane extends DockedPane {
     private void onMessage(String[] words) {
         switch (words[0]) {
             case "latest" -> showNewest();
+            case "volume" -> volume = Double.parseDouble(words[1]);
             case "macd" -> macd = Double.parseDouble(words[1]);
             case "view" -> look(Double.parseDouble(words[1]), Double.parseDouble(words[2]), Integer.parseInt(words[3]));
             case "drawn" -> {
@@ -246,7 +249,7 @@ final class ChartPane extends DockedPane {
 
     @Override
     ChartSetup setup() {
-        return new ChartSetup(setup.timeframe(), setup.studies(), macd);
+        return new ChartSetup(setup.timeframe(), setup.studies(), volume, macd);
     }
 
     /** @param newCandles null to show nothing */
@@ -520,7 +523,7 @@ final class ChartPane extends DockedPane {
     /** @param shown null for an empty chart */
     private void draw(Part shown, List<ChartRow> today) {
         if (!setup.studies().equals(drawnStudies)) {
-            call("setup", studies() + "," + macd);
+            call("setup", studies() + ",{volume:" + volume + ",macd:" + macd + "}");
             drawnStudies = setup.studies();
             drawnPart = null;
             drawnToday = List.of();

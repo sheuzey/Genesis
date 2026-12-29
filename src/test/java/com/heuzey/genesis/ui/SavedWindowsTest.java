@@ -100,10 +100,19 @@ class SavedWindowsTest {
 
     @Test
     void everythingTheUserSetComesBack() {
-        Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.MACD), 0.4));
+        Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.VOLUME, Study.MACD), 0.3, 0.4));
         Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 7, 200, List.of(0.5, 0.3, 0.2)));
         new SavedWindows(file(), "real").save(List.of(s));
         assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));
+    }
+
+    @Test
+    void aChartFromBeforeTheVolumeHadItsOwnPlaceKeepsTheHeightOfItsMacd() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
+                + "\"charts\":{\"timeframe\":\"5m\",\"macd\":0.4,\"studies\":[\"Volume\",\"MACD\"]}}]}");
+        assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, List.of(Study.VOLUME, Study.MACD), ChartSetup.VOLUME, 0.4)),
+                new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
     }
 
     @Test
