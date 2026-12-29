@@ -506,7 +506,7 @@ final class ChartPane extends DockedPane {
                 past = new Past(asked.timeframe(), before, after.add(before), after);
             }
             Slice slice = Slice.around(middle, count, before.size());
-            Part done = new Part(past, slice, text(past.rows.subList(slice.from(), slice.to())));
+            Part done = new Part(past, slice, text(past.size, past.rows.subList(slice.from(), slice.to())));
             Platform.runLater(() -> {
                 if (preparing == job) {
                     preparing = null;
@@ -534,12 +534,12 @@ final class ChartPane extends DockedPane {
         boolean empty = (shown == null || shown.size() == 0) && today.isEmpty();
         if (few && !(jump && !empty)) {
             if (same < today.size()) {
-                call("update", "[" + text(today.subList(same, today.size())) + "]");
+                call("update", "[" + text(shown.past.size, today.subList(same, today.size())) + "]");
             }
         } else {
             long price = empty ? Px.DOLLAR : (today.isEmpty() ? shown.past.rows.get(shown.slice.to() - 1) : today.getLast()).bar().close();
             Timeframe these = shown == null ? setup.timeframe() : shown.past.size;
-            call("show", "[" + (shown == null ? "" : shown.text) + text(today) + "],'" + (these == setup.timeframe() ? "" : these.words()) + "',"
+            call("show", "[" + (shown == null ? "" : shown.text) + text(these, today) + "],'" + (these == setup.timeframe() ? "" : these.words()) + "',"
                     + these.isIntraday() + "," + (Px.tick(price) == 1 ? 4 : 2) + "," + jump + "," + (shown != null && !shown.isNewest()));
             if (jump || drawnPart == null || drawnPart.past.size != these) {
                 drawnWhole = 0;
@@ -557,7 +557,7 @@ final class ChartPane extends DockedPane {
 
     private String studies() {
         ArrayNode all = Json.MAPPER.createArrayNode();
-        int column = 6;
+        int column = 8;
         for (Study s : setup.studies()) {
             all.addObject().put("kind", s.kind().name()).put("name", s.label()).put("color", StudyMenu.color(s)).put("column", column);
             column += s.values();
@@ -565,19 +565,20 @@ final class ChartPane extends DockedPane {
         return all.toString();
     }
 
-    private static String text(List<ChartRow> rows) {
+    private static String text(Timeframe size, List<ChartRow> rows) {
         StringBuilder all = new StringBuilder();
-        rows.forEach(r -> write(r, all));
+        rows.forEach(r -> write(size, r, all));
         return all.toString();
     }
 
-    private static void write(ChartRow r, StringBuilder to) {
+    private static void write(Timeframe size, ChartRow r, StringBuilder to) {
         Bar b = r.bar();
         to.append('[').append(b.time() + FeedInfo.MARKET.getRules().getOffset(Instant.ofEpochSecond(b.time())).getTotalSeconds());
         for (long price : new long[]{b.open(), b.high(), b.low(), b.close()}) {
             to.append(',').append((double) price / Px.DOLLAR);
         }
-        to.append(',').append(b.volume());
+        Timeframe.Regular regular = size.regular(b.time());
+        to.append(',').append(b.volume()).append(',').append(regular.from()).append(',').append(regular.to());
         for (double value : r.values()) {
             to.append(',');
             if (Double.isNaN(value)) {

@@ -1,12 +1,13 @@
-// Draws what ChartPane sends. A row is [time, open, high, low, close, volume, ...the numbers of each study], with null
-// where there is none. Times are New York time written as if it were UTC, because the library only shows UTC.
+// Draws what ChartPane sends. A row is [time, open, high, low, close, volume, opens, closes, ...the numbers of each study],
+// with null where there is none. Regular hours begin and end within the candle at opens and closes, each from 0 to 1. Times are New York time written as if it were UTC, because the library only shows UTC.
 // The app has more rows than it sends: this page tells it what the user looks at, and gets the rows around that.
 'use strict';
 
 const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
-const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5;
+const GRID = 'rgba(139, 148, 158, 0.07)';
+const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, CLOSES = 7;
 /** How many rows the live series begin with. */
 const LIVE = 60;
 /** Pixels from one candle to the next: at first, and how close they can get while larger ones are on their way. */
@@ -32,6 +33,8 @@ let pointed = null;
 /** Where the crosshair is: a point, and its pane. Or null. */
 let cross = null;
 let marks = [];
+/** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
+let outside = [];
 let lines = [];
 /** The view to go back to after a new setup, or null. */
 let back = null;
@@ -136,7 +139,8 @@ function setup(chosen, macdShare) {
             background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: 11, fontFamily: '-apple-system, sans-serif',
             panes: {separatorColor: '#30363d', separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
         },
-        grid: {vertLines: {color: '#161b22'}, horzLines: {color: '#161b22'}},
+        // See-through, so that it also shows on the gray background.
+        grid: {vertLines: {color: GRID}, horzLines: {color: GRID}},
         crosshair: {mode: L.CrosshairMode.Normal},
         rightPriceScale: {borderColor: '#21262d', minimumWidth: 64},
         timeScale: {borderColor: '#21262d', rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
@@ -204,6 +208,7 @@ function setup(chosen, macdShare) {
     mark(marks);
     tags = [];
     candles.attachPrimitive(sketch);
+    chart.panes().forEach(pane => pane.attachPrimitive({paneViews: () => [shade]}));
 }
 
 const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd.column] - row[macd.column + 1];
@@ -229,6 +234,7 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
     caught = null;
     places = new Map(rows.map((r, i) => [r[TIME], i]));
     pointed = under !== null && places.has(under) ? places.get(under) : null;
+    findOutside();
     if (ends && rows.length) {
         ends.forEach((time, i) => draft.ends[i][0] = placeAt(time));
     } else if (draft && draft.ends && view && places.has(view.time)) {
@@ -305,6 +311,7 @@ function limit(all) {
 
 /** Changes the newest rows, or adds some. */
 function update(changed) {
+    const before = rows.length;
     for (const row of changed) {
         const newest = rows.length === 0 || row[TIME] >= rows[rows.length - 1][TIME];
         let i = places.get(row[TIME]);
@@ -315,9 +322,53 @@ function update(changed) {
         rows[i] = row;
         parts.forEach(p => p.live.update(p.value(row, i), !newest));
     }
+    if (rows.length !== before) {
+        findOutside();
+    }
     pointAt(near);
     legend();
 }
+
+function findOutside() {
+    outside = [];
+    rows.forEach((row, i) => {
+        // A candle has the room from half a place before its own to half a place after it.
+        const left = i - 0.5;
+        for (const [from, to] of [[left, left + row[OPENS]], [left + row[CLOSES], left + 1]]) {
+            const last = outside[outside.length - 1];
+            if (last && last[1] === from) {
+                last[1] = to;
+            } else if (from < to) {
+                outside.push([from, to]);
+            }
+        }
+    });
+    const last = outside[outside.length - 1];
+    if (last && !cut && last[1] === rows.length - 0.5) {
+        // The empty part after the newest candle looks like the session that is on now.
+        last[1] = Infinity;
+    }
+}
+
+/** Behind everything else, in each pane. */
+const shade = {
+    zOrder: () => 'bottom',
+    renderer: () => ({draw: target => target.useBitmapCoordinateSpace(({context, bitmapSize, horizontalPixelRatio}) => {
+        if (outside.length === 0) {
+            return;
+        }
+        // Zoomed far out, days get so narrow that this would only be stripes.
+        const day = chart.timeScale().options().barSpacing * rows.length / outside.length;
+        context.fillStyle = `rgba(139, 148, 158, ${0.12 * Math.min(1, Math.max(0, (day - 8) / 16))})`;
+        for (const [from, to] of outside) {
+            const left = Math.max(0, Math.round(across(from) * horizontalPixelRatio));
+            const right = to === Infinity ? bitmapSize.width : Math.min(bitmapSize.width, Math.round(across(to) * horizontalPixelRatio));
+            if (left < right) {
+                context.fillRect(left, 0, right - left, bitmapSize.height);
+            }
+        }
+    })}),
+};
 
 /** Prices to mark: [price, color, title]. */
 function mark(prices) {
