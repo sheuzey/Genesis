@@ -7,6 +7,8 @@ const L = LightweightCharts;
 const UP = '#3fb950', DOWN = '#f85149';
 const FAST = '#388bfd', SLOW = '#db6d28';
 const GRID = 'rgba(139, 148, 158, 0.07)';
+/** Around each pane. The page's style makes the lines thicker, in the same color. */
+const FRAME = '#57606a';
 const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, CLOSES = 7;
 /** How many rows the live series begin with. */
 const LIVE = 60;
@@ -144,13 +146,13 @@ function setup(chosen, newHeights) {
         autoSize: true,
         layout: {
             background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: 11, fontFamily: '-apple-system, sans-serif',
-            panes: {separatorColor: '#30363d', separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
+            panes: {separatorColor: FRAME, separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
         },
         // See-through, so that it also shows on the gray background.
         grid: {vertLines: {color: GRID}, horzLines: {color: GRID}},
         crosshair: {mode: L.CrosshairMode.Normal},
-        rightPriceScale: {borderColor: '#21262d', minimumWidth: 64},
-        timeScale: {borderColor: '#21262d', rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
+        rightPriceScale: {borderColor: FRAME, minimumWidth: 64},
+        timeScale: {borderColor: FRAME, rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
     });
 
     const quiet = {lastValueVisible: false, priceLineVisible: false};
@@ -178,7 +180,8 @@ function setup(chosen, newHeights) {
         // Each bar has the color of its candle.
         const volume = part(1, L.HistogramSeries, {...quiet, priceFormat: {type: 'volume'}, autoscaleInfoProvider: volumeScale},
             r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? UP : DOWN}));
-        volume.live.priceScale().applyOptions({scaleMargins: {top: 0.2, bottom: 0}});
+        // With room for the number above the bars.
+        volume.live.priceScale().applyOptions({scaleMargins: {top: 0.3, bottom: 0}});
         volume.whole = true;
         parts.push(volume);
     }
@@ -819,7 +822,7 @@ function legend() {
     below().forEach((name, i) => {
         // There is a line of one pixel between two panes.
         top += chart.panes()[i].getHeight() + 1;
-        get(name).style.top = top + 5 + 'px';
+        get(name).style.top = top + 7 + 'px';
     });
 }
 
