@@ -36,6 +36,8 @@ final class TitleBar {
         Label title = new Label("Ladder");
         title.getStyleClass().add(Styles.TEXT_BOLD);
         title.setMinWidth(Region.USE_PREF_SIZE);
+        borrow.setTooltip(new Tooltip("Whether Schwab lends this stock for short sales. The rate is for a year."));
+        restricted.setTooltip(new Tooltip("Short sale restriction: the exchanges only take short sales with a limit above the bid"));
         // Always takes up its space, because the ladder must not move when it appears.
         status.setVisible(false);
         status.getStyleClass().add(Styles.TEXT_MUTED);
@@ -89,11 +91,11 @@ final class TitleBar {
         if (!loaded || s == null || s.borrow() == Borrow.UNKNOWN) {
             Look.paint(borrow, loaded ? "BORROW ?" : "", Look.LINE, Look.MUTED);
         } else if (s.borrow() == Borrow.EASY) {
-            Look.paint(borrow, "SHORTABLE", Look.LINE, Look.MUTED);
+            Look.paint(borrow, "EASY TO BORROW", Look.GOOD_SHADE, Look.GOOD);
         } else if (s.borrow() == Borrow.HARD) {
             Look.paint(borrow, "HARD TO BORROW" + (s.rate() == null ? "" : " " + s.rate().toPlainString() + "%"), Look.AMBER_SHADE, Look.AMBER);
         } else {
-            Look.paint(borrow, "NO SHORTING", Look.BAD_SHADE, Look.BAD);
+            Look.paint(borrow, "NOT AVAILABLE TO BORROW", Look.BAD_SHADE, Look.BAD);
         }
         Look.paint(restricted, s != null && Boolean.TRUE.equals(s.restricted()) ? "SSR" : "", Look.BAD_SHADE, Look.BAD);
     }

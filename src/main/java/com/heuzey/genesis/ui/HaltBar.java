@@ -60,7 +60,7 @@ final class HaltBar {
         private static String prices(Halt h) {
             if (h.price(Mark.REOPEN_LOW) > 0) {
                 return "Can reopen from " + Px.format(h.price(Mark.REOPEN_LOW)) + " to " + Px.format(h.price(Mark.REOPEN_HIGH))
-                        + (h.extensions() == 0 || h.exact() ? "" : ", or now further on one side");
+                        + (h.extensions() == 0 ? "" : ", or now further on one side");
             }
             if (h.price(Mark.LIMIT_UP) > 0) {
                 return "Limits before the pause: " + Px.format(h.price(Mark.LIMIT_DOWN)) + " to " + Px.format(h.price(Mark.LIMIT_UP));
@@ -68,7 +68,7 @@ final class HaltBar {
             if (h.price(Mark.REFERENCE) > 0) {
                 return "Reference price of the reopening: " + Px.format(h.price(Mark.REFERENCE));
             }
-            return h.since() == null ? "Schwab says so. No details have come" : "No price range is given for this kind of halt";
+            return h.since() == null ? "Schwab says so. Alpaca has sent no details" : "No price range is given for this kind of halt";
         }
     }
 

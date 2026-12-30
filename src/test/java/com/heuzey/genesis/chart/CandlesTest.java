@@ -385,4 +385,32 @@ class CandlesTest {
         quote(100_700, 5_100);
         assertEquals(100_700, newest(Timeframe.M1).close());
     }
+
+    private void limits(long up, long down, long time) {
+        candles.on(new FeedEvent.Limits("TEST", up, down, Instant.ofEpochSecond(time)));
+    }
+
+    @Test
+    void priceLimitsApplyUntilTheNextOnesOrABreak() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        // From an earlier day.
+        limits(110, 90, FRIDAY);
+        assertEquals(List.of(), candles.limits());
+        limits(220, 180, MINUTE);
+        long version = candles.version();
+        limits(240, 200, MINUTE + 30);
+        assertTrue(candles.version() > version);
+        assertEquals(List.of(new Limits(MINUTE, MINUTE + 30, 220, 180), new Limits(MINUTE + 30, Long.MAX_VALUE, 240, 200)), candles.limits());
+        // There are none during a pause.
+        limits(0, 0, MINUTE + 40);
+        assertEquals(new Limits(MINUTE + 30, MINUTE + 40, 240, 200), candles.limits().getLast());
+        limits(250, 210, MINUTE + 50);
+        clock.now = Instant.ofEpochSecond(MINUTE + 100);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "", clock.now));
+        assertEquals(new Limits(MINUTE + 50, MINUTE + 100, 250, 210), candles.limits().getLast());
+        clock.now = NOW.plusSeconds(86_400);
+        candles.tick(List.of(Timeframe.M1));
+        assertEquals(List.of(), candles.limits());
+    }
 }

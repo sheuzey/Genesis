@@ -31,13 +31,6 @@ public sealed interface FeedEvent {
         }
     }
 
-    /**
-     * The best bid and ask of one exchange. All of these together are the depth. Prices are in {@link Px} units, and 0 means
-     * that it has no quote on that side.
-     */
-    record VenueQuote(String symbol, String venue, long bid, long bidSize, long ask, long askSize, Arrival arrival) implements FeedEvent {
-    }
-
     /** Replaces an earlier trade. The corrected trade has a new id. */
     record Correction(String symbol, String exchange, long originalId, long newId,
                       BigDecimal price, BigDecimal size) implements FeedEvent {
@@ -48,6 +41,10 @@ public sealed interface FeedEvent {
 
     /** Everything that is known about a halt, or that it is over. Each replaces the one before it. */
     record HaltChange(String symbol, Halt halt) implements FeedEvent {
+    }
+
+    /** The stock can only trade between these prices from now on, in {@link Px} units. Both are 0 when there are none any more. */
+    record Limits(String symbol, long up, long down, Instant time) implements FeedEvent {
     }
 
     record State(Status status, String detail, Instant at) implements FeedEvent {

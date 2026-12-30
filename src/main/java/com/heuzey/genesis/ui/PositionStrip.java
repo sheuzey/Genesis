@@ -58,8 +58,11 @@ final class PositionStrip {
         unknown("");
     }
 
-    /** @param top the newest quote, or null */
-    void show(OrderManager orders, Top top) {
+    /**
+     * @param top   the newest quote, or null
+     * @param today what this stock made today, or null if that is not known
+     */
+    void show(OrderManager orders, Top top, BigDecimal today) {
         Snapshot snapshot = orders.account();
         if (snapshot == null) {
             unknown("Position unknown: " + orders.accountUnknown());
@@ -70,7 +73,7 @@ final class PositionStrip {
         show(shares, side == 0 ? "Flat" : (side < 0 ? "SHORT " : "") + Look.shares(p.shares()), side < 0 ? SHORT : Look.TEXT);
         show(average, side == 0 ? "–" : Px.format(Px.of(p.averagePrice())), Look.TEXT);
         money(open, side == 0 || top == null || top.last() == 0 ? null : Profit.open(p, top.last()));
-        money(day, p.dayGain());
+        money(day, today);
         List<String> warnings = orders.warnings();
         long unpriced = snapshot.orders().stream().filter(o -> o.price() <= 0).count();
         if (!warnings.isEmpty()) {

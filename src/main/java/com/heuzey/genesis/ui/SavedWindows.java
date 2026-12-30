@@ -163,8 +163,8 @@ public final class SavedWindows {
                 Kind.ALL.stream().filter(k -> !news.kinds().contains(k)).sorted().forEach(k -> hidden.add(k.name()));
             }
             case Dock.Leaf<PaneSetup>(ChartSetup chart) -> {
-                ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("volume", chart.volume())
-                        .put("macd", chart.macd()).putArray("studies");
+                ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("vwapWidth", chart.vwapWidth())
+                        .put("volume", chart.volume()).put("macd", chart.macd()).putArray("studies");
                 chart.studies().forEach(s -> studies.add(s.label()));
             }
             case Dock.Split<PaneSetup> split -> {
@@ -204,7 +204,7 @@ public final class SavedWindows {
             }
         }
         return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), List.copyOf(studies),
-                height(n, "volume", ChartSetup.VOLUME), height(n, "macd", ChartSetup.MACD)));
+                Math.clamp(n.path("vwapWidth").asInt(ChartSetup.VWAP_WIDTH), 1, ChartSetup.MOST_WIDTH), height(n, "volume", ChartSetup.VOLUME), height(n, "macd", ChartSetup.MACD)));
     }
 
     private static double height(JsonNode chart, String of, double usual) {

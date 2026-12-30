@@ -24,11 +24,10 @@ public interface AccountFeed extends AutoCloseable {
     }
 
     /**
-     * @param shares  negative when short, zero when flat
-     * @param dayGain today's profit or loss as Schwab reports it, or null if it gave none
+     * @param shares negative when short, zero when flat
      */
-    record Position(BigDecimal shares, BigDecimal averagePrice, BigDecimal dayGain) {
-        public static final Position FLAT = new Position(BigDecimal.ZERO, BigDecimal.ZERO, null);
+    record Position(BigDecimal shares, BigDecimal averagePrice) {
+        public static final Position FLAT = new Position(BigDecimal.ZERO, BigDecimal.ZERO);
     }
 
     /**
@@ -52,8 +51,24 @@ public interface AccountFeed extends AutoCloseable {
                     Map<String, Fill> fills, long asOf) {
     }
 
+    /**
+     * What the broker's stream says about an order. It comes sooner than the list, which is still what counts.
+     *
+     * @param what the broker's own word for it, such as OrderFillCompleted
+     * @param fill what the order has filled so far, or null if this does not say
+     */
+    record Activity(String what, String orderId, Fill fill) {
+    }
+
     interface Listener {
         void onSnapshot(Snapshot snapshot);
+
+        /** The fills of a snapshot that is on its way, because the position takes longer to read. */
+        default void onFills(Map<String, Fill> fills) {
+        }
+
+        default void onActivity(Activity activity) {
+        }
 
         /** The position and orders are not known now. Earlier ones must not be trusted. */
         void onUnknown(String reason);

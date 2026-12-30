@@ -12,14 +12,8 @@ import java.util.List;
  * @param earliest   when it can reopen at the earliest, or null if there is no time yet
  * @param extensions how often the pause was made longer
  * @param levels     the prices that matter for the reopening
- * @param exact      whether the exchange itself sent the range, so that it also counts after the pause was made longer
  */
-public record Halt(Phase phase, String reason, boolean volatility, Instant since, Instant earliest, int extensions, List<Level> levels, boolean exact) {
-
-    /** With a range that Genesis worked out, or none. */
-    public Halt(Phase phase, String reason, boolean volatility, Instant since, Instant earliest, int extensions, List<Level> levels) {
-        this(phase, reason, volatility, since, earliest, extensions, levels, false);
-    }
+public record Halt(Phase phase, String reason, boolean volatility, Instant since, Instant earliest, int extensions, List<Level> levels) {
 
     public enum Phase {
         TRADING,

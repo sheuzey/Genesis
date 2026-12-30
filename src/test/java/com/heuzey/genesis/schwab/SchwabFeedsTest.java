@@ -10,6 +10,7 @@ import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
+import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.MarketState;
@@ -27,16 +28,22 @@ import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
@@ -67,6 +74,9 @@ class SchwabFeedsTest {
     private volatile int newsAnswer;
     private final AtomicInteger connections = new AtomicInteger();
     private volatile int orderStatus = 200;
+    private volatile String orders = ORDERS;
+    /** Schwab answers about the position once this is open. */
+    private volatile CountDownLatch position = new CountDownLatch(0);
     private volatile int priceStatus = 200;
     private volatile String prices = "{\"candles\":[" + SchwabHoursTest.day("2020-01-02", 99, 100) + "," + SchwabHoursTest.day("2020-01-03", 90, 95) + "]}";
     private volatile Connection connection;
@@ -105,11 +115,14 @@ class SchwabFeedsTest {
             String path = x.getRequestURI().getPath();
             http.add(x.getRequestMethod() + " " + path);
             queries.add(String.valueOf(x.getRequestURI().getRawQuery()));
+            if (path.endsWith("/HASH")) {
+                waitFor(position);
+            }
             int status = path.endsWith("/orders") ? orderStatus : path.endsWith("/pricehistory") ? priceStatus : 200;
             FakeHttp.answer(x, status, path.endsWith("/userPreference")
                     ? "{\"streamerInfo\":[{\"streamerSocketUrl\":\"" + server.uri("/ws") + "\",\"schwabClientCorrelId\":\"CORREL\"}]}"
                     : path.endsWith("/accountNumbers") ? accounts
-                    : path.endsWith("/orders") ? ORDERS
+                    : path.endsWith("/orders") ? orders
                     : path.endsWith("/pricehistory") ? prices
                     : "{\"securitiesAccount\":{\"positions\":[{\"shortQuantity\":50,\"longQuantity\":0,\"averagePrice\":10.10,"
                     + "\"currentDayProfitLoss\":-3.5,\"instrument\":{\"symbol\":\"TEST\"}}]}}");
@@ -121,7 +134,7 @@ class SchwabFeedsTest {
         reader = new SchwabRest(client, api, auth);
         account = new SchwabAccountFeed(reader, new SchwabAccount(reader), Duration.ofMinutes(5));
         depth = new SchwabDepthFeed(l -> SchwabStream.connect(client, reader.userPreference(), auth.accessToken(), l),
-                reader, activity::incrementAndGet, Duration.ofMillis(50));
+                reader, message -> activity.incrementAndGet(), Duration.ofMillis(50));
     }
 
     @AfterEach
@@ -130,6 +143,14 @@ class SchwabFeedsTest {
         account.close();
         rest.close();
         server.close();
+    }
+
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String data(String service, String content) {
@@ -361,7 +382,6 @@ class SchwabFeedsTest {
         until("the account", () -> a.snapshot() != null);
         AccountFeed.Snapshot s = a.snapshot();
         assertEquals(new BigDecimal("-50"), s.position().shares());
-        assertEquals(new BigDecimal("-3.5"), s.position().dayGain());
         assertEquals(List.of(
                 new Order("1", Side.SELL, "SELL_SHORT", "LMT", Px.of(new BigDecimal("10.05")), new BigDecimal("60"), true, false),
                 new Order("4", Side.BUY, "BUY", "LMT", Px.of(new BigDecimal("9.90")), new BigDecimal("10"), false, false),
@@ -554,5 +574,138 @@ class SchwabFeedsTest {
         until("a read", () -> http.size() >= before + 2);
         Thread.sleep(300);
         assertEquals(before + 2, http.size());
+    }
+
+    private static String order(int id, String status, Instant entered, Instant closed) {
+        return "{\"orderId\":" + id + ",\"status\":\"" + status + "\",\"orderType\":\"LIMIT\",\"price\":10,\"quantity\":100,\"filledQuantity\":" + (status.equals("FILLED") ? 100 : 0)
+                + ",\"enteredTime\":\"" + schwabTime(entered) + "\"" + (closed == null ? "" : ",\"closeTime\":\"" + schwabTime(closed) + "\"")
+                + ",\"orderLegCollection\":[{\"instruction\":\"BUY\",\"instrument\":{\"symbol\":\"TEST\"}}]}";
+    }
+
+    private static String schwabTime(Instant t) {
+        return t.truncatedTo(ChronoUnit.SECONDS).toString().replace("Z", "+0000");
+    }
+
+    /** Where the last order list began. */
+    private Instant from() {
+        String query = queries.stream().filter(q -> q.contains("fromEnteredTime")).reduce((a, b) -> b).orElseThrow();
+        return Instant.parse(URLDecoder.decode(query.replaceAll(".*fromEnteredTime=([^&]+).*", "$1"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void onlyTheFirstOrderListIsLong() throws Exception {
+        Instant midnight = LocalDate.now(FeedInfo.MARKET).atStartOfDay(FeedInfo.MARKET).toInstant();
+        Instant yesterday = midnight.minus(10, ChronoUnit.HOURS);
+        orders = "[" + order(1, "FILLED", yesterday, yesterday.plusSeconds(60)) + "," + order(2, "WORKING", midnight.plusSeconds(1), null) + "]";
+        account.read("TEST");
+        assertTrue(from().isBefore(midnight.minus(59, ChronoUnit.DAYS)), from().toString());
+        account.read("TEST");
+        assertEquals(midnight, from());
+    }
+
+    @Test
+    void theOrderListGoesBackToTheOldestOrderThatStillMatters() {
+        LocalDate day = LocalDate.of(2026, 12, 30);
+        Instant midnight = Instant.parse("2026-12-30T05:00:00Z");
+        Instant start = midnight.minus(60, ChronoUnit.DAYS);
+        Instant weeks = midnight.minus(20, ChronoUnit.DAYS);
+        Instant days = midnight.minus(3, ChronoUnit.DAYS);
+        Function<String, Instant> since = list -> SchwabMessages.since(Json.MAPPER.readTree("[" + list + "]"), day, start);
+        String over = order(1, "FILLED", weeks, weeks.plusSeconds(60));
+        assertEquals(midnight, since.apply(""));
+        assertEquals(midnight, since.apply(over));
+        assertEquals(weeks, since.apply(order(2, "WORKING", weeks, null)));
+        // It ended today, so the blotter shows it.
+        assertEquals(days, since.apply(over + "," + order(3, "CANCELED", days, midnight.plusSeconds(60))));
+        // One that Schwab gives no end for, and one with a status that is new to Genesis.
+        assertEquals(days, since.apply(order(4, "FILLED", days, null)));
+        assertEquals(days, since.apply(order(5, "SOMETHING_NEW", days, days)));
+        // An exit order that waits for an entry which filled long ago.
+        assertEquals(weeks, since.apply(over.replaceFirst("}$", ",\"childOrderStrategies\":[" + order(6, "WORKING", weeks, null) + "]}")));
+        assertEquals(start, since.apply("{\"orderId\":7,\"status\":\"WORKING\"}"));
+    }
+
+    @Test
+    void aFillIsToldBeforeThePositionIsKnown() throws Exception {
+        List<String> told = new CopyOnWriteArrayList<>();
+        position = new CountDownLatch(1);
+        orders = "[" + order(8, "FILLED", Instant.now(), Instant.now()) + "]";
+        account.follow("TEST", new AccountFeed.Listener() {
+            @Override
+            public void onSnapshot(AccountFeed.Snapshot snapshot) {
+                told.add("position");
+            }
+
+            @Override
+            public void onFills(Map<String, AccountFeed.Fill> fills) {
+                told.add("fills " + fills.keySet());
+            }
+
+            @Override
+            public void onUnknown(String reason) {
+                told.add(reason);
+            }
+        });
+        until("the fill", () -> !told.isEmpty());
+        Thread.sleep(50);
+        assertEquals(List.of("fills [8]"), told);
+        position.countDown();
+        until("the position", () -> told.size() == 2);
+        assertEquals("position", told.getLast());
+    }
+
+    /** As in Schwabdev's documentation, with other numbers. */
+    private static final String FILLED = """
+            {"SchwabOrderID":"1005","AccountNumber":"98765432","BaseEvent":{"EventType":"OrderFillCompleted","OrderFillCompletedEventOrderLegQuantityInfo":{
+             "EventType":"OrderFillCompleted","LegId":"1005","QuantityInfo":{"ExecutionID":"1","CumulativeQuantity":{"lo":"100000000","signScale":12},
+             "LeavesQuantity":{"signScale":12},"AveragePrice":{"lo":"10035000","signScale":12}},
+             "OrderInfoForTransactionPosting":{"LimitPrice":{"lo":"10040000","signScale":12},"BuySellCode":"SellShort","Quantity":{"lo":"100000000","signScale":12},
+             "Symbol":"TEST"}}}}""";
+
+    private static AccountFeed.Activity activity(String what, String data) {
+        return SchwabMessages.activity(Json.MAPPER.createObjectNode().put("seq", 1).put("1", "98765432").put("2", what).put("3", data));
+    }
+
+    @Test
+    void readsAFillFromTheStream() {
+        AccountFeed.Activity a = activity("OrderFillCompleted", FILLED);
+        assertEquals("1005", a.orderId());
+        assertEquals("OrderFillCompleted", a.what());
+        assertEquals("TEST", a.fill().symbol());
+        assertEquals("SELL_SHORT", a.fill().instruction());
+        assertEquals(0, new BigDecimal("100").compareTo(a.fill().shares()));
+        assertEquals(new BigDecimal("10.0350"), a.fill().price());
+        // Anything else is left to the order list, and what is logged never has more than a word.
+        assertNull(activity("OrderAccepted", "{\"SchwabOrderID\":\"1005\",\"BaseEvent\":{\"EventType\":\"OrderAccepted\"}}").fill());
+        for (String odd : List.of("", "no JSON", "[]", "{}", FILLED.replace("\"Symbol\":\"TEST\"", "\"Symbol\":\"\""), FILLED.replace("SellShort", "Other"),
+                FILLED.replace("\"lo\":\"100000000\",\"signScale\":12},\n \"LeavesQuantity", "\"signScale\":12},\n \"LeavesQuantity"), FILLED.replace("\"signScale\":12", "\"signScale\":13"))) {
+            assertNull(activity("OrderFillCompleted", odd).fill(), odd);
+        }
+        assertEquals("?", activity("Account 98765432", FILLED).what());
+    }
+
+    @Test
+    void aMessageAboutAnOrderIsPassedOnAndTheAccountReadAgain() throws Exception {
+        List<AccountFeed.Activity> told = new CopyOnWriteArrayList<>();
+        AtomicInteger reads = new AtomicInteger();
+        account.follow("TEST", new AccountFeed.Listener() {
+            @Override
+            public void onSnapshot(AccountFeed.Snapshot snapshot) {
+                reads.incrementAndGet();
+            }
+
+            @Override
+            public void onActivity(AccountFeed.Activity activity) {
+                told.add(activity);
+            }
+
+            @Override
+            public void onUnknown(String reason) {
+            }
+        });
+        until("the account", () -> reads.get() == 1);
+        account.onActivity(Json.MAPPER.createObjectNode().put("2", "OrderFillCompleted").put("3", FILLED));
+        assertEquals(List.of("1005"), told.stream().map(AccountFeed.Activity::orderId).toList());
+        until("a new read", () -> reads.get() == 2);
     }
 }

@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,15 +122,17 @@ public final class FakeSchwab implements AutoCloseable {
         } else if (!path.startsWith(prefix)) {
             answer(x, 404, "{\"message\":\"Unknown path\"}");
         } else if (x.getRequestMethod().equals("GET")) {
-            answer(x, 200, path.endsWith("/orders") ? list() : account());
+            answer(x, 200, path.endsWith("/orders") ? list(x.getRequestURI().getQuery()) : account());
         } else {
             write(x, path.substring(prefix.length()), body);
         }
     }
 
-    private synchronized String list() {
+    private synchronized String list(String query) {
+        Instant from = Instant.parse(query.replaceAll(".*fromEnteredTime=([^&]+).*", "$1")).truncatedTo(ChronoUnit.SECONDS);
         ArrayNode all = Json.MAPPER.createArrayNode();
-        orders.values().stream().filter(o -> !slowToList || !o.path("status").asString().equals("WORKING")).forEach(all::add);
+        orders.values().stream().filter(o -> !Instant.from(TIME.parse(o.path("enteredTime").asString())).isBefore(from))
+                .filter(o -> !slowToList || !o.path("status").asString().equals("WORKING")).forEach(all::add);
         return all.toString();
     }
 

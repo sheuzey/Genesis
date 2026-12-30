@@ -6,7 +6,7 @@ import java.time.Duration;
 import java.util.Map;
 
 /** A provider's stream over one {@link TextSocket}. */
-public abstract class SocketStream implements LiveStream {
+public abstract class SocketStream implements AutoCloseable {
 
     private TextSocket socket;
 
@@ -19,12 +19,12 @@ public abstract class SocketStream implements LiveStream {
         socket.send(text);
     }
 
-    @Override
+    /** Asks the server for a sign of life. */
     public final void ping() {
         socket.ping();
     }
 
-    @Override
+    /** How long since anything arrived. */
     public final Duration silence() {
         return socket.silence();
     }

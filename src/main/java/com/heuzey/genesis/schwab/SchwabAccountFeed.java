@@ -7,6 +7,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.Set;
@@ -15,14 +16,26 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
-/** Re-reads the position and open orders over REST: on a timer, and at once when {@link #refresh} is called. */
+/**
+ * Re-reads the position and open orders over REST: on a timer, and at once when {@link #refresh} is called or the stream
+ * has news of an order.
+ */
 public final class SchwabAccountFeed implements AccountFeed {
 
     private final SchwabRest rest;
     private final ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("schwab-account").factory());
     private final AtomicBoolean queued = new AtomicBoolean();
+    /** Good-till-cancelled orders can be this old. */
+    private static final Duration OLDEST = Duration.ofDays(60);
+
+    /** On this day, only orders entered since then can still matter. */
+    private record Recent(String hash, LocalDate day, Instant from) {
+    }
+
+    private volatile Recent recent;
     /** Every listener, with the symbol it follows. */
     private final Map<Listener, String> following = new ConcurrentHashMap<>();
     private final Set<DayListener> days = ConcurrentHashMap.newKeySet();
@@ -77,6 +90,13 @@ public final class SchwabAccountFeed implements AccountFeed {
         }
     }
 
+    /** A message from the stream. A fill in it is told at once. For the rest it only means that it is time to read again. */
+    public void onActivity(JsonNode message) {
+        Activity a = SchwabMessages.activity(message);
+        following.keySet().forEach(listener -> listener.onActivity(a));
+        refresh();
+    }
+
     @Override
     public void close() {
         following.clear();
@@ -92,7 +112,7 @@ public final class SchwabAccountFeed implements AccountFeed {
         Map<Listener, String> now = Map.copyOf(following);
         try {
             needsLogin = false;
-            Account a = fetch();
+            Account a = fetch(fills -> now.forEach((listener, symbol) -> tell(listener, symbol, () -> listener.onFills(fills))));
             now.forEach((listener, symbol) -> tell(listener, symbol, () -> listener.onSnapshot(a.snapshot(symbol))));
             if (!days.isEmpty()) {
                 AccountDay day = a.day(LocalDate.now(FeedInfo.MARKET));
@@ -127,17 +147,37 @@ public final class SchwabAccountFeed implements AccountFeed {
 
     @Override
     public Snapshot read(String symbol) throws IOException, InterruptedException {
-        return fetch().snapshot(symbol);
+        return fetch(fills -> {
+        }).snapshot(symbol);
     }
 
-    private Account fetch() throws IOException, InterruptedException {
+    /** @param early gets the fills as soon as they are known */
+    private Account fetch(Consumer<Map<String, Fill>> early) throws IOException, InterruptedException {
         long asOf = System.nanoTime();
         String hash = account.hash();
         // Orders first: if one fills in between, the position read after it already includes the fill.
-        JsonNode orders = rest.orders(hash);
+        JsonNode orders = orders(hash);
+        Map<String, Fill> fills = SchwabMessages.fills(orders);
+        early.accept(fills);
         JsonNode positions = rest.account(hash);
         Map<String, String> refused = SchwabMessages.refused(orders);
         refused.replaceAll((id, reason) -> account.hide(reason));
-        return new Account(orders, positions, refused, SchwabMessages.fills(orders), asOf);
+        return new Account(orders, positions, refused, fills, asOf);
+    }
+
+    /**
+     * All orders that can still matter today. The first time that takes a long list. A new day starts from the list of the
+     * day before, which has every order that was still open.
+     */
+    private JsonNode orders(String hash) throws IOException, InterruptedException {
+        LocalDate today = LocalDate.now(FeedInfo.MARKET);
+        Recent r = recent;
+        boolean known = r != null && r.hash.equals(hash);
+        Instant from = known ? r.from : Instant.now().minus(OLDEST);
+        JsonNode orders = rest.orders(hash, from);
+        if (!known || !r.day.equals(today)) {
+            recent = new Recent(hash, today, SchwabMessages.since(orders, today, from));
+        }
+        return orders;
     }
 }

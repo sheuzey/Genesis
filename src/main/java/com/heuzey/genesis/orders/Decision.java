@@ -5,16 +5,15 @@ import com.heuzey.genesis.feed.AccountFeed.Side;
 /**
  * What an {@link Intent} comes to right now.
  *
- * @param request     the exact order, or null if none could be worked out
- * @param blocked     why it may not be sent, or null if it may
- * @param mustConfirm ask first, even with Auto Send on
- * @param crosses     true for a limit order that should fill at once
- * @param waits       true if it cannot fill until the market opens
+ * @param request the exact order, or null if none could be worked out
+ * @param blocked why it may not be sent, or null if it may
+ * @param crosses true for a limit order that should fill at once
+ * @param waits   true if it cannot fill until the market opens
  */
-public record Decision(Intent intent, OrderRequest request, String blocked, boolean mustConfirm, boolean crosses, boolean waits) {
+public record Decision(Intent intent, OrderRequest request, String blocked, boolean crosses, boolean waits) {
 
     static Decision blocked(Intent intent, String why) {
-        return new Decision(intent, null, why, false, false, false);
+        return new Decision(intent, null, why, false, false);
     }
 
     public boolean allowed() {

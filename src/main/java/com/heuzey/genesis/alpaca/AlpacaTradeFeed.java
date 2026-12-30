@@ -22,6 +22,8 @@ public final class AlpacaTradeFeed implements TradeFeed {
     private final Map<String, Followers> routes = new ConcurrentHashMap<>();
     /** Also of stocks that no window shows, because a halt is only told once. */
     private final Map<String, HaltTracker> halts = new ConcurrentHashMap<>();
+    /** The price limits that apply now, for the same reason. */
+    private final Map<String, FeedEvent> limits = new ConcurrentHashMap<>();
 
     public AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector) {
         this(info, connector, Duration.ofSeconds(1));
@@ -39,7 +41,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
     @Override
     public synchronized void subscribe(String symbol, TradeListener listener) {
-        Followers route = routes.computeIfAbsent(symbol, s -> new Followers(halt(s)));
+        Followers route = routes.computeIfAbsent(symbol, s -> new Followers(halt(s), limits.get(s)));
         route.add(listener);
         connection.follow(symbol, route::on);
     }
@@ -73,17 +75,20 @@ public final class AlpacaTradeFeed implements TradeFeed {
         FeedEvent event = AlpacaMessages.parse(type, message, at);
         if (event != null) {
             deliver(event);
-            if (event instanceof FeedEvent.Trade t && AlpacaMessages.isNew(message)) {
-                HaltTracker tracker = halts.get(t.symbol());
-                if (tracker != null && tracker.traded(t.time())) {
-                    deliver(halt(t.symbol()));
-                }
-            }
-            return;
         }
-        String symbol = message.path("S").asString("");
-        if (AlpacaMessages.halt(halts.computeIfAbsent(symbol, s -> new HaltTracker()), type, message)) {
-            deliver(halt(symbol));
+        if (event instanceof FeedEvent.Trade t) {
+            HaltTracker tracker = halts.get(t.symbol());
+            if (tracker != null && AlpacaMessages.isNew(message) && tracker.traded(t.time())) {
+                deliver(halt(t.symbol()));
+            }
+        } else if (event == null || event instanceof FeedEvent.Limits) {
+            String symbol = message.path("S").asString("");
+            if (event != null) {
+                limits.put(symbol, event);
+            }
+            if (AlpacaMessages.halt(halts.computeIfAbsent(symbol, s -> new HaltTracker()), type, message)) {
+                deliver(halt(symbol));
+            }
         }
     }
 
@@ -107,7 +112,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
             case FeedEvent.Correction c -> c.symbol();
             case FeedEvent.Cancel c -> c.symbol();
             case FeedEvent.HaltChange h -> h.symbol();
-            case FeedEvent.VenueQuote v -> v.symbol();
+            case FeedEvent.Limits l -> l.symbol();
             case FeedEvent.State s -> "";
         };
     }
@@ -121,6 +126,8 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
         @Override
         public AlpacaStream connect(KeptConnection.Session session) throws Exception {
+            // They may have changed without a connection, and only changes are sent.
+            limits.clear();
             return connector.connect(new AlpacaStream.Listener() {
                 @Override
                 public void onData(String type, JsonNode message, Arrival at) {

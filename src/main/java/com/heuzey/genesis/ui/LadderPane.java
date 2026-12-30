@@ -1,5 +1,7 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.blotter.DayResult;
+import com.heuzey.genesis.blotter.DayResults;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
@@ -9,6 +11,7 @@ import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.MarketState;
+import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.feed.TradeFeed;
@@ -57,6 +60,9 @@ public final class LadderPane extends BorderPane {
     private final TradeFeed trades;
     /** For the price levels, which the user draws on the charts. */
     private final Drawings drawings;
+    private final PriceHistory history;
+    /** Of the account that this ladder trades. */
+    private DayResults day;
     private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
     private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::offsetChosen, this::hoursChosen);
     private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
@@ -91,11 +97,14 @@ public final class LadderPane extends BorderPane {
     private long flashUntil;
     private long glowUntil;
 
-    public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, Drawings drawings, OrderManager orders) {
+    /** @param history for what shares from the day before made today, or null if there is none */
+    public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, PriceHistory history, Drawings drawings, OrderManager orders) {
         this.feed = feed;
         this.trades = trades;
         market = new MarketState(trades.info().hasEveryExchange());
         this.drawings = drawings;
+        this.history = history;
+        day = new DayResults(orders.feed(), history);
         ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
         messageBar = new MessageBar(ticket);
         VBox top = new VBox(titleBar.view());
@@ -150,6 +159,8 @@ public final class LadderPane extends BorderPane {
         press = null;
         drawnOrders = -1;
         ticket.use(next, real);
+        day.close();
+        day = new DayResults(next.feed(), history);
         titleBar.mode(next, real);
         if (symbol != null) {
             next.load(symbol, market);
@@ -217,6 +228,7 @@ public final class LadderPane extends BorderPane {
     void close() {
         feed.unsubscribe(market);
         trades.unsubscribe(market);
+        day.close();
         orders().close();
     }
 
@@ -393,7 +405,7 @@ public final class LadderPane extends BorderPane {
     // Orders
 
     private void place(Decision shown, int row, long clickedAt) {
-        if (!ticket.place(shown, market.shorting(), clickedAt)) {
+        if (!ticket.place(shown, clickedAt)) {
             flash(row);
         }
     }
@@ -401,7 +413,7 @@ public final class LadderPane extends BorderPane {
     private void trade(QuickOrder q) {
         Decision d = orders().decide(intent(q));
         if (d.allowed()) {
-            ticket.place(d, market.shorting(), System.nanoTime());
+            ticket.place(d, System.nanoTime());
         } else {
             ticket.hint(d.blocked());
         }
@@ -618,7 +630,8 @@ public final class LadderPane extends BorderPane {
         if (symbol == null) {
             positionStrip.clear();
         } else {
-            positionStrip.show(orders(), top);
+            DayResult today = day.of(symbol, top == null || top.last() <= 0 ? null : Px.toDecimal(top.last()));
+            positionStrip.show(orders(), top, today == null ? null : today.best());
         }
         messageBar.refresh();
     }

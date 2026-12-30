@@ -46,6 +46,7 @@ public final class AlpacaStream extends SocketStream {
     public static final String STATUSES = "statuses";
     public static final String IMBALANCES = "imbalances";
     public static final String LIMITS = "lulds";
+    private static final List<String> HALTS = List.of(STATUSES, IMBALANCES, LIMITS);
     private static final String ALL = "*";
     /** In seconds. Alpaca answers at once, and while it waits no other stock can be loaded. So it is short for what can be left out. */
     private static final int WAIT = 15;
@@ -128,16 +129,16 @@ public final class AlpacaStream extends SocketStream {
 
     /**
      * Also asks for the halts of a stock, on a thread of its own. Whether an account has them is not documented, so a refusal
-     * costs nothing else. Only changes are sent. So it asks for the halts of all stocks if it can, because a
-     * stock may be halted before anyone looks at it.
+     * costs nothing else. Only changes are sent. So it asks for the halts and price limits of all stocks if it can, because
+     * they may be from before anyone looks at a stock. That is a few messages a second, and most come at the opening.
      */
     public void followHalts(String symbol) {
         Thread.ofVirtual().start(() -> {
             synchronized (this) {
                 if (allHalts == null) {
-                    allHalts = accepts("subscribe", List.of(STATUSES, IMBALANCES), ALL);
+                    allHalts = accepts("subscribe", HALTS, ALL);
                 }
-                if (!noHalts && halts.add(symbol) && !accepts("subscribe", haltChannels(), symbol)) {
+                if (!allHalts && !noHalts && halts.add(symbol) && !accepts("subscribe", HALTS, symbol)) {
                     noHalts = true;
                 }
             }
@@ -148,14 +149,10 @@ public final class AlpacaStream extends SocketStream {
         Thread.ofVirtual().start(() -> {
             synchronized (this) {
                 if (halts.remove(symbol) && !noHalts) {
-                    accepts("unsubscribe", haltChannels(), symbol);
+                    accepts("unsubscribe", HALTS, symbol);
                 }
             }
         });
-    }
-
-    private List<String> haltChannels() {
-        return allHalts ? List.of(LIMITS) : List.of(STATUSES, IMBALANCES, LIMITS);
     }
 
     private boolean accepts(String action, List<String> what, String symbol) {

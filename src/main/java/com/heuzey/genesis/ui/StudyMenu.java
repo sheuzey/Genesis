@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Study;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -18,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /** Switches the studies of one chart on and off. It stays open for the next click. */
 final class StudyMenu extends MenuButton {
@@ -31,11 +33,21 @@ final class StudyMenu extends MenuButton {
     /** Every average that was offered so far, so that one can be switched on again. */
     private final TreeSet<Integer> lengths = new TreeSet<>(LENGTHS);
 
-    StudyMenu(List<Study> chosen, Consumer<List<Study>> change) {
+    /** How thick the line of the VWAP is. */
+    private final StepBox thickness = new StepBox("Thickness", 1, 1, "pixel", this::thicker).least(1)
+            .help("How thick the line of the VWAP is on this chart, in pixels");
+    private final IntConsumer onVwapWidth;
+    private int width;
+
+    StudyMenu(ChartSetup setup, Consumer<List<Study>> change, IntConsumer onVwapWidth) {
         super("Studies");
-        this.chosen = new ArrayList<>(chosen);
+        this.chosen = new ArrayList<>(setup.studies());
         this.change = change;
         Look.menu(this);
+        width = setup.vwapWidth();
+        this.onVwapWidth = onVwapWidth;
+        // An empty box means nothing, so it does not stay.
+        setOnShowing(e -> thickness.value(width));
         chosen.stream().filter(s -> s.kind() == Study.Kind.EMA).forEach(s -> lengths.add(s.length()));
         fill();
     }
@@ -43,7 +55,7 @@ final class StudyMenu extends MenuButton {
     /** The same study always has the same color. */
     static String color(Study s) {
         return switch (s.kind()) {
-            case VOLUME, MACD -> Look.MUTED;
+            case VOLUME, MACD, HALT_BANDS -> Look.MUTED;
             case VWAP -> "#db61a2";
             case EMA -> switch (s.length()) {
                 case 9 -> "#388bfd";
@@ -57,22 +69,36 @@ final class StudyMenu extends MenuButton {
 
     private void fill() {
         getItems().clear();
-        for (Study s : List.of(Study.VOLUME, Study.VWAP, Study.MACD)) {
-            getItems().add(check(s));
+        for (Study s : Study.SINGLE) {
+            getItems().add(s.kind() == Study.Kind.VWAP ? vwap(s) : new CustomMenuItem(check(s), false));
         }
         getItems().add(new SeparatorMenuItem());
-        lengths.forEach(length -> getItems().add(check(Study.ema(length))));
+        lengths.forEach(length -> getItems().add(new CustomMenuItem(check(Study.ema(length)), false)));
         getItems().add(adder());
     }
 
-    private CustomMenuItem check(Study s) {
+    private void thicker() {
+        int typed = (int) thickness.value();
+        if (typed > 0 && typed != width) {
+            width = typed;
+            onVwapWidth.accept(typed);
+        }
+    }
+
+    private CustomMenuItem vwap(Study s) {
+        HBox row = new HBox(14, check(s), thickness);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return new CustomMenuItem(row, false);
+    }
+
+    private CheckBox check(Study s) {
         CheckBox box = new CheckBox(s.label());
         box.setSelected(chosen.contains(s));
-        if (s.kind() == Study.Kind.EMA || s.kind() == Study.Kind.VWAP) {
+        if (s.kind() != Study.Kind.VOLUME && s.kind() != Study.Kind.MACD) {
             box.setGraphic(new Rectangle(12, 3, Color.web(color(s))));
         }
         box.setOnAction(e -> set(s, box.isSelected()));
-        return new CustomMenuItem(box, false);
+        return box;
     }
 
     private CustomMenuItem adder() {

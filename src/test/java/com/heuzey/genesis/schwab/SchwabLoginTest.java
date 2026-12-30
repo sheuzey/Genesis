@@ -42,12 +42,10 @@ class SchwabLoginTest {
     private final List<URI> pages = new CopyOnWriteArrayList<>();
     private final AtomicInteger schwabReconnects = new AtomicInteger();
     private final AtomicInteger alpacaReconnects = new AtomicInteger();
-    private final AtomicInteger databentoReconnects = new AtomicInteger();
     private final AtomicInteger secReconnects = new AtomicInteger();
     private final AtomicInteger marketNewsReconnects = new AtomicInteger();
     private volatile FeedEvent.State schwabState;
     private volatile FeedEvent.State alpacaState;
-    private volatile FeedEvent.State databentoState;
     private volatile FeedEvent.State secState;
     private volatile FeedEvent.State marketNewsState;
     private volatile int status = 200;
@@ -86,7 +84,6 @@ class SchwabLoginTest {
     private Connections connections() throws InterruptedException {
         connections = new Connections(secrets, auth, login, new Connections.Provider(() -> schwabState, schwabReconnects::incrementAndGet),
                 new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet),
-                new Connections.Provider(() -> databentoState, databentoReconnects::incrementAndGet),
                 new Connections.Provider(() -> marketNewsState, marketNewsReconnects::incrementAndGet),
                 new Connections.Provider(() -> secState, secReconnects::incrementAndGet), clock, ZoneOffset.UTC);
         until("the first look", () -> connections.schwab().light() != Light.UNKNOWN && connections.alpaca().light() != Light.UNKNOWN);
@@ -242,18 +239,6 @@ class SchwabLoginTest {
         assertEquals("SECRET", secrets.read(SchwabAuth.APP_SECRET).orElseThrow());
         assertThrows(IOException.class, () -> c.saveSchwabKeys("two words", ""));
         assertEquals("OTHER", secrets.read(SchwabAuth.APP_KEY).orElseThrow());
-    }
-
-    @Test
-    void aDatabentoKeyIsTriedAtOnce() throws Exception {
-        Connections c = connections();
-        assertEquals("add key", c.databento().brief());
-        c.saveDatabentoKey(" db-KEY\n");
-        until("the try", () -> databentoReconnects.get() == 1);
-        assertEquals("db-KEY", secrets.read("databento-key").orElseThrow());
-        assertEquals("Key stored. Connects when you load a symbol", c.databento().full());
-        databentoState = new FeedEvent.State(Status.FAILED, "Databento login failed: Authentication failed.", Instant.EPOCH);
-        assertEquals("check key", c.databento().brief());
     }
 
     @Test

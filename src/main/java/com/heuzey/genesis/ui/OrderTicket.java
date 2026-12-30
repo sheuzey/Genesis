@@ -1,6 +1,5 @@
 package com.heuzey.genesis.ui;
 
-import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.orders.Decision;
 import com.heuzey.genesis.orders.Intent;
@@ -96,12 +95,12 @@ final class OrderTicket {
      *
      * @return false if it can no longer go out as shown
      */
-    boolean place(Decision shown, Shorting shorting, long clickedAt) {
+    boolean place(Decision shown, long clickedAt) {
         Decision now = orders.decide(shown.intent());
         if (!stillFits(shown, now)) {
             return false;
         }
-        if (autoSend.getAsBoolean() && !now.mustConfirm()) {
+        if (autoSend.getAsBoolean()) {
             question = null;
             hint = "";
             orders.submit(shown, clickedAt);
@@ -109,9 +108,7 @@ final class OrderTicket {
             return true;
         }
         String price = shown.request().price() > 0 ? " at " + Px.format(shown.request().price()) : "";
-        String rate = !now.mustConfirm() ? "" : "  Hard to borrow"
-                + (shorting == null || shorting.rate() == null ? "" : ", " + shorting.rate().toPlainString() + "% a year");
-        ask(new Question(prefix() + (shown.intent() instanceof Intent.Move ? "Move " : "Send ") + shown.label() + price + "?" + rate, shown, null));
+        ask(new Question(prefix() + (shown.intent() instanceof Intent.Move ? "Move " : "Send ") + shown.label() + price + "?", shown, null));
         return true;
     }
 
@@ -125,22 +122,21 @@ final class OrderTicket {
     }
 
     void flatten() {
-        run(prefix() + "Cancel all orders and close the position?", orders::flatten, false);
+        run(prefix() + "Cancel all orders and close the position?", orders::flatten);
     }
 
     void reverse() {
         Decision d = orders.reverseWouldOpen();
         if (d.allowed()) {
-            run(prefix() + "Close the position, then " + d.label() + "?" + (d.mustConfirm() ? "  Hard to borrow" : ""),
-                    orders::reverse, d.mustConfirm());
+            run(prefix() + "Close the position, then " + d.label() + "?", orders::reverse);
         } else {
             hint("Cannot reverse: " + d.blocked());
         }
     }
 
     /** Asks first unless Auto Send is on. */
-    private void run(String text, Runnable action, boolean mustAsk) {
-        if (autoSend.getAsBoolean() && !mustAsk) {
+    private void run(String text, Runnable action) {
+        if (autoSend.getAsBoolean()) {
             hint = "";
             action.run();
             changed.run();

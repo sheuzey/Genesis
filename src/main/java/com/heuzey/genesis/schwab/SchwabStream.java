@@ -108,7 +108,7 @@ public final class SchwabStream extends SocketStream {
         subscribed.getOrDefault(service, Set.of()).remove(symbol);
     }
 
-    /** Asks to be told when any order changes. The messages only say that something changed. */
+    /** Asks to be told when any order changes. */
     public void subscribeAccountActivity() throws Exception {
         request("ACCT_ACTIVITY", "SUBS", Map.of("keys", info.path("schwabClientCorrelId").asString(""), "fields", "0,1,2,3"));
     }

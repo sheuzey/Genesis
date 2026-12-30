@@ -1,6 +1,7 @@
 package com.heuzey.genesis.schwab;
 
 import com.heuzey.genesis.feed.AccountDay;
+import com.heuzey.genesis.feed.AccountFeed.Activity;
 import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
@@ -10,6 +11,7 @@ import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.orders.OrderRequest;
 import tools.jackson.databind.JsonNode;
 
@@ -25,6 +27,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -91,7 +94,7 @@ final class SchwabMessages {
         }
 
         /**
-         * VERIFY: fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown.
+         * Fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown. VERIFY: a stock with 0 in field 49.
          *
          * @param carried whether a short sale restriction from the trading day before still holds, or null while unknown
          */
@@ -195,8 +198,7 @@ final class SchwabMessages {
         for (JsonNode p : account.path("securitiesAccount").path("positions")) {
             if (p.path("instrument").path("symbol").asString("").equals(symbol)) {
                 BigDecimal shares = number(p, "longQuantity").subtract(number(p, "shortQuantity"));
-                return new Position(shares, number(p, "averagePrice"),
-                        dayGain(p));
+                return new Position(shares, number(p, "averagePrice"));
             }
         }
         return Position.FLAT;
@@ -341,6 +343,80 @@ final class SchwabMessages {
             action.accept(o, linked);
             each(o.path("childOrderStrategies"), true, action);
         }
+    }
+
+    /**
+     * From when on orders must be read to have all that can matter on this day: those entered on it, and those that were
+     * not over yet when it began.
+     *
+     * @param from where this list begins. That stays if an order that matters does not say when it was entered
+     */
+    static Instant since(JsonNode orders, LocalDate day, Instant from) {
+        Instant midnight = day.atStartOfDay(FeedInfo.MARKET).toInstant();
+        Instant result = midnight;
+        for (JsonNode o : orders) {
+            if (!wasOver(o, midnight)) {
+                Instant entered = time(o.path("enteredTime").asString(""));
+                if (entered == null) {
+                    return from;
+                }
+                result = entered.isBefore(result) ? entered : result;
+            }
+        }
+        return result;
+    }
+
+    /** Whether an order and all that hang on it had ended by then. */
+    private static boolean wasOver(JsonNode o, Instant then) {
+        for (JsonNode child : o.path("childOrderStrategies")) {
+            if (!wasOver(child, then)) {
+                return false;
+            }
+        }
+        if (!o.has("orderId")) {
+            // It only holds others together.
+            return true;
+        }
+        Instant ended = time(o.path("closeTime").asString(""));
+        return status(o) != AccountDay.Status.WORKING && status(o) != AccountDay.Status.UNKNOWN && ended != null && ended.isBefore(then);
+    }
+
+    /**
+     * What a message on the stream says about an order. Schwab only documents that field 2 has the kind of message and field 3
+     * has JSON. What is in that comes from messages that Schwabdev's documentation shows, and real ones fit it.
+     * If it is different one day, there is no fill here, and the order list brings it a moment later.
+     */
+    static Activity activity(JsonNode content) {
+        String what = content.path("2").asString("");
+        JsonNode data = content.path("3");
+        try {
+            data = data.isString() ? Json.MAPPER.readTree(data.asString()) : data;
+        } catch (RuntimeException e) {
+            data = content.path("none");
+        }
+        // Only a word, because this is logged.
+        return new Activity(what.matches("[A-Za-z_]{1,60}") ? what : "?", data.path("SchwabOrderID").asString(""),
+                streamed(data.path("BaseEvent").path("OrderFillCompletedEventOrderLegQuantityInfo")));
+    }
+
+    /** Null unless all of it is there and makes sense. */
+    private static Fill streamed(JsonNode event) {
+        JsonNode order = event.path("OrderInfoForTransactionPosting");
+        String symbol = order.path("Symbol").asString("");
+        // Such as SellShort.
+        String instruction = order.path("BuySellCode").asString("").replaceAll("(?<=[a-z])(?=[A-Z])", "_").toUpperCase(Locale.ROOT);
+        BigDecimal shares = decimal(event.path("QuantityInfo").path("CumulativeQuantity"));
+        BigDecimal price = decimal(event.path("QuantityInfo").path("AveragePrice"));
+        BigDecimal ordered = decimal(order.path("Quantity"));
+        return symbol.isEmpty() || !instruction.startsWith("BUY") && !instruction.startsWith("SELL") || shares.signum() <= 0 || price.signum() <= 0
+                || shares.compareTo(ordered) > 0 ? null : new Fill(symbol, instruction, shares, ordered, price.setScale(4, RoundingMode.HALF_UP));
+    }
+
+    /** A number as whole units, and how many of their digits are decimals: twice that, plus one if it is negative. */
+    private static BigDecimal decimal(JsonNode n) {
+        long units = n.path("lo").asLong(0);
+        int scale = n.path("signScale").asInt(0);
+        return n.has("mid") || n.has("hi") || scale < 0 || scale > 56 || scale % 2 != 0 ? BigDecimal.ZERO : BigDecimal.valueOf(units, scale / 2);
     }
 
     static Set<String> ids(JsonNode orders) {

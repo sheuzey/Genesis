@@ -178,11 +178,11 @@ final class ChartPane extends DockedPane {
             b.setOnAction(e -> {
                 // Clicking the chosen one must not switch it off.
                 b.setSelected(true);
-                choose(new ChartSetup(t, this.setup.studies()));
+                choose(this.setup.with(t));
             });
             controls.add(b);
         }
-        controls.add(new StudyMenu(setup.studies(), s -> choose(new ChartSetup(this.setup.timeframe(), s))));
+        controls.add(new StudyMenu(setup, s -> choose(this.setup.with(s)), this::vwapWidth));
         controls.add(tool("level", "M1 6 H5 M9 6 H13 M5 6 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0", """
                 Draw a price level: click its price on the chart.
                 It snaps to the open, high, low or close of a candle. Hold Option to place it freely.
@@ -249,7 +249,7 @@ final class ChartPane extends DockedPane {
 
     @Override
     ChartSetup setup() {
-        return new ChartSetup(setup.timeframe(), setup.studies(), volume, macd);
+        return new ChartSetup(setup.timeframe(), setup.studies(), setup.vwapWidth(), volume, macd);
     }
 
     /** @param newCandles null to show nothing */
@@ -265,6 +265,14 @@ final class ChartPane extends DockedPane {
             showNewest();
         } else {
             redraw();
+        }
+    }
+
+    /** Only the line changes, so nothing has to be worked out or drawn from the start. */
+    private void vwapWidth(int pixels) {
+        setup = setup.withVwapWidth(pixels);
+        if (ready && drawnStudies != null) {
+            call("thickness", "'" + Study.Kind.VWAP + "'," + pixels);
         }
     }
 
@@ -462,7 +470,7 @@ final class ChartPane extends DockedPane {
         }
         Part shown = held ? drawnPart : part;
         today = shown.past.size == size ? now : candles.today(shown.past.size);
-        draw(shown, shown.isNewest() ? shown.past.after.copy().add(today) : List.of());
+        draw(shown, shown.isNewest() ? shown.past.after.copy().add(today, candles.limits()) : List.of());
         if (Slice.isNearStart(middle, count)) {
             candles.wantOlder(size);
         }
@@ -562,7 +570,10 @@ final class ChartPane extends DockedPane {
         ArrayNode all = Json.MAPPER.createArrayNode();
         int column = 8;
         for (Study s : setup.studies()) {
-            all.addObject().put("kind", s.kind().name()).put("name", s.label()).put("color", StudyMenu.color(s)).put("column", column);
+            ObjectNode one = all.addObject().put("kind", s.kind().name()).put("name", s.label()).put("color", StudyMenu.color(s)).put("column", column);
+            if (s.kind() == Study.Kind.VWAP) {
+                one.put("width", setup.vwapWidth());
+            }
             column += s.values();
         }
         return all.toString();

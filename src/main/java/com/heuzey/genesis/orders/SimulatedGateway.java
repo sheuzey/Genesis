@@ -33,7 +33,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * A pretend broker. It fills orders against the quotes on screen and never contacts anyone.
- * It checks the session and short-sale rules by itself, without {@link OrderRules}, so a mistake there shows up as a rejection.
+ * It checks orders by itself, without {@link OrderRules}, so a mistake there shows up as a rejection. Only a broker knows whether
+ * a stock can be sold short, so nothing but this looks at that.
  */
 public final class SimulatedGateway implements OrderGateway, AccountFeed {
 
@@ -66,7 +67,6 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private static final class Held {
         long shares;
         BigDecimal average = BigDecimal.ZERO;
-        BigDecimal realized = BigDecimal.ZERO;
     }
 
     private record Watch(String symbol, DepthListener listener) {
@@ -398,7 +398,6 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
             h.shares += change;
             h.average = cost.divide(BigDecimal.valueOf(Math.abs(h.shares)), 6, RoundingMode.HALF_UP);
         } else {
-            h.realized = h.realized.add(price.subtract(h.average).multiply(BigDecimal.valueOf(-change)));
             h.shares += change;
             if (h.shares == 0) {
                 h.average = BigDecimal.ZERO;
@@ -417,12 +416,10 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         new ArrayList<>(working.values()).forEach(w -> expire(symbol, w));
         Held h = holding(symbol);
         BigDecimal shares = BigDecimal.valueOf(h.shares);
-        DepthListener.Top q = quotes.get(symbol);
-        BigDecimal open = q == null || q.last() == 0 ? BigDecimal.ZERO : Px.toDecimal(q.last()).subtract(h.average).multiply(shares);
         List<Order> orders = working.values().stream().filter(w -> w.request.symbol().equals(symbol)).map(w -> new Order(w.id,
                 w.request.instruction().side(), w.request.instruction().name(), w.request.type().label(), w.request.price(),
                 BigDecimal.valueOf(w.remaining), w.request.hours() == Hours.EXT, false)).toList();
-        return new Snapshot(symbol, new Position(shares, h.average, h.realized.add(open)), orders, Set.copyOf(all.keySet()), Map.of(), fills(), asOf);
+        return new Snapshot(symbol, new Position(shares, h.average), orders, Set.copyOf(all.keySet()), Map.of(), fills(), asOf);
     }
 
     private Map<String, Fill> fills() {

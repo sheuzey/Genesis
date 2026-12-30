@@ -172,4 +172,14 @@ class DayResultTest {
         assertEquals(Group.FILLED, Group.of(new Entry("1", "TEST", "BUY", "LMT", 0, false, n("100"), n("40"), List.of(), Status.CANCELLED, null, null, "")));
         assertEquals(Group.ACTIVE, Group.of(new Entry("1", "TEST", "BUY", "LMT", 0, false, n("100"), n("40"), List.of(), Status.WORKING, null, null, "")));
     }
+
+    @Test
+    void theBestNumberIsTheOneFromTheTradesAndElseTheBrokers() {
+        assertEquals(0, n("25").compareTo(result("0", null, null, order("BUY", 100, "100 10.00 09:31"), order("SELL", 100, "100 10.25 09:40")).best()));
+        assertNull(result("0", null, null).best());
+        DayResult held = DayResult.of("TEST", List.of(), DAY, n("100"), null, n("10"), n("-7"));
+        assertEquals(n("-7"), held.best());
+        // A trade without its price.
+        assertEquals(n("-7"), DayResult.of("TEST", List.of(order("BUY", 100)), DAY, n("0"), null, n("10"), n("-7")).best());
+    }
 }

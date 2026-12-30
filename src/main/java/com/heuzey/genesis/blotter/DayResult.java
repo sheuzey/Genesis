@@ -25,6 +25,11 @@ import java.util.List;
 public record DayResult(String symbol, int trades, BigDecimal bought, BigDecimal sold, BigDecimal position, BigDecimal realized, BigDecimal open,
                         BigDecimal byBroker) {
 
+    /** The day's profit or loss. Without trades, or if it cannot be worked out, the broker's own number. Null if there is none. */
+    public BigDecimal best() {
+        return trades > 0 && total() != null ? total() : byBroker;
+    }
+
     private record Trade(boolean buy, BigDecimal shares, BigDecimal price, Instant at) {
     }
 

@@ -1,12 +1,13 @@
 package com.heuzey.genesis.orders;
 
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.AccountFeed.Activity;
+import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.AccountFeed.Snapshot;
 import com.heuzey.genesis.feed.AccountState;
-import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
@@ -117,6 +118,16 @@ public final class OrderManager implements AutoCloseable {
             }
 
             @Override
+            public void onFills(Map<String, Fill> fills) {
+                desk.tellFills(fills, OrderManager.this);
+            }
+
+            @Override
+            public void onActivity(Activity activity) {
+                desk.onActivity(activity, OrderManager.this);
+            }
+
+            @Override
             public void onUnknown(String reason) {
                 v.account.onUnknown(reason);
                 changes.incrementAndGet();
@@ -134,7 +145,8 @@ public final class OrderManager implements AutoCloseable {
         v.account.onSnapshot(s);
         pending.values().removeIf(p -> p.symbol().equals(s.symbol()) && listed(p, s));
         desk.tellRefusals(s.refused());
-        desk.tellFills(s, this);
+        desk.listed = s.listed();
+        desk.tellFills(s.fills(), this);
         if (v.closing && s.position().shares().signum() == 0) {
             v.closing = false;
             sayFlat(v.symbol);
@@ -176,6 +188,11 @@ public final class OrderManager implements AutoCloseable {
     }
 
     // What the screen shows
+
+    /** The account it trades, for what goes beyond its own symbol. */
+    public AccountFeed feed() {
+        return account;
+    }
 
     public boolean canTrade() {
         return disabled == null;
@@ -437,7 +454,7 @@ public final class OrderManager implements AutoCloseable {
         }
         OrderRules.Context c = context(v, null, false);
         return rules.decide(opening(v, s.position().shares()), new OrderRules.Context(c.symbol(), c.halted(), c.session(),
-                Position.FLAT, List.of(), c.top(), c.shorting()));
+                Position.FLAT, List.of(), c.top()));
     }
 
     /** Opens as many shares as were held, on the opposite side, meant to fill at once. */
@@ -494,7 +511,7 @@ public final class OrderManager implements AutoCloseable {
             }
             OrderRules.Context c = context(v, null, true);
             Decision d = rules.decide(opening(v, was), new OrderRules.Context(c.symbol(), c.halted(), c.session(), Position.FLAT,
-                    List.of(), c.top(), c.shorting()));
+                    List.of(), c.top()));
             if (!d.allowed()) {
                 return "Cannot reverse: " + d.blocked();
             }
@@ -598,9 +615,8 @@ public final class OrderManager implements AutoCloseable {
     /** @param without a pending order to leave out, because it is the one being checked */
     private OrderRules.Context context(View v, String without, boolean closing) {
         Snapshot s = v.account.snapshot();
-        Shorting shorting = v.market.shorting();
         return new OrderRules.Context(v.symbol, halted(v, s, closing), clock.session(), s == null ? null : s.position(),
-                working(v, without), v.market.top(), shorting);
+                working(v, without), v.market.top());
     }
 
     private String halted(View v, Snapshot s, boolean closing) {

@@ -1,9 +1,9 @@
 package com.heuzey.genesis.orders;
 
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.AccountFeed.Activity;
 import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
-import com.heuzey.genesis.feed.AccountFeed.Snapshot;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.orders.OrderManager.Timing;
 import com.heuzey.genesis.orders.OrderManager.Tone;
@@ -76,6 +76,11 @@ public final class OrderDesk implements AutoCloseable {
     private final Set<OrderManager> managers = ConcurrentHashMap.newKeySet();
     /** Shares filled per order, as already told. Null until the account was read once: older fills are no news. */
     private Map<String, BigDecimal> filled;
+    /** Fills that the stream told of before the number of their order was known here, by that number. */
+    private final Map<String, Fill> early = new HashMap<>();
+    /** The numbers in the newest order list. */
+    volatile Set<String> listed = Set.of();
+    private Activity latest;
     private volatile Runnable onFill = () -> {
     };
     /** One queue per symbol keeps its orders in the order they were clicked, without holding up other symbols. */
@@ -126,6 +131,11 @@ public final class OrderDesk implements AutoCloseable {
             asker = unwanted.remove(key);
         }
         changes.incrementAndGet();
+        synchronized (this) {
+            if (early.containsKey(id)) {
+                tellFills(Map.of(id, early.get(id)), sender);
+            }
+        }
         if (asker != null) {
             cancelledOnArrival.add(id);
             asker.cancelNow(id);
@@ -214,14 +224,15 @@ public final class OrderDesk implements AutoCloseable {
     }
 
     /** Tells about new fills, once for all windows. Each fill goes to the window that sent the order, or else to those on its symbol. */
-    synchronized void tellFills(Snapshot s, OrderManager reader) {
+    synchronized void tellFills(Map<String, Fill> fills, OrderManager reader) {
+        early.keySet().removeAll(fills.keySet());
         if (filled == null) {
             filled = new HashMap<>();
-            s.fills().forEach((id, f) -> filled.put(id, f.shares()));
+            fills.forEach((id, f) -> filled.put(id, f.shares()));
             return;
         }
         Map<OrderManager, List<String>> news = new HashMap<>();
-        s.fills().forEach((id, f) -> {
+        fills.forEach((id, f) -> {
             BigDecimal before = filled.getOrDefault(id, BigDecimal.ZERO);
             if (f.shares().compareTo(before) > 0) {
                 filled.put(id, f.shares());
@@ -233,6 +244,27 @@ public final class OrderDesk implements AutoCloseable {
         if (!news.isEmpty()) {
             news.forEach((m, texts) -> m.say(String.join(", ", texts), Tone.GOOD));
             onFill.run();
+        }
+    }
+
+    /**
+     * Tells about a fill as soon as the stream has it, because the order list takes longer. Only for an order whose number is
+     * known: if the stream had a number of its own for it, the list would tell of the same fill again.
+     */
+    synchronized void onActivity(Activity a, OrderManager reader) {
+        // Every window passes on the same one.
+        if (a == latest || a.orderId().isEmpty()) {
+            return;
+        }
+        latest = a;
+        log.write("STREAM " + a.what() + " " + a.orderId());
+        if (a.fill() == null) {
+            return;
+        }
+        if (filled != null && (senders.containsKey(a.orderId()) || listed.contains(a.orderId()))) {
+            tellFills(Map.of(a.orderId(), a.fill()), reader);
+        } else {
+            early.put(a.orderId(), a.fill());
         }
     }
 
