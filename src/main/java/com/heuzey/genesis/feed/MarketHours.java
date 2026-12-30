@@ -33,10 +33,10 @@ public final class MarketHours {
     }
 
     /**
-     * Weekends and holidays. Some stocks also trade then, but not in regular hours. The few days on which the exchanges
-     * closed for another reason, such as a storm, are not known here.
+     * Weekends and holidays. Many stocks also trade then, such as on Sunday evening, but not in regular hours. The few days on
+     * which the exchanges closed for another reason, such as a storm, are not known here.
      */
-    static boolean isClosed(LocalDate day) {
+    public static boolean isClosed(LocalDate day) {
         int date = day.getDayOfMonth();
         boolean monday = day.getDayOfWeek() == DayOfWeek.MONDAY;
         return FeedInfo.isWeekend(day) || switch (day.getMonth()) {

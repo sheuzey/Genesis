@@ -27,11 +27,11 @@ import java.util.stream.Stream;
 import static com.heuzey.genesis.feed.FeedInfo.MARKET;
 
 /**
- * The candles of one symbol, for all charts of a window. Days before today come from the price history, once per
- * timeframe, and older ones piece by piece while a chart asks for them. The largest candles are put together from smaller
- * ones. Today is kept as one-minute candles, whatever the charts show: they too are read at first, and then the live quotes
- * build the newest one until the feed sends that minute in its final form. With live trades of all exchanges those set its
- * prices, and the quotes only add the shares, which they have in full.
+ * The candles of one symbol, for all charts of a window. Days before today come from the price history, once per timeframe
+ * and again if a chart goes further back. What that no longer has comes from another source, piece by piece. Today is kept as
+ * one-minute candles, whatever the charts show: they too are read at first, and then the live quotes build the newest one
+ * until the feed sends that minute in its final form. With live trades of all exchanges those set its prices, and the quotes
+ * only add the shares, which they have in full.
  *
  * <p>Feed threads write and the UI thread reads.
  */
@@ -48,6 +48,8 @@ public final class Candles implements DepthListener, TradeListener {
     private final Executor background;
 
     private final Map<Timeframe, List<Bar>> past = new EnumMap<>(Timeframe.class);
+    /** From which day on those are read. Older ones can be there, too. */
+    private final Map<Timeframe, LocalDate> readFrom = new EnumMap<>(Timeframe.class);
     private final TreeMap<Long, Bar> today = new TreeMap<>();
     private LocalDate day;
     private FeedEvent.State feed = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
@@ -99,14 +101,15 @@ public final class Candles implements DepthListener, TradeListener {
     /**
      * Starts whatever has to be read. Call it a few times a second.
      *
-     * @param wanted the timeframes on screen
+     * @param wanted the timeframes on screen, and how far back each goes
      */
-    public synchronized void tick(Collection<Timeframe> wanted) {
+    public synchronized void tick(Collection<Map.Entry<Timeframe, Span>> wanted) {
         long now = clock.instant().getEpochSecond();
         LocalDate date = Timeframe.date(now);
         if (!date.equals(day)) {
             day = date;
             past.clear();
+            readFrom.clear();
             today.clear();
             limits.clear();
             finished = 0;
@@ -137,28 +140,43 @@ public final class Candles implements DepthListener, TradeListener {
                 }
             });
         }
-        for (Timeframe t : wanted.stream().map(Timeframe::source).distinct().toList()) {
-            if (!past.containsKey(t) && now >= nextPast && reading.add(t)) {
-                read(date, () -> t.join(t.read(history, symbol, date).stream().filter(b -> b.time() < midnight).toList()), (bars, wrong) -> {
-                    reading.remove(t);
-                    if (bars == null) {
-                        failure = wrong;
-                        nextPast = now + RETRY_SOON;
-                    } else {
-                        failure = null;
-                        know(t, List.copyOf(bars));
-                    }
-                });
-            }
-            if (past.containsKey(t) && wantOlder.contains(t) && now >= nextOlder && readingOlder.add(t)) {
+        Map<Timeframe, LocalDate> first = new EnumMap<>(Timeframe.class);
+        wanted.forEach(w -> first.merge(w.getKey(), w.getValue().reading(date), (a, b) -> a.isBefore(b) ? a : b));
+        first.forEach((t, from) -> {
+            if (!past.containsKey(t) || t.isIntraday() && from.isBefore(readFrom.get(t))) {
+                if (now >= nextPast && reading.add(t)) {
+                    readPast(t, from, date, now);
+                }
+            } else if (wantOlder.contains(t) && now >= nextOlder && readingOlder.add(t)) {
                 readOlder(t, date, now);
             }
-        }
+        });
+    }
+
+    private void readPast(Timeframe t, LocalDate from, LocalDate date, long now) {
+        long midnight = Timeframe.midnight(date);
+        read(date, () -> t.join(t.read(history, symbol, from).stream().filter(b -> b.time() < midnight).toList()), (bars, wrong) -> {
+            reading.remove(t);
+            if (past.containsKey(t)) {
+                olderFailure = wrong;
+            } else {
+                failure = wrong;
+            }
+            if (bars == null) {
+                nextPast = now + RETRY_SOON;
+                return;
+            }
+            readFrom.put(t, from);
+            // A chart asks again if that was not enough.
+            wantOlder.remove(t);
+            List<Bar> known = past.getOrDefault(t, List.of());
+            past.put(t, bars.isEmpty() ? known : Stream.concat(known.subList(0, Timeline.find(known, bars.getFirst().time())).stream(), bars.stream()).toList());
+        });
     }
 
     private void readOlder(Timeframe t, LocalDate date, long now) {
         List<Bar> known = past.get(t);
-        long before = known.isEmpty() ? t.first(date) : known.getFirst().time();
+        long before = known.isEmpty() ? Timeframe.midnight(readFrom.get(t)) : known.getFirst().time();
         read(date, () -> t.join(t.readOlder(history, symbol, before).stream().filter(b -> b.time() < before).toList()), (bars, wrong) -> {
             readingOlder.remove(t);
             olderFailure = wrong;
@@ -170,20 +188,10 @@ public final class Candles implements DepthListener, TradeListener {
             wantOlder.remove(t);
             if (bars.isEmpty()) {
                 complete.add(t);
-            } else {
-                know(t, Stream.concat(bars.stream(), known.stream()).toList());
+            } else if (past.get(t) == known) {
+                past.put(t, Stream.concat(bars.stream(), known.stream()).toList());
             }
         });
-    }
-
-    /** Keeps these, and the larger candles that come from them. One that goes on today is not one of the past. */
-    private void know(Timeframe source, List<Bar> bars) {
-        long midnight = Timeframe.midnight(day);
-        for (Timeframe t : Timeframe.values()) {
-            if (t.source() == source) {
-                past.put(t, t == source ? bars : t.join(bars.subList(0, Timeline.find(bars, t.start(midnight)))));
-            }
-        }
     }
 
     /** @param use runs with the result, or null and what went wrong, unless a new day has begun */
@@ -217,47 +225,56 @@ public final class Candles implements DepthListener, TradeListener {
     }
 
     /**
-     * What a chart needs to know about these candles to choose between them and others.
-     *
-     * @param view what the user looks at
+     * When the first candle of a chart begins, in seconds. As long as some are missing, that is the first known one, and the
+     * others are asked for.
      */
-    public synchronized Zoom.Known known(Timeframe t, Zoom.View view) {
+    public synchronized long first(Timeframe t, Span span) {
         List<Bar> before = past(t);
-        Timeline all = before == null ? null : new Timeline(t, before, today(t));
-        return all == null || all.count() == 0 ? Zoom.Known.unread(t.source().first(day)) : Zoom.Known.of(all, isComplete(t), view);
+        long midnight = Timeframe.midnight(day);
+        if (before == null) {
+            return midnight;
+        }
+        if (span.days() == 0) {
+            LocalDate from = span.first(day);
+            return Math.max(from == null ? Long.MIN_VALUE : Timeframe.midnight(from), before.isEmpty() ? midnight : before.getFirst().time());
+        }
+        // Only days with regular hours and with trades count, today as well. The few trades of a weekend are extra.
+        int missing = span.days() - (today.isEmpty() || MarketHours.isClosed(day) ? 0 : 1);
+        int first = before.size();
+        while (missing > 0 && first > 0) {
+            LocalDate date = Timeframe.date(before.get(first - 1).time());
+            first = Timeline.find(before, Timeframe.midnight(date));
+            missing -= MarketHours.isClosed(date) ? 0 : 1;
+        }
+        if (first == 0) {
+            // Even with enough days: what is known can begin in the middle of the first one.
+            wantOlder(t);
+        }
+        return first == before.size() ? midnight : Timeframe.midnight(Timeframe.date(before.get(first).time()));
     }
 
     /** Asks for candles before the first known one. They come with the next ticks, if there are any. */
-    public synchronized void wantOlder(Timeframe t) {
-        if (past.containsKey(t) && !isComplete(t) && wantOlder.add(t.source())) {
+    synchronized void wantOlder(Timeframe t) {
+        if (past.containsKey(t) && !isComplete(t) && wantOlder.add(t)) {
             version++;
         }
     }
 
     /** Whether the first candle that there is anywhere is known. All days come at once. */
-    public synchronized boolean isComplete(Timeframe t) {
-        return past.containsKey(t) && (!t.isIntraday() || complete.contains(t.source()));
+    synchronized boolean isComplete(Timeframe t) {
+        return past.containsKey(t) && (!t.isIntraday() || complete.contains(t));
     }
 
     /** Whether older candles are on their way, or why not. Null if nobody waits for any. */
     public synchronized String olderMessage(Timeframe t) {
         boolean first = !past.containsKey(t);
         String wrong = first ? failure : olderFailure;
-        return !first && !wantOlder.contains(t.source()) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
+        return !first && !reading.contains(t) && !wantOlder.contains(t) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
     }
 
-    /** The candles of today. For weeks and months that is the one that goes on, with its earlier days. */
+    /** The candles of today. */
     public synchronized List<Bar> today(Timeframe t) {
-        if (t.isIntraday()) {
-            return t.join(today.values());
-        }
-        List<Bar> parts = new ArrayList<>();
-        List<Bar> days = past.getOrDefault(Timeframe.DAY, List.of());
-        if (t != Timeframe.DAY) {
-            parts.addAll(days.subList(Timeline.find(days, t.start(Timeframe.midnight(day))), days.size()));
-        }
-        today.values().stream().filter(b -> MarketHours.isRegular(b.time())).forEach(parts::add);
-        return t.join(parts);
+        return t.join(t.isIntraday() ? today.values() : today.values().stream().filter(b -> MarketHours.isRegular(b.time())).toList());
     }
 
     /** The price limits that the exchanges sent today while this was connected, oldest first. */

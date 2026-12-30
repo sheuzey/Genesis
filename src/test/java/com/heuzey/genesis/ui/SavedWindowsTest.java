@@ -5,6 +5,7 @@ import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
+import com.heuzey.genesis.chart.Span;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Headline.Kind;
@@ -101,7 +102,7 @@ class SavedWindowsTest {
 
     @Test
     void everythingTheUserSetComesBack() {
-        Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, List.of(Study.VOLUME, Study.MACD), 5, 0.3, 0.4));
+        Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, Map.of(Timeframe.H1, Span.DAYS_180, Timeframe.DAY, Span.ALL), List.of(Study.VOLUME, Study.MACD), 5, 0.3, 0.4));
         Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 7, 200, List.of(0.5, 0.3, 0.2)));
         new SavedWindows(file(), "real").save(List.of(s));
         assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));
@@ -112,8 +113,20 @@ class SavedWindowsTest {
         Files.createDirectories(file().getParent());
         Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
                 + "\"charts\":{\"timeframe\":\"5m\",\"macd\":0.4,\"studies\":[\"Volume\",\"MACD\"]}}]}");
-        assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, List.of(Study.VOLUME, Study.MACD), ChartSetup.VWAP_WIDTH, ChartSetup.VOLUME, 0.4)),
+        assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, Map.of(), List.of(Study.VOLUME, Study.MACD), ChartSetup.VWAP_WIDTH, ChartSetup.VOLUME, 0.4)),
                 new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
+    }
+
+    @Test
+    void aChartOnlyGoesAsFarBackAsItsTimeframeAllows() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
+                + "\"charts\":{\"timeframe\":\"1m\",\"spans\":{\"1m\":\"All\",\"5m\":\"30 days\",\"1D\":\"1 day\"},\"studies\":[]}}]}");
+        ChartSetup read = (ChartSetup) new SavedWindows(file(), "real").load(SCREENS).getFirst().charts().items().getFirst();
+        assertEquals(Map.of(Timeframe.M5, Span.DAYS_30), read.spans());
+        assertEquals(Span.DAYS_5, read.span());
+        assertEquals(Span.DAYS_30, read.with(Timeframe.M5).span());
+        assertEquals(Span.DAYS_1, read.with(Span.DAYS_1).with(Timeframe.M5).with(Timeframe.M1).span());
     }
 
     @Test

@@ -18,6 +18,8 @@ public final class Fx {
         } catch (IllegalStateException e) {
             // Another test class was first.
         }
+        // Otherwise it ends for good once a test closes the only window.
+        Platform.setImplicitExit(false);
     }
 
     /** Runs something on the UI thread and waits for it. */

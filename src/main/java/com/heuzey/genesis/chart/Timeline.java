@@ -30,7 +30,7 @@ public record Timeline(Timeframe timeframe, List<Bar> past, List<Bar> today) {
 
     /**
      * The place of this time, counted from 0. Part way through a candle it is a fraction, so that a line keeps its slope on
-     * a chart with larger candles. If nothing traded then, it is the next candle.
+     * a chart of another timeframe. If nothing traded then, it is the next candle.
      */
     public double place(long time) {
         if (count() == 0) {

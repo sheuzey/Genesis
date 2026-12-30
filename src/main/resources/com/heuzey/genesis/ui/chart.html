@@ -2,22 +2,28 @@
 <meta charset="utf-8">
 <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; -webkit-user-select: none; cursor: default; }
-    #chart { position: absolute; inset: 0; }
+    #chart { position: absolute; inset: 0 0 13px; }
     .legend { position: absolute; left: 10px; right: 74px; z-index: 5; pointer-events: none; color: #8b949e; font: 11px/17px -apple-system, sans-serif;
-        font-variant-numeric: tabular-nums; }
+        font-variant-numeric: tabular-nums;
+        /* Candles can be behind it. */
+        text-shadow: 1px 1px #0d1117, -1px 1px #0d1117, 1px -1px #0d1117, -1px -1px #0d1117, 2px 0 #0d1117, -2px 0 #0d1117; }
     .legend b { color: #c9d1d9; font-weight: 500; }
     .legend span { display: inline-block; margin-right: 10px; white-space: nowrap; }
     .legend i { display: inline-block; width: 10px; height: 2px; margin: 0 5px 3px 0; vertical-align: middle; }
-    .legend .note { padding: 0 6px; border-radius: 4px; background: #21262d; color: #c9d1d9; }
     /* The strips above the volume and the MACD, with their numbers. One without numbers is only a thick line. */
     .strip { position: absolute; left: 0; z-index: 5; display: none; height: 20px; overflow: hidden; pointer-events: none; border: solid #57606a; border-width: 1px 0;
         background: #161b22; color: #8b949e; font: 11px/20px -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
     .strip:empty { height: 1px; background: #57606a; }
     .strip span { flex: none; padding: 0 9px; border-right: 1px solid #57606a; }
     .strip b { color: #c9d1d9; font-weight: 500; }
-    #latest { position: absolute; right: 84px; bottom: 40px; z-index: 5; display: none; padding: 3px 9px; border: 1px solid #30363d;
+    #latest { position: absolute; right: 84px; bottom: 53px; z-index: 5; display: none; padding: 3px 9px; border: 1px solid #30363d;
         border-radius: 6px; background: #161b22; color: #c9d1d9; font: 11px -apple-system, sans-serif; }
     #latest:hover { background: #30363d; }
+    /* Shows which part of its time the chart shows. Empty if that is all of it. */
+    #scroll { position: absolute; left: 0; bottom: 0; height: 13px; background: #161b22; }
+    #thumb { position: absolute; display: none; top: 2px; height: 9px; border-radius: 4.5px; background: #484f58; }
+    #scroll:hover #thumb { background: #6e7681; }
+    #thumb.held { background: #8b949e !important; }
     #remove { position: absolute; z-index: 6; display: none; width: 16px; height: 16px; border-radius: 8px;
         font: bold 13px/15px -apple-system, sans-serif; text-align: center; cursor: pointer; }
     #remove:hover { filter: brightness(1.25); }
@@ -28,6 +34,7 @@
 <div id="prices" class="legend" style="top: 6px"></div>
 <div id="volume" class="strip"></div>
 <div id="macd" class="strip"></div>
+<div id="scroll"><div id="thumb"></div></div>
 <div id="latest">Latest »</div>
 <div id="remove" title="Remove">×</div>
 <script>/*LIBRARY*/</script>

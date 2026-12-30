@@ -16,6 +16,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,7 +82,12 @@ class CandlesTest {
 
     private void live(Timeframe... wanted) {
         state(Status.LIVE, "");
-        candles.tick(List.of(wanted));
+        tick(wanted);
+    }
+
+    /** With little to read, so that older candles are asked for one by one. */
+    private void tick(Timeframe... wanted) {
+        candles.tick(Stream.of(wanted).map(t -> Map.entry(t, Span.DAYS_1)).toList());
     }
 
     private void quote(long last, long volume) {
@@ -104,7 +111,7 @@ class CandlesTest {
         assertNull(candles.message(Timeframe.M1));
         // Nothing is read twice.
         int before = reads.size();
-        candles.tick(List.of(Timeframe.M1, Timeframe.H1));
+        tick(Timeframe.M1, Timeframe.H1);
         assertEquals(before, reads.size());
     }
 
@@ -155,7 +162,7 @@ class CandlesTest {
         // Minutes later that one is complete, so then the history knows best.
         minutes.set(1, bar(MINUTE, 101, 105, 100, 104, 250));
         clock.now = NOW.plusSeconds(301);
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(minutes.get(1), newest(Timeframe.M1));
     }
 
@@ -178,55 +185,27 @@ class CandlesTest {
     }
 
     @Test
-    void weeksAndMonthsComeFromTheDays() {
-        // Today is Tuesday, the 6th.
-        clock.now = Instant.parse("2026-01-06T14:31:20Z");
-        days.add(bar(midnight("2025-12-23"), 10, 15, 9, 11, 100));
-        days.add(bar(midnight("2025-12-31"), 11, 12, 5, 12, 200));
-        days.add(bar(midnight("2026-01-02"), 12, 14, 11, 13, 300));
-        days.add(bar(midnight("2026-01-05"), 13, 20, 12, 18, 400));
-        minutes.add(bar(Instant.parse("2026-01-06T14:29:00Z").getEpochSecond(), 90, 99, 1, 90, 7));
-        minutes.add(bar(Instant.parse("2026-01-06T14:30:00Z").getEpochSecond(), 18, 19, 17, 17, 500));
-        live(Timeframe.WEEK, Timeframe.MONTH);
-        assertEquals(1, reads.stream().filter(r -> r.equals("days")).count(), "one request for all of them");
-        assertEquals(List.of(midnight("2025-12-22"), midnight("2025-12-29")), candles.past(Timeframe.WEEK).stream().map(Bar::time).toList());
-        Bar week = candles.past(Timeframe.WEEK).getLast();
-        assertEquals(List.of(11L, 14L, 5L, 13L, 500L), List.of(week.open(), week.high(), week.low(), week.close(), week.volume()));
-        assertEquals(List.of(midnight("2025-12-01")), candles.past(Timeframe.MONTH).stream().map(Bar::time).toList());
-        // The newest one goes on: yesterday belongs to it, and what traded today in regular hours.
-        Bar now = newest(Timeframe.WEEK);
-        assertEquals(List.of(midnight("2026-01-05"), 13L, 20L, 12L, 17L, 900L), List.of(now.time(), now.open(), now.high(), now.low(), now.close(), now.volume()));
-        assertEquals(1, candles.today(Timeframe.WEEK).size());
-        now = newest(Timeframe.MONTH);
-        assertEquals(List.of(midnight("2026-01-01"), 12L, 20L, 11L, 17L, 1_200L), List.of(now.time(), now.open(), now.high(), now.low(), now.close(), now.volume()));
-        assertTrue(candles.isComplete(Timeframe.WEEK));
-        assertFalse(candles.isComplete(Timeframe.M1));
-    }
-
-    @Test
-    void fourHoursComeFromTheHoursAndBeginAtFour() {
-        for (String day : List.of("2025-07-01", "2026-01-02")) {
-            for (int hour = 4; hour < 20; hour++) {
-                older.add(bar(midnight(day) + hour * 3600, hour, hour + 1, hour, hour, 100));
-            }
+    void hoursComeFromHalfHoursAndTheOlderOnesAsTheyAre() {
+        for (int half = 8; half < 40; half++) {
+            minutes.add(bar(midnight("2026-01-02") + half * 1800, half, half + 1, half, half, 100));
         }
-        minutes.addAll(older.subList(16, 32));
-        older.subList(16, 32).clear();
-        live(Timeframe.H4);
-        assertEquals("30 from 2025-07-09T04:00:00Z", reads.getLast());
-        assertEquals(List.of(4L, 8L, 12L, 16L), candles.past(Timeframe.H4).stream().map(Bar::open).toList());
-        // Older ones are read for the hours too.
-        candles.wantOlder(Timeframe.H4);
-        assertEquals("Loading older prices…", candles.olderMessage(Timeframe.H4));
-        candles.tick(List.of(Timeframe.H4));
-        assertEquals(midnight("2025-07-01") + 16 * 3600, candles.past(Timeframe.H4).getFirst().time());
-        assertEquals(18, candles.past(Timeframe.H1).size());
-        assertEquals(5, candles.past(Timeframe.H4).size());
+        older.add(bar(midnight("2025-07-01") + 16 * 3600, 5, 6, 5, 5, 100));
+        live(Timeframe.H1);
+        assertEquals("30 from 2025-12-29T05:00:00Z", reads.getLast());
+        assertEquals(16, candles.past(Timeframe.H1).size());
+        Bar hour = candles.past(Timeframe.H1).getFirst();
+        assertEquals(List.of(midnight("2026-01-02") + 4 * 3600, 8L, 10L, 8L, 9L, 200L), List.of(hour.time(), hour.open(), hour.high(), hour.low(), hour.close(), hour.volume()));
+        candles.wantOlder(Timeframe.H1);
+        assertEquals("Loading older prices…", candles.olderMessage(Timeframe.H1));
+        tick(Timeframe.H1);
+        assertEquals("60 before 2026-01-02T09:00:00Z", reads.getLast());
+        assertEquals(17, candles.past(Timeframe.H1).size());
+        assertFalse(candles.isComplete(Timeframe.H1));
     }
 
     @Test
     void aTimeHasTheSamePlaceInLargerCandles() {
-        for (Timeframe t : List.of(Timeframe.H4, Timeframe.DAY, Timeframe.WEEK, Timeframe.MONTH)) {
+        for (Timeframe t : List.of(Timeframe.H1, Timeframe.DAY)) {
             List<Bar> bars = new ArrayList<>();
             for (long time = t.start(midnight("2025-03-03")); bars.size() < 5; time = t.start(time + t.seconds() * 3 / 2)) {
                 bars.add(bar(time, 1, 1, 1, 1, 1));
@@ -244,12 +223,12 @@ class CandlesTest {
         live(Timeframe.M1);
         assertEquals("Schwab answered HTTP 500 for the price history", candles.message(Timeframe.M1));
         int before = reads.size();
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(before, reads.size(), "not at once");
         broken = false;
         minutes.add(bar(FRIDAY, 10, 12, 9, 11, 100));
         clock.now = NOW.plusSeconds(11);
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertNull(candles.message(Timeframe.M1));
         assertEquals(1, candles.past(Timeframe.M1).size());
     }
@@ -263,37 +242,132 @@ class CandlesTest {
         minutes.add(bar(FRIDAY, 10, 12, 9, 11, 100));
         candles.wantOlder(Timeframe.H1);
         live(Timeframe.H1);
-        candles.tick(List.of(Timeframe.H1));
+        tick(Timeframe.H1);
         assertEquals(1, candles.past(Timeframe.H1).size(), "nobody asked while there was nothing to see");
         candles.wantOlder(Timeframe.H1);
         assertEquals("Loading older prices…", candles.olderMessage(Timeframe.H1));
-        candles.tick(List.of(Timeframe.H1));
+        tick(Timeframe.H1);
         assertNull(candles.olderMessage(Timeframe.H1));
         assertEquals("60 before 2026-01-02T20:00:00Z", reads.getLast());
         assertEquals(List.of(hour + 3600, hour + 7200, FRIDAY), candles.past(Timeframe.H1).stream().map(Bar::time).toList());
-        candles.tick(List.of(Timeframe.H1));
+        tick(Timeframe.H1);
         assertEquals("60 before 2026-01-02T20:00:00Z", reads.getLast(), "one request brings one piece");
         for (int i = 0; i < 3; i++) {
             candles.wantOlder(Timeframe.H1);
-            candles.tick(List.of(Timeframe.H1));
+            tick(Timeframe.H1);
         }
         assertEquals(older.getFirst(), candles.past(Timeframe.H1).getFirst());
         assertEquals(1, reads.stream().filter(r -> r.equals("60 before 2020-03-02T15:00:00Z")).count(), "the beginning is asked for once");
         assertNull(candles.olderMessage(Timeframe.H1));
     }
 
+    /** Two candles on each of these days, at 10 AM and 3 PM. */
+    private static List<Bar> on(String... days) {
+        return Stream.of(days).flatMap(d -> Stream.of(10, 15).map(hour -> bar(midnight(d) + hour * 3600, 10, 12, 9, 11, 100))).toList();
+    }
+
+    @Test
+    void aChartOfDaysCountsThoseWithTrades() {
+        // Monday, after New Year's Day on Thursday. Some trades came on that evening and on the weekend.
+        minutes.addAll(on("2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-04"));
+        live(Timeframe.M1);
+        // Nothing has traded today yet.
+        assertEquals(midnight("2026-01-02"), candles.first(Timeframe.M1, Span.DAYS_1));
+        assertEquals(midnight("2025-12-31"), candles.first(Timeframe.M1, Span.DAYS_2));
+        quote(100, 5_000);
+        quote(101, 5_300);
+        assertEquals(midnight("2026-01-05"), candles.first(Timeframe.M1, Span.DAYS_1));
+        assertEquals(midnight("2026-01-02"), candles.first(Timeframe.M1, Span.DAYS_2));
+        assertEquals(midnight("2025-12-31"), candles.first(Timeframe.M1, Span.DAYS_3));
+        assertNull(candles.olderMessage(Timeframe.M1), "nothing is missing");
+    }
+
+    @Test
+    void aLongerChartIsReadAgainAndTheRestComesFromTheOlderOnes() {
+        // The usual source only goes back to the 26th.
+        minutes.addAll(on("2025-12-26", "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-02"));
+        older.addAll(on("2025-12-22", "2025-12-23", "2025-12-24"));
+        live(Timeframe.M1);
+        assertEquals("1 from 2025-12-29T05:00:00Z", reads.getLast());
+        assertEquals(midnight("2025-12-29"), candles.first(Timeframe.M1, Span.DAYS_5), "as far as they are known");
+        assertEquals("Loading older prices…", candles.olderMessage(Timeframe.M1));
+        List<Map.Entry<Timeframe, Span>> both = List.of(Map.entry(Timeframe.M1, Span.DAYS_1), Map.entry(Timeframe.M1, Span.DAYS_5));
+        int before = reads.size();
+        candles.tick(both);
+        assertEquals(List.of("1 from 2025-12-23T05:00:00Z"), reads.subList(before, reads.size()), "one request for both charts, and not to the other source");
+        for (int i = 0; i < 3; i++) {
+            assertEquals(midnight("2025-12-26"), candles.first(Timeframe.M1, Span.DAYS_5));
+            candles.tick(both);
+        }
+        // That day could have begun earlier, so there was one more request.
+        assertEquals("1 before 2025-12-26T15:00:00Z", reads.getLast());
+        assertEquals(before + 2, reads.size());
+        assertNull(candles.olderMessage(Timeframe.M1));
+        tick(Timeframe.M1);
+        assertEquals(before + 2, reads.size(), "a shorter chart has them already");
+        assertEquals(midnight("2026-01-02"), candles.first(Timeframe.M1, Span.DAYS_1));
+        assertEquals(12, candles.past(Timeframe.M1).size());
+    }
+
+    @Test
+    void aYoungStockHasFewerDays() {
+        minutes.addAll(on("2026-01-02"));
+        live(Timeframe.M1);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(midnight("2026-01-02"), candles.first(Timeframe.M1, Span.DAYS_1));
+            candles.first(Timeframe.M1, Span.DAYS_5);
+            candles.tick(List.of(Map.entry(Timeframe.M1, Span.DAYS_5)));
+        }
+        assertTrue(candles.isComplete(Timeframe.M1));
+        int before = reads.size();
+        assertEquals(midnight("2026-01-02"), candles.first(Timeframe.M1, Span.DAYS_5));
+        candles.tick(List.of(Map.entry(Timeframe.M1, Span.DAYS_5)));
+        assertEquals(before, reads.size());
+        assertNull(candles.olderMessage(Timeframe.M1));
+    }
+
+    @Test
+    void monthsAndYearsGoByTheCalendar() {
+        for (String day : List.of("1990-01-02", "2025-01-03", "2025-01-06", "2025-12-31")) {
+            days.add(bar(midnight(day), 10, 12, 9, 11, 1_000));
+        }
+        live(Timeframe.DAY);
+        assertEquals(midnight("2025-01-05"), candles.first(Timeframe.DAY, Span.YEARS_1));
+        assertEquals(midnight("2025-10-05"), candles.first(Timeframe.DAY, Span.MONTHS_3));
+        assertEquals(midnight("1990-01-02"), candles.first(Timeframe.DAY, Span.ALL));
+        days.removeFirst();
+        candles.tick(List.of(Map.entry(Timeframe.DAY, Span.ALL)));
+        assertEquals(1, reads.stream().filter(r -> r.equals("days")).count(), "all of them came at once");
+    }
+
+    @Test
+    void aFailedLongerReadKeepsWhatIsThere() {
+        minutes.addAll(on("2025-12-26", "2025-12-29", "2025-12-30", "2025-12-31", "2026-01-02"));
+        live(Timeframe.M1);
+        broken = true;
+        candles.tick(List.of(Map.entry(Timeframe.M1, Span.DAYS_5)));
+        candles.first(Timeframe.M1, Span.DAYS_5);
+        assertEquals(8, candles.past(Timeframe.M1).size());
+        assertNull(candles.message(Timeframe.M1));
+        assertEquals("No older prices yet: Schwab answered HTTP 500 for the price history", candles.olderMessage(Timeframe.M1));
+        broken = false;
+        clock.now = NOW.plusSeconds(11);
+        candles.tick(List.of(Map.entry(Timeframe.M1, Span.DAYS_5)));
+        assertEquals(10, candles.past(Timeframe.M1).size());
+    }
+
     @Test
     void olderCandlesOfAQuietStockBeginBeforeTheFirstDays() {
         live(Timeframe.M5);
         candles.wantOlder(Timeframe.M5);
-        candles.tick(List.of(Timeframe.M5));
-        assertEquals("5 before 2025-12-16T05:00:00Z", reads.getLast());
+        tick(Timeframe.M5);
+        assertEquals("5 before 2025-12-29T05:00:00Z", reads.getLast());
         // All days come at once, so there is nothing to ask for.
         days.add(bar(FRIDAY, 10, 12, 9, 11, 1_000));
-        candles.tick(List.of(Timeframe.DAY));
+        tick(Timeframe.DAY);
         int before = reads.size();
         candles.wantOlder(Timeframe.DAY);
-        candles.tick(List.of(Timeframe.DAY));
+        tick(Timeframe.DAY);
         assertEquals(before, reads.size());
     }
 
@@ -303,24 +377,24 @@ class CandlesTest {
         live(Timeframe.M1);
         broken = true;
         candles.wantOlder(Timeframe.M1);
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals("No older prices yet: Schwab answered HTTP 500 for the price history", candles.olderMessage(Timeframe.M1));
         assertNull(candles.message(Timeframe.M1));
         assertEquals(1, candles.past(Timeframe.M1).size());
         int before = reads.size();
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(before, reads.size(), "not at once");
         broken = false;
         older.add(bar(FRIDAY - 60, 10, 12, 9, 11, 100));
         clock.now = NOW.plusSeconds(11);
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(2, candles.past(Timeframe.M1).size());
     }
 
     @Test
     void withoutALoginItSaysSoAndReadsNothing() {
         state(Status.FAILED, "Log in to Schwab");
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals("Log in to Schwab", candles.message(Timeframe.M1));
         assertTrue(reads.isEmpty());
     }
@@ -337,7 +411,7 @@ class CandlesTest {
         live(Timeframe.M1);
         assertEquals(0, candles.past(Timeframe.M1).size());
         clock.now = Instant.parse("2026-01-06T09:00:00Z");
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(1, candles.past(Timeframe.M1).size());
         assertTrue(candles.today(Timeframe.M1).isEmpty());
     }
@@ -410,7 +484,7 @@ class CandlesTest {
         candles.on(new FeedEvent.State(Status.RECONNECTING, "", clock.now));
         assertEquals(new Limits(MINUTE + 50, MINUTE + 100, 250, 210), candles.limits().getLast());
         clock.now = NOW.plusSeconds(86_400);
-        candles.tick(List.of(Timeframe.M1));
+        tick(Timeframe.M1);
         assertEquals(List.of(), candles.limits());
     }
 }

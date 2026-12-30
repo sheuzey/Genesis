@@ -4,6 +4,7 @@ import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
+import com.heuzey.genesis.chart.Span;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Headline.Kind;
@@ -16,7 +17,9 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -166,6 +169,8 @@ public final class SavedWindows {
                 ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("vwapWidth", chart.vwapWidth())
                         .put("volume", chart.volume()).put("macd", chart.macd()).putArray("studies");
                 chart.studies().forEach(s -> studies.add(s.label()));
+                ObjectNode spans = to.putObject("spans");
+                chart.spans().forEach((t, span) -> spans.put(t.label(), span.label()));
             }
             case Dock.Split<PaneSetup> split -> {
                 ArrayNode parts = to.put("stacked", split.stacked()).putArray("parts");
@@ -203,7 +208,12 @@ public final class SavedWindows {
                 studies.add(study);
             }
         }
-        return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), List.copyOf(studies),
+        Map<Timeframe, Span> spans = new EnumMap<>(Timeframe.class);
+        for (Timeframe t : Timeframe.values()) {
+            String picked = n.path("spans").path(t.label()).asString("");
+            Span.choices(t).stream().filter(s -> s.label().equals(picked)).forEach(s -> spans.put(t, s));
+        }
+        return new Dock.Leaf<>(new ChartSetup(Timeframe.of(n.path("timeframe").asString("")), Map.copyOf(spans), List.copyOf(studies),
                 Math.clamp(n.path("vwapWidth").asInt(ChartSetup.VWAP_WIDTH), 1, ChartSetup.MOST_WIDTH), height(n, "volume", ChartSetup.VOLUME), height(n, "macd", ChartSetup.MACD)));
     }
 

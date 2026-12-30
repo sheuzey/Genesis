@@ -148,7 +148,7 @@ class MarketNewsTest {
         assertEquals(List.of(), queries);
         news.retry();
         until("the news", () -> titles(list).size() == 1 && list.state().detail().isEmpty());
-        assertEquals(Status.LIVE, news.connection().status());
+        until("the connection", () -> news.connection().status() == Status.LIVE);
     }
 
     @Test

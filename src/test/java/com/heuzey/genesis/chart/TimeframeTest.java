@@ -34,22 +34,21 @@ class TimeframeTest {
     @Test
     void theOpenCanBeInTheMiddleOfALargeCandle() {
         assertEquals(new Regular(0.5, 1), regular(H1, "2026-12-29T09:00"));
-        assertEquals(new Regular(0.375, 1), regular(H4, "2026-12-29T08:00"));
-        assertEquals(AFTER, regular(H4, "2026-12-29T16:00"));
+        assertEquals(AFTER, regular(H1, "2026-12-29T16:00"));
     }
 
     @Test
     void onAShortDayTheAfternoonIsAfterHours() {
         assertEquals(ALL, regular(M5, "2026-12-24T12:55"));
         assertEquals(AFTER, regular(M5, "2026-12-24T13:00"));
-        assertEquals(new Regular(0, 0.25), regular(H4, "2026-12-24T12:00"));
+        assertEquals(ALL, regular(H1, "2026-12-24T12:00"));
     }
 
     @Test
     void nothingIsRegularOnAWeekendOrHoliday() {
         for (String day : List.of("2026-12-25", "2026-12-26", "2026-12-27")) {
             for (String time : List.of("08:00", "09:00", "12:00", "16:00")) {
-                for (Timeframe size : List.of(M1, M30, H1, H4)) {
+                for (Timeframe size : List.of(M1, M30, H1)) {
                     Regular r = regular(size, day + "T" + time);
                     assertEquals(r.from(), r.to(), day + " " + time + " " + size);
                 }
@@ -58,9 +57,7 @@ class TimeframeTest {
     }
 
     @Test
-    void daysAndMoreAreAllRegular() {
+    void aDayIsAllRegular() {
         assertEquals(ALL, regular(DAY, "2026-12-29T00:00"));
-        assertEquals(ALL, regular(WEEK, "2026-12-28T00:00"));
-        assertEquals(ALL, regular(MONTH, "2026-12-01T00:00"));
     }
 }
