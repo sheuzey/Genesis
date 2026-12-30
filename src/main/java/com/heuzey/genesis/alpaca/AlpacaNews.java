@@ -3,6 +3,7 @@ package com.heuzey.genesis.alpaca;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.PlainText;
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.feed.WebNews;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
@@ -122,12 +123,12 @@ public final class AlpacaNews extends WebNews {
 
         @Override
         public void subscribe(AlpacaStream stream, String symbol) throws Exception {
-            stream.subscribe(AlpacaRest.plain(symbol));
+            stream.subscribe(ShareClass.withDot(symbol));
         }
 
         @Override
         public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
-            stream.unsubscribe(AlpacaRest.plain(symbol));
+            stream.unsubscribe(ShareClass.withDot(symbol));
         }
     }
 
@@ -156,7 +157,7 @@ public final class AlpacaNews extends WebNews {
     private void deliver(JsonNode message) {
         Headline h = headline(message);
         if (h != null) {
-            followed().stream().filter(s -> h.symbols().contains(AlpacaRest.plain(s))).forEach(s -> onStreamed(s, h));
+            followed().stream().filter(s -> h.symbols().contains(ShareClass.withDot(s))).forEach(s -> onStreamed(s, h));
         }
     }
 
@@ -195,7 +196,7 @@ public final class AlpacaNews extends WebNews {
     }
 
     /** Null without a headline or a time. */
-    public static Headline headline(JsonNode n) {
+    static Headline headline(JsonNode n) {
         String title = PlainText.line(n.path("headline").asString(""));
         Instant time = Json.time(n, "created_at");
         if (title.isEmpty() || time == null) {

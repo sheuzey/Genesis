@@ -21,6 +21,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Schwab's OAuth login: builds the browser URL, trades the code for tokens, and keeps them fresh. */
 public final class SchwabAuth {
@@ -40,13 +41,19 @@ public final class SchwabAuth {
     public static final String APP_SECRET = "schwab-app-secret";
     static final String TOKENS = "schwab-tokens";
     private static final Duration REFRESH_EARLY = Duration.ofMinutes(5);
+    /** A token that ends this soon could be over when it arrives. */
+    private static final Duration TOO_LATE = Duration.ofSeconds(20);
+    private static final Duration RETRY_AFTER = Duration.ofSeconds(10);
 
     private final HttpClient http;
     private final URI api;
     private final SecretStore secrets;
     private final Clock clock;
-    private Tokens tokens;
+    private volatile Tokens tokens;
     private volatile boolean refused;
+    /** Held during a request for a new token, so that there is only one at a time. Whoever has a token that still works never waits for it. */
+    private final Object renewal = new Object();
+    private final AtomicReference<Instant> nextRenewal = new AtomicReference<>(Instant.MIN);
 
     public SchwabAuth(HttpClient http, URI api, SecretStore secrets, Clock clock) {
         this.http = http;
@@ -89,35 +96,97 @@ public final class SchwabAuth {
         return params.get("code");
     }
 
-    public synchronized Tokens exchange(String code) throws IOException, InterruptedException {
+    public Tokens exchange(String code) throws IOException, InterruptedException {
         JsonNode body = post(Map.of("grant_type", "authorization_code", "code", code, "redirect_uri", CALLBACK));
-        return save(body, null, clock.instant());
+        synchronized (this) {
+            return save(body, null, clock.instant());
+        }
     }
 
-    /** A valid access token, refreshed first if it is close to expiring. */
-    public synchronized String accessToken() throws IOException, InterruptedException {
-        try {
-            String token = freshToken();
+    /**
+     * A valid access token. One that ends soon is renewed in the background and used until then, so that no order waits for
+     * the renewal or fails with it.
+     */
+    public String accessToken() throws IOException, InterruptedException {
+        Tokens t = latest();
+        if (!endsWithin(REFRESH_EARLY, t)) {
             refused = false;
-            return token;
+            return t.access();
+        }
+        if (!endsWithin(TOO_LATE, t)) {
+            renewInBackground(t);
+            return t.access();
+        }
+        synchronized (renewal) {
+            // Another caller may have done it while this one waited.
+            t = latest();
+            if (endsWithin(TOO_LATE, t)) {
+                renew(t);
+                t = latest();
+            }
+            return t.access();
+        }
+    }
+
+    private Tokens latest() throws IOException {
+        Tokens t = tokens;
+        if (t != null) {
+            return t;
+        }
+        try {
+            return current();
         } catch (LoginRequired e) {
-            // Look in the Keychain again next time: there may be a new login by then.
-            tokens = null;
             refused = true;
             throw e;
         }
     }
 
-    private String freshToken() throws IOException, InterruptedException {
-        Tokens t = current();
-        if (clock.instant().isBefore(t.accessExpires().minus(REFRESH_EARLY))) {
-            return t.access();
+    private boolean endsWithin(Duration time, Tokens t) {
+        return !clock.instant().isBefore(t.accessExpires().minus(time));
+    }
+
+    private void renewInBackground(Tokens t) {
+        Instant now = clock.instant();
+        Instant next = nextRenewal.get();
+        if (now.isBefore(next) || !nextRenewal.compareAndSet(next, now.plus(RETRY_AFTER))) {
+            return;
         }
-        if (!clock.instant().isBefore(t.loginExpires())) {
-            throw new LoginRequired("The Schwab login has ended");
+        Thread.startVirtualThread(() -> {
+            synchronized (renewal) {
+                try {
+                    if (t.equals(tokens)) {
+                        renew(t);
+                    }
+                } catch (IOException | InterruptedException | RuntimeException e) {
+                    // The old token still works, and one of the next uses tries again.
+                }
+            }
+        });
+    }
+
+    /** Call this only while holding {@link #renewal}. */
+    private void renew(Tokens old) throws IOException, InterruptedException {
+        try {
+            if (!clock.instant().isBefore(old.loginExpires())) {
+                throw new LoginRequired("The Schwab login has ended");
+            }
+            JsonNode body = post(Map.of("grant_type", "refresh_token", "refresh_token", old.refresh()));
+            synchronized (this) {
+                // After a logout or a new login this answer is about a login that is gone.
+                if (old.equals(tokens)) {
+                    save(body, old.refresh(), old.loginAt());
+                }
+            }
+        } catch (LoginRequired e) {
+            synchronized (this) {
+                if (old.equals(tokens)) {
+                    // Look in the Keychain again next time: there may be a new login by then.
+                    tokens = null;
+                    refused = true;
+                }
+            }
+            throw e;
         }
-        JsonNode body = post(Map.of("grant_type", "refresh_token", "refresh_token", t.refresh()));
-        return save(body, t.refresh(), t.loginAt()).access();
     }
 
     /** True if the last use of the login failed and only a new one can help. */

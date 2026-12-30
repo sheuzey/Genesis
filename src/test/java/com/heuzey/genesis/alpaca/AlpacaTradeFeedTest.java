@@ -22,6 +22,10 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -33,6 +37,9 @@ class AlpacaTradeFeedTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private final AtomicInteger connections = new AtomicInteger();
     private volatile Connection connection;
+    private static final String NO_HALTS = "[{\"T\":\"error\",\"code\":409,\"msg\":\"insufficient subscription\"}]";
+    /** What to answer about the halts just before the answer to the next request, long after they were asked for: this, or yes to this request. */
+    private volatile String lateAnswer;
     private static final String WRONG_KEYS = "[{\"T\":\"error\",\"code\":402,\"msg\":\"auth failed\"}]";
     /** The answer to a login that fails, or null. */
     private volatile String refusal;
@@ -40,6 +47,8 @@ class AlpacaTradeFeedTest {
     private final List<String> haltRequests = new CopyOnWriteArrayList<>();
     private volatile String refuseHalts = "none";
     private volatile boolean silentAboutHalts;
+    /** What the account gets, by channel. The answers list all of it, like Alpaca's. */
+    private final Map<String, Set<String>> subscriptions = new ConcurrentSkipListMap<>();
     private FakeWebSocketServer server;
     private AlpacaTradeFeed feed;
     private final TapeInbox inbox = new TapeInbox();
@@ -51,6 +60,7 @@ class AlpacaTradeFeedTest {
             @Override
             public void connected(Connection c, String head) throws Exception {
                 connections.incrementAndGet();
+                subscriptions.clear();
                 c.send("[{\"T\":\"success\",\"msg\":\"connected\"}]");
                 c.send(refusal != null ? refusal : "[{\"T\":\"success\",\"msg\":\"authenticated\"}]");
                 connection = c;
@@ -64,11 +74,16 @@ class AlpacaTradeFeedTest {
                     if (silentAboutHalts) {
                         return;
                     }
-                    c.send(text.contains(refuseHalts) ? "[{\"T\":\"error\",\"code\":405,\"msg\":\"symbol limit exceeded\"}]" : "[{\"T\":\"subscription\"}]");
+                    c.send(text.contains(refuseHalts) ? NO_HALTS : change(r));
                     return;
                 }
                 requests.add(r.path("action").asString() + " " + r.path("trades").path(0).asString());
-                c.send("[{\"T\":\"subscription\"}]");
+                if (lateAnswer != null) {
+                    c.send(lateAnswer.equals(NO_HALTS) ? NO_HALTS : change(Json.MAPPER.readTree(lateAnswer)));
+                    lateAnswer = null;
+                    Thread.sleep(100);
+                }
+                c.send(change(r));
             }
         });
         HttpClient http = HttpClient.newHttpClient();
@@ -83,6 +98,20 @@ class AlpacaTradeFeedTest {
     void stop() throws Exception {
         feed.close();
         server.close();
+    }
+
+    private String change(JsonNode request) {
+        request.properties().stream().filter(e -> e.getValue().isArray()).forEach(e -> {
+            Set<String> all = subscriptions.computeIfAbsent(e.getKey(), k -> new ConcurrentSkipListSet<>());
+            for (JsonNode s : e.getValue()) {
+                if (request.path("action").asString().equals("subscribe")) {
+                    all.add(s.asString());
+                } else {
+                    all.remove(s.asString());
+                }
+            }
+        });
+        return "[" + Json.MAPPER.valueToTree(subscriptions).toString().replaceFirst("\\{", "{\"T\":\"subscription\",") + "]";
     }
 
     private void until(String what, BooleanSupplier condition) throws InterruptedException {
@@ -295,6 +324,66 @@ class AlpacaTradeFeedTest {
         feed.subscribe("OTHER", other);
         until("the other symbol", () -> requests.size() == 2);
         assertEquals(1, connections.get());
+    }
+
+    /** Loads another stock when nobody waits for the halts any more, and answers about both. */
+    private MarketState loadsWhileTheHaltsAreLate(String answer) throws Exception {
+        silentAboutHalts = true;
+        feed.subscribe("TEST", inbox);
+        // For all stocks, and then for this one.
+        until("both questions about halts", () -> haltRequests.size() == 2);
+        Thread.sleep(2_200);
+        silentAboutHalts = false;
+        lateAnswer = answer;
+        TapeInbox other = new TapeInbox();
+        MarketState halts = new MarketState();
+        feed.subscribe("OTHER", halts);
+        feed.subscribe("OTHER", other);
+        until("the other symbol", () -> requests.size() == 2 && lateAnswer == null);
+        connection.send("[" + trade("OTHER", 1, "20.00") + "]");
+        until("its trade", () -> other.tradesReceived() == 1);
+        TapeModel tape = new TapeModel();
+        until("that it is live", () -> {
+            other.drain(tape::apply);
+            return tape.state().status() == Status.LIVE;
+        });
+        assertEquals(1, connections.get());
+        return halts;
+    }
+
+    @Test
+    void aLateRefusalOfTheHaltsIsNotAboutTheNextStock() throws Exception {
+        loadsWhileTheHaltsAreLate(NO_HALTS);
+    }
+
+    @Test
+    void aLateYesToTheHaltsIsNotAboutTheNextStock() throws Exception {
+        MarketState halts = loadsWhileTheHaltsAreLate("{\"action\":\"subscribe\",\"statuses\":[\"*\"],\"imbalances\":[\"*\"],\"lulds\":[\"*\"]}");
+        connection.send("[" + status("OTHER", "2", "D", "2026-12-23T15:01:00Z") + "]");
+        until("the halt", () -> halts.halt() != null);
+    }
+
+    @Test
+    void aShareClassGoesByAlpacasNameThereAndByOursHere() throws Exception {
+        refuseHalts = "*";
+        MarketState m = new MarketState();
+        List<FeedEvent> heard = new CopyOnWriteArrayList<>();
+        feed.subscribe("BRK/B", inbox);
+        feed.subscribe("BRK/B", m);
+        feed.subscribe("BRK/B", heard::add);
+        until("the halts", () -> haltRequests.size() == 2);
+        assertEquals(List.of("subscribe BRK.B"), requests);
+        assertEquals("action:subscribe,statuses:[BRK.B],imbalances:[BRK.B],lulds:[BRK.B]", haltRequests.getLast());
+        connection.send("[" + trade("BRK.B", 1, "500.00") + ",{\"T\":\"l\",\"S\":\"BRK.B\",\"u\":520.5,\"d\":470.5,\"i\":\"B\",\"t\":\"2026-12-23T15:00:00Z\",\"z\":\"A\"},"
+                + status("BRK.B", "2", "D", "2026-12-23T15:01:00Z") + "]");
+        until("the trade and the halt", () -> model.trades() == 1 && m.halt() != null);
+        assertTrue(heard.stream().anyMatch(e -> e instanceof FeedEvent.Trade t && t.symbol().equals("BRK/B")));
+        assertTrue(heard.stream().anyMatch(e -> e instanceof FeedEvent.Limits l && l.symbol().equals("BRK/B")));
+        List.of(inbox, m).forEach(feed::unsubscribe);
+        heard.clear();
+        feed.connect(true);
+        until("the new connection", () -> connections.get() == 2 && requests.size() == 2);
+        assertEquals("subscribe BRK.B", requests.getLast());
     }
 
     @Test

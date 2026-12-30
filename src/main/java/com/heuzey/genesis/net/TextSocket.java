@@ -36,7 +36,6 @@ public final class TextSocket implements AutoCloseable {
     private WebSocket socket;
     private volatile boolean closing;
     private volatile long lastFrameNanos = System.nanoTime();
-    private volatile long longestSilenceNanos;
 
     private TextSocket(String name, Handler handler) {
         worker = Thread.ofPlatform().name(name).daemon().unstarted(() -> deliver(handler));
@@ -60,11 +59,6 @@ public final class TextSocket implements AutoCloseable {
     /** Never log the text: a login message contains the access token. */
     public synchronized void send(String text) throws Exception {
         socket.sendText(text, true).get(10, TimeUnit.SECONDS);
-    }
-
-    /** The longest time with no traffic at all, heartbeats included. A large value means a stalled connection. */
-    public Duration longestSilence() {
-        return Duration.ofNanos(Math.max(longestSilenceNanos, System.nanoTime() - lastFrameNanos));
     }
 
     /** How long since anything arrived. */
@@ -108,9 +102,7 @@ public final class TextSocket implements AutoCloseable {
     }
 
     private void frameSeen() {
-        long now = System.nanoTime();
-        longestSilenceNanos = Math.max(longestSilenceNanos, now - lastFrameNanos);
-        lastFrameNanos = now;
+        lastFrameNanos = System.nanoTime();
     }
 
     private void lost(String reason, int code) {

@@ -1,5 +1,6 @@
 package com.heuzey.genesis.marketnews;
 
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.net.ServiceException;
@@ -22,8 +23,6 @@ public final class MarketNewsStream extends SocketStream {
 
     /** The other one, with /summaries at the end, waits some seconds for a summary. */
     public static final URI ADDRESS = URI.create("wss://ws.marketnewsapi.com/v1/stream");
-    /** All press releases. */
-    public static final String RELEASES = "type:press_release";
 
     public interface Listener {
         void onArticle(JsonNode article, Arrival at);
@@ -58,7 +57,7 @@ public final class MarketNewsStream extends SocketStream {
     }
 
     static String channel(String symbol) {
-        return "ticker:" + MarketNews.plain(symbol);
+        return "ticker:" + ShareClass.withDot(symbol);
     }
 
     public void subscribe(String channel) throws Exception {

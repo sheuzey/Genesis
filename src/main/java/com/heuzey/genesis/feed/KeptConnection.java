@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -90,6 +91,8 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
     /** Symbols that stay refused until someone asks for them again, and since when. */
     private final Map<String, Long> refused = new HashMap<>();
     private int failures;
+    /** The next try, or null. There is never more than one, however often the symbols change while the server is away. */
+    private ScheduledFuture<?> next;
     /** Stay connected without a symbol. */
     private boolean idle;
 
@@ -107,6 +110,8 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
         control.execute(() -> {
             // While this waited for its turn, the symbol may have been tried already.
             refused.computeIfPresent(symbol, (s, since) -> since - asked < 0 ? null : since);
+            // Somebody waits for this, so do not count how often it failed before.
+            failures = 0;
             sync();
         });
     }
@@ -135,19 +140,28 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
 
     public void unfollow(String symbol) {
         if (wanted.remove(symbol) != null) {
-            control.execute(this::sync);
+            control.execute(() -> {
+                // One symbol less is no reason to connect.
+                if (stream != null || wanted.isEmpty() && !idle) {
+                    sync();
+                }
+            });
         }
     }
 
     @Override
     public void close() {
         wanted.clear();
-        control.execute(this::disconnect);
+        control.execute(() -> {
+            cancelNext();
+            disconnect();
+        });
         control.shutdown();
     }
 
     /** Makes the connection match what is wanted now. */
     private void sync() {
+        cancelNext();
         try {
             for (Wanted old : List.copyOf(subscribed.values())) {
                 // Also when it was dropped and wanted again meanwhile: the new follower needs a full first answer.
@@ -196,7 +210,7 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
             if (permanent) {
                 refused.put(w.symbol, System.nanoTime());
             } else {
-                control.schedule(this::sync, firstRetry.toMillis() * 10, TimeUnit.MILLISECONDS);
+                later(firstRetry.toMillis() * 10);
             }
             state(w, permanent ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, reason(e));
             return;
@@ -214,11 +228,19 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
         disconnect();
         long delay = Math.min(30_000, firstRetry.toMillis() << Math.min(failures++, 5));
         states(FeedEvent.Status.RECONNECTING, reason);
-        control.schedule(() -> {
-            if (stream == null) {
-                sync();
-            }
-        }, delay, TimeUnit.MILLISECONDS);
+        later(delay);
+    }
+
+    private void later(long millis) {
+        cancelNext();
+        next = control.schedule(this::sync, millis, TimeUnit.MILLISECONDS);
+    }
+
+    private void cancelNext() {
+        if (next != null) {
+            next.cancel(false);
+            next = null;
+        }
     }
 
     private void watch() {

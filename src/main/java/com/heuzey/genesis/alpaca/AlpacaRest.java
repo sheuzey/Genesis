@@ -1,5 +1,6 @@
 package com.heuzey.genesis.alpaca;
 
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.secrets.KeptSecret;
@@ -64,13 +65,8 @@ public final class AlpacaRest {
         }
     }
 
-    /** Schwab writes BRK/B where Alpaca writes BRK.B. */
-    static String plain(String symbol) {
-        return symbol.replace('/', '.');
-    }
-
     /** For an address. */
     static String symbol(String symbol) {
-        return URLEncoder.encode(plain(symbol), StandardCharsets.UTF_8);
+        return URLEncoder.encode(ShareClass.withDot(symbol), StandardCharsets.UTF_8);
     }
 }

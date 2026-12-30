@@ -22,21 +22,20 @@ import java.time.format.DateTimeFormatter;
  * What the commands read from, and where their results go.
  *
  * @param schwab        Schwab's address
- * @param alpaca        Alpaca's streams
  * @param archive       Alpaca's older candles and news
  * @param releases      MarketNewsAPI's archive
  * @param releaseStream MarketNewsAPI's stream
  * @param root          the folder of the project
  */
-record Access(HttpClient http, SecretStore secrets, URI schwab, SchwabAuth auth, SchwabRest rest, URI alpaca, AlpacaRest archive,
+record Access(HttpClient http, SecretStore secrets, URI schwab, SchwabAuth auth, SchwabRest rest, AlpacaRest archive,
               MarketNewsRest releases, URI releaseStream, SecRest filings, Path root) {
 
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(FeedInfo.MARKET);
 
-    static Access of(HttpClient http, SecretStore secrets, URI schwab, URI alpaca, URI alpacaData, URI releaseData, URI releaseStream,
+    static Access of(HttpClient http, SecretStore secrets, URI schwab, URI alpacaData, URI releaseData, URI releaseStream,
                      URI secData, URI secSite, Path root) {
         SchwabAuth auth = new SchwabAuth(http, schwab, secrets, Clock.systemUTC());
-        return new Access(http, secrets, schwab, auth, new SchwabRest(http, schwab, auth), alpaca, new AlpacaRest(http, alpacaData, secrets),
+        return new Access(http, secrets, schwab, auth, new SchwabRest(http, schwab, auth), new AlpacaRest(http, alpacaData, secrets),
                 new MarketNewsRest(http, releaseData, secrets), releaseStream, new SecRest(http, secData, secSite, secrets), root);
     }
 

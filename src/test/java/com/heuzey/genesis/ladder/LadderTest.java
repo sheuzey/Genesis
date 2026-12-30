@@ -83,12 +83,12 @@ class LadderTest {
                 new Book("NASDAQ_BOOK", "X", List.of(new Level(px("99.99"), 300)), List.of(new Level(px("100.04"), 70)), now));
         LadderGrid g = grid("100.00", 21);
         Depth d = new Depth();
-        d.rebuild(books, g);
+        d.rebuild(books, g, null);
         assertEquals(400, d.bid(g.bidRow(px("99.99"))));
         assertEquals(200, d.bid(g.bidRow(px("99.98"))));
         assertEquals(0, d.ask(g.askRow(px("99.99"))));
         g.zoom(2);
-        d.rebuild(books, g);
+        d.rebuild(books, g, null);
         assertEquals(600, d.bid(g.bidRow(px("99.95"))));
         assertEquals(120, d.ask(g.askRow(px("100.05"))));
     }

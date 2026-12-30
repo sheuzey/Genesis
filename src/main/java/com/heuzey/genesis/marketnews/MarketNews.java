@@ -6,6 +6,7 @@ import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.PlainText;
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.feed.WebNews;
 import com.heuzey.genesis.net.Arrival;
 import com.heuzey.genesis.net.Json;
@@ -80,7 +81,7 @@ public final class MarketNews extends WebNews {
         }
 
         private JsonNode ask(String how) throws IOException, InterruptedException {
-            JsonNode answer = rest.news("tickers=" + encoded(plain(symbol)) + "&type=news,press_release&limit=" + PAGE + how);
+            JsonNode answer = rest.news("tickers=" + encoded(ShareClass.withDot(symbol)) + "&type=news,press_release&limit=" + PAGE + how);
             for (JsonNode n : answer.path("data")) {
                 Instant t = time(n);
                 newest = newest == null || t != null && t.isAfter(newest) ? t : newest;
@@ -185,11 +186,6 @@ public final class MarketNews extends WebNews {
         return e instanceof SecretStore.Missing;
     }
 
-    /** Schwab writes BRK/B where MarketNewsAPI writes BRK.B. */
-    static String plain(String symbol) {
-        return symbol.replace('/', '.');
-    }
-
     private static List<Headline> read(JsonNode answer, String symbol) {
         List<Headline> headlines = new ArrayList<>();
         for (JsonNode n : answer.path("data")) {
@@ -204,14 +200,14 @@ public final class MarketNews extends WebNews {
     /** Null if it is not about this US stock. */
     static Headline headline(JsonNode n, String symbol) {
         Headline h = headline(n);
-        String own = plain(symbol);
+        String own = ShareClass.withDot(symbol);
         List<String> exchanges = n.path("listings").valueStream().filter(l -> l.path("symbol").asString("").equals(own))
                 .map(l -> l.path("exchange").asString("")).toList();
         return h == null || !h.symbols().contains(own) || !exchanges.isEmpty() && ABROAD.containsAll(exchanges) ? null : h;
     }
 
     /** Null for a notice of a law firm that looks for plaintiffs. */
-    public static Headline headline(JsonNode n) {
+    static Headline headline(JsonNode n) {
         String title = PlainText.line(n.path("title").asString(""));
         Instant time = time(n);
         String type = n.path("type").asString("");

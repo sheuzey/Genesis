@@ -18,10 +18,6 @@ public final class Depth {
     private final Map<Long, Long> bids = new HashMap<>();
     private final Map<Long, Long> asks = new HashMap<>();
 
-    public void rebuild(Collection<Book> books, LadderGrid grid) {
-        rebuild(books, grid, null);
-    }
-
     /**
      * The books can be a second old. A newer quote shows which of their prices are gone: every bid above the best bid, and
      * every ask below the best ask. It also has shares at a new best price that the books do not know yet.

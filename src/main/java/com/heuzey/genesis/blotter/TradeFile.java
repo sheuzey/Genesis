@@ -3,6 +3,7 @@ package com.heuzey.genesis.blotter;
 import com.heuzey.genesis.feed.BookedTrades.Trade;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.MarketHours;
+import com.heuzey.genesis.feed.ShareClass;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -32,8 +33,7 @@ public final class TradeFile {
         for (Trade t : trades) {
             boolean bought = t.shares().signum() > 0;
             String shares = (bought ? "+" : "") + plain(t.shares());
-            // Schwab's own programs write BRK/B, and others BRK.B.
-            String symbol = t.symbol().replace('.', '/');
+            String symbol = ShareClass.withSlash(t.symbol());
             String price = plain(t.price());
             fees.append(DATE_AND_TIME.format(t.at())).append(",TRD,").append(bought ? "BOT " : "SOLD ").append(shares).append(' ').append(symbol)
                     .append(" @").append(price).append(',').append(plain(t.fees())).append(',').append(plain(t.commission())).append('\n');
