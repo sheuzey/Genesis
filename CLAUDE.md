@@ -75,7 +75,7 @@ The page never gets all candles, because 10,000 of them already hold up the ladd
 
 Volume and MACD each have a pane below the candles, volume first (`below` in `chart.js`), and their heights are saved in `ChartSetup`. The strip with the numbers above each lies over the top of its pane, because the library has no room between panes; `strips` in `chart.js` keeps the drawing below it. The scale of the volume does not follow the closing auction (`volumeScale`), which flattened all other bars on real data.
 
-The VWAP's line is thicker than the others, and the user sets how thick in the Studies menu (`ChartSetup.vwapWidth`, for each chart on its own). That only changes the line on the page (`thickness` in `chart.js`), so nothing is worked out or drawn again.
+The VWAP's line is thicker than the others, and the user sets how thick in the Studies menu (`ChartSetup.vwapWidth`, for each chart on its own). That only changes the line on the page (`thickness` in `chart.js`), so nothing is worked out or drawn again. The line under the mouse is thicker too (`hover`). The page finds it itself (`curveAt`), because the library only names the candle where a line goes through one. A new study with a line needs an entry in `curves`.
 
 The newest number of each study is on the price scale, in the study's color (`labels` and `current` in `chart.js`). Those are price lines of the library without a line, because it keeps their labels apart, which it does not do for drawings of our own. A new study needs one too.
 
