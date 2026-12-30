@@ -16,12 +16,14 @@ const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, C
 const THICK = 2;
 /** How many rows the live series begin with. */
 const LIVE = 60;
-/** Pixels from one candle to the next: at first, and how close they can get while larger ones are on their way. */
-const SPACING = 6, CLOSEST = 0.05;
-/** Empty places after the newest candle: at first, and at least. */
-const AFTER = 6, ROOM = 2;
-/** The closing auction prints within this many seconds. */
-const AUCTION = 600;
+/** Replacing this many rows, old and new ones together, is faster on a new chart. */
+const MANY = 4000;
+/** Pixels from one candle to the next: the least before the page knows how many there are, and what a new chart of the library begins with. */
+const CLOSEST = 0.05, SPACING = 6;
+/** The part of a section's height that stays free above what it shows, and below it. */
+const ROOM = 0.04;
+/** Empty places after the newest candle. */
+const AFTER = 6;
 
 let chart = null;
 /** As sent: kind, name, color, column (the place of the study's first number in a row), and width if its line is not as thick as the others. */
@@ -40,10 +42,16 @@ let labels = [];
 let rows = [];
 let places = new Map();
 let digits = 2;
-/** What the rows are if they are not the candles that the user picked, such as "Weekly candles", or empty. */
-let note = '';
-/** How many rows there are in all if these are all of them, or 0. */
-let whole = 0;
+/** How many more rows the chart has before and after these. */
+let before = 0, after = 0;
+/** How wide the panes were at the last change of the view, whether all of the chart's time was in it, and whether it had its {@link usual} size. */
+let fitted = {width: 0, whole: false, usual: true};
+/** Where the user wants to go with the bar below the chart, counted in rows from the end of all, and how many are in view there. Or null. */
+let wish = null;
+/** True until the app has sent the rows for that. */
+let waiting = false;
+/** Where on the bar's thumb the mouse holds it, or null. */
+let grip = null;
 /** The row under the mouse, or null. */
 let pointed = null;
 /** Where the crosshair is: a point, and its pane. Or null. */
@@ -51,8 +59,6 @@ let cross = null;
 let marks = [];
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
-/** The places of the candles that can have the closing auction. */
-let auctions = new Set();
 let lines = [];
 /** The view to go back to after a new setup, or null. */
 let back = null;
@@ -68,6 +74,8 @@ let drawn = [];
 let ink = '#bc8cff', onInk = '#0d1117';
 /** What the next clicks draw, level or line, or null. */
 let tool = null;
+/** Whether the last click, or one just before it, drew something. Then it is no double click on the chart. */
+let drew = false;
 /** The shape that is being drawn, or null. */
 let draft = null;
 /** What the mouse is dragging: the shape, which part of it, and where that began. Or null. */
@@ -88,31 +96,6 @@ const halts = () => studies.find(s => s.kind === 'HALT_BANDS');
 /** The studies with a pane of their own below the candles, from top to bottom. */
 const below = () => ['volume', 'macd'].filter(name => has(name.toUpperCase()));
 
-/** The time at a place among the rows, which can be before the first or after the last one. */
-function timeAt(place) {
-    const last = rows.length - 1, usual = last > 0 ? (rows[last][TIME] - rows[0][TIME]) / last : 60;
-    const i = Math.min(last, Math.max(0, Math.floor(place)));
-    return rows[i][TIME] + (place - i) * (place >= 0 && i < last ? rows[i + 1][TIME] - rows[i][TIME] : usual);
-}
-
-/** The other way around. */
-function placeAt(time) {
-    const last = rows.length - 1, usual = last > 0 ? (rows[last][TIME] - rows[0][TIME]) / last : 60;
-    if (time < rows[0][TIME]) {
-        return (time - rows[0][TIME]) / usual;
-    }
-    let from = 0, to = last;
-    while (from < to) {
-        const i = Math.ceil((from + to) / 2);
-        if (rows[i][TIME] <= time) {
-            from = i;
-        } else {
-            to = i - 1;
-        }
-    }
-    return from + (time - rows[from][TIME]) / (from < last ? rows[from + 1][TIME] - rows[from][TIME] : usual);
-}
-
 /** What the user looks at: the row in the middle, and how far the view goes. Null if there is nothing to see. */
 function look() {
     const range = chart && rows.length ? chart.timeScale().getVisibleLogicalRange() : null;
@@ -122,7 +105,9 @@ function look() {
     const middle = Math.min(rows.length - 1, Math.max(0, Math.round((range.from + range.to) / 2)));
     return {
         middle, time: rows[middle][TIME], from: range.from, to: range.to, length: rows.length, newest: !cut && range.to >= rows.length - 1,
-        note, cut, began: timeAt(range.from), ended: timeAt(range.to),
+        // As far out as it goes: all fits, even if the app has not sent it all, or it is not in the middle of the view.
+        fits: range.to - range.from + 1 >= total() + AFTER - 1,
+        first: rows[0][TIME], whole: before === 0 && !cut && range.from < 0.5 && range.to >= rows.length - 1, cut,
     };
 }
 
@@ -131,9 +116,10 @@ function tell() {
     if (telling === null) {
         telling = setTimeout(() => {
             telling = null;
-            const view = look();
+            const view = waiting ? null : look();
             if (view) {
-                alert('view ' + view.from.toFixed(2) + ' ' + view.to.toFixed(2) + ' ' + Math.round(chart.timeScale().width()));
+                const from = view.fits ? -before : view.from, to = view.fits && after > 0 ? rows.length - 1 + after : view.to;
+                alert('view ' + from.toFixed(2) + ' ' + to.toFixed(2));
             }
         }, 80);
     }
@@ -146,7 +132,7 @@ function tell() {
 function setup(chosen, newHeights) {
     back = look() || back;
     if (chart) {
-        chart.remove();
+        leave(chart);
     }
     studies = chosen;
     heights = newHeights;
@@ -156,7 +142,8 @@ function setup(chosen, newHeights) {
     cross = null;
     curves = [];
     over = null;
-    whole = 0;
+    before = 0;
+    after = 0;
     chart = L.createChart(get('chart'), {
         autoSize: true,
         // Otherwise the candles cover the lines of the studies while the mouse is on them.
@@ -169,7 +156,11 @@ function setup(chosen, newHeights) {
         grid: {vertLines: {color: GRID}, horzLines: {color: GRID}},
         crosshair: {mode: L.CrosshairMode.Normal},
         rightPriceScale: {borderColor: FRAME, minimumWidth: 64},
-        timeScale: {borderColor: FRAME, rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST},
+        // The page does more on a double click, see reset.
+        handleScale: {axisDoubleClickReset: false},
+        // Zoomed far out, many candles share a pixel. The library then draws them as one from their highest to their lowest price,
+        // which looks the same and takes much less time. The rows stay as they are.
+        timeScale: {borderColor: FRAME, rightOffset: AFTER, barSpacing: SPACING, minBarSpacing: CLOSEST, enableConflation: true},
     });
 
     const quiet = {lastValueVisible: false, priceLineVisible: false};
@@ -197,10 +188,10 @@ function setup(chosen, newHeights) {
     const main = part(0, L.CandlestickSeries, {upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false, autoscaleInfoProvider: candleScale},
         r => ({time: r[TIME], open: r[OPEN], high: r[HIGH], low: r[LOW], close: r[CLOSE]}));
     candles = main.live;
-    candles.priceScale().applyOptions({scaleMargins: {top: 0.1, bottom: 0.06}});
+    candles.priceScale().applyOptions({scaleMargins: {top: ROOM, bottom: ROOM}});
     parts.push(main);
     for (const s of studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP')) {
-        // They never change the price scale. One far away, such as the VWAP on a strong day, would flatten the candles.
+        // They count for the price scale too, see candleScale.
         curve(0, s.kind, s.column, s.color, s.width || THICK, {autoscaleInfoProvider: () => null});
         label(candles, r => r[s.column], () => s.color);
     }
@@ -212,7 +203,8 @@ function setup(chosen, newHeights) {
     }
     if (has('VOLUME')) {
         // Each bar has the color of its candle.
-        const volume = part(1, L.HistogramSeries, {...quiet, priceFormat: {type: 'volume'}, autoscaleInfoProvider: volumeScale},
+        // Of bars that share a pixel the library would only draw the last one, and not the highest.
+        const volume = part(1, L.HistogramSeries, {...quiet, priceFormat: {type: 'volume'}, autoscaleInfoProvider: volumeScale, conflationThresholdFactor: 0},
             r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? UP : DOWN}));
         volume.whole = true;
         parts.push(volume);
@@ -254,7 +246,25 @@ function setup(chosen, newHeights) {
         if (cut) {
             legend();
         }
+        remember();
         pointAt(near);
+        bar();
+        tell();
+    });
+    // Also when the prices get longer. The library would move the first candles out of view.
+    chart.timeScale().subscribeSizeChange(width => {
+        const was = fitted;
+        fitted = {...was, width};
+        bounds();
+        // A new chart tells its width too, and that is no change.
+        if (rows.length && was.width !== width) {
+            if (was.usual) {
+                unzoom(chart.timeScale().getVisibleLogicalRange().to);
+            } else if (was.whole) {
+                fit();
+            }
+        }
+        bar();
         tell();
     });
     mark(marks);
@@ -265,6 +275,7 @@ function setup(chosen, newHeights) {
 
 /** Changes the line of one kind of study, in pixels. */
 function thickness(kind, width) {
+    studies.filter(s => s.kind === kind).forEach(s => s.width = width);
     curves.filter(c => c.kind === kind).forEach(c => {
         c.width = width;
         stroke(c);
@@ -311,10 +322,10 @@ function curveAt({x, y, pane}) {
     return found;
 }
 
-/** Whether a line comes to this row from the one before. The halt bands end each day. */
-function goesOn(curve, column, i) {
-    const day = i => Math.floor(rows[i][TIME] / 86400);
-    return i > 0 && rows[i - 1][column] !== null && rows[i][column] !== null && (curve.kind !== 'HALT_BANDS' || day(i - 1) === day(i));
+/** Whether a line comes to this row from the one that is a step before. The halt bands end each day. */
+function goesOn(curve, column, i, step = 1) {
+    const day = i => Math.floor(rows[i][TIME] / 86400), from = i - step;
+    return from >= 0 && rows[from][column] !== null && rows[i][column] !== null && (curve.kind !== 'HALT_BANDS' || day(from) === day(i));
 }
 
 /**
@@ -335,30 +346,33 @@ function current() {
 const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd.column] - row[macd.column + 1];
 
 /**
- * Replaces all rows. Jumping goes to the newest ones, and otherwise the view stays where it is. That is also so if the rows
- * are candles of another size, which then has another note: they show the same time.
+ * Replaces all rows. Jumping shows them like a new chart, and otherwise the view stays where it is.
+ *
+ * @param earlier how many more rows there are before these
+ * @param later   how many there are after them
  */
-function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
+function show(all, isIntraday, decimals, jump, earlier, later) {
     const view = back || look();
     const under = pointed === null ? null : rows[pointed][TIME];
-    const other = view !== null && view.note !== newNote;
     // The library moves the crosshair with each series that gets new rows, which takes more time than all the rest.
     const held = cross;
     chart.clearCrosshairPosition();
-    const ends = draft && draft.ends && view && other && rows.length ? draft.ends.map(end => timeAt(end[0])) : null;
-    if (jump || other || rows.length === 0) {
-        limit(0);
+    const unzoomed = fitted.usual;
+    // The prices that the user has stretched, or null for a scale that follows the candles.
+    const stretched = chart.panes().map((pane, i) => chart.priceScale('right', i)).map(scale => scale.options().autoScale ? null : scale.getVisibleRange());
+    const renew = rows.length + all.length > MANY;
+    if (renew) {
+        // The library sorts all times again for each series that already has rows. The app sends none while the mouse drags the chart.
+        setup(studies, heights);
     }
+    const same = view !== null && all.length > 0 && view.whole && view.first === all[0][TIME];
     rows = all;
-    note = newNote;
-    cut = hasNewer;
+    cut = later > 0;
     caught = null;
     places = new Map(rows.map((r, i) => [r[TIME], i]));
     pointed = under !== null && places.has(under) ? places.get(under) : null;
     findOutside();
-    if (ends && rows.length) {
-        ends.forEach((time, i) => draft.ends[i][0] = placeAt(time));
-    } else if (draft && draft.ends && view && places.has(view.time)) {
+    if (draft && draft.ends && view && places.has(view.time)) {
         draft.ends.forEach(end => end[0] += places.get(view.time) - view.middle);
     }
     digits = decimals;
@@ -375,24 +389,20 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
     current();
     // The last of these rows does not have the latest price.
     candles.applyOptions({lastValueVisible: !cut, priceLineVisible: !cut});
+    before = earlier;
+    after = later;
+    // This must come before the view: it sets the distance between the candles again.
+    bounds();
     const last = rows.length - 1;
-    if (jump || other) {
-        // Prices of another time fit into another scale.
-        chart.panes().forEach((pane, i) => chart.priceScale('right', i).applyOptions({autoScale: true}));
+    if (renew && !jump) {
+        stretched.forEach((range, i) => range && chart.priceScale('right', i).setVisibleRange(range));
     }
     if (jump) {
-        chart.timeScale().setVisibleLogicalRange({from: rows.length - get('chart').clientWidth / SPACING, to: last + AFTER});
-    } else if (other && rows.length) {
-        const from = Math.min(placeAt(view.began), last - 10);
-        let to = placeAt(view.ended);
-        if (view.newest && !cut) {
-            // The empty part after the newest candle stays as wide as it was.
-            const empty = Math.min(0.9, (view.to - view.length + 1) / (view.to - view.from));
-            to = last + Math.max(ROOM, (last - from) * empty / (1 - empty));
-        } else if (!cut) {
-            to = Math.min(to, last + AFTER);
-        }
-        chart.timeScale().setVisibleLogicalRange({from, to: Math.max(from + 10, to)});
+        reset(Infinity);
+    } else if (same && !cut && !wish) {
+        stay(view);
+    } else if (view && view.fits && !unzoomed && earlier === 0 && !cut && !wish) {
+        fit();
     } else if (view && (view.newest && !cut || places.has(view.time))) {
         // Next to the newest candle the view follows it. Elsewhere it stays with the candle in the middle.
         let by = view.newest && !cut ? rows.length - view.length : places.get(view.time) - view.middle;
@@ -400,9 +410,20 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
             // The user zoomed out past the rows that were there, and now these are the newest ones.
             by = Math.min(by, last + AFTER - view.to);
         }
-        chart.timeScale().setVisibleLogicalRange({from: view.from + by, to: view.to + by});
+        // The library only moves with its next frame, so this cannot ask it where the view is.
+        if (unzoomed) {
+            // There can be another number of candles in all now.
+            unzoom(view.to + by);
+        } else {
+            chart.timeScale().setVisibleLogicalRange({from: view.from + by, to: view.to + by});
+        }
+    } else if (view) {
+        // Only the zoom stays. These are rows for another place, and the view goes there next.
+        chart.timeScale().setVisibleLogicalRange({from: last + AFTER - view.to + view.from, to: last + AFTER});
     }
     back = null;
+    remember();
+    go(true);
     if (held) {
         const row = rows[chart.timeScale().coordinateToLogical(held.x)];
         const series = held.pane === 0 ? candles : parts.find(p => p.pane === held.pane).live;
@@ -418,24 +439,193 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
     requestAnimationFrame(legend);
 }
 
-/**
- * Zooming out ends when the first and the newest candle are both in view. Until then the app sends larger candles.
- *
- * @param all how many rows there are in all, if these are all of them, or 0
- */
-function limit(all) {
-    whole = all;
-    if (chart) {
-        const least = whole ? Math.min(SPACING, chart.timeScale().width() / (whole + AFTER + 2)) : CLOSEST;
-        if (Math.abs(chart.timeScale().options().minBarSpacing - least) > 1e-9) {
-            chart.applyOptions({timeScale: {minBarSpacing: least}});
+/** How many rows the chart has in all, with those that only the app has. */
+const total = () => before + rows.length + after;
+
+/** From the app: how many more rows the chart has before and after these. */
+function extent(earlier, later) {
+    before = earlier;
+    after = later;
+    bounds();
+    // For where the user wants to go there are no better rows, or they would have come with these numbers.
+    go(false);
+}
+
+/** Goes on to where the user wants to go with the bar, once the app has answered. */
+function go(isPossible) {
+    if (waiting) {
+        waiting = false;
+        const next = wish;
+        wish = null;
+        if (next && isPossible) {
+            scrollTo(next);
+        }
+    }
+    bar();
+}
+
+/** The first row is the end on the left, and zooming out ends when all of them are in view. */
+function bounds() {
+    if (chart && rows.length) {
+        const scale = chart.timeScale(), least = Math.min(SPACING, scale.width() / (total() + AFTER)), first = before === 0, now = scale.options();
+        if (Math.abs(now.minBarSpacing - least) > 1e-9 || now.fixLeftEdge !== first) {
+            chart.applyOptions({timeScale: {minBarSpacing: least, fixLeftEdge: first}});
         }
     }
 }
 
+const wide = () => chart.timeScale().width() || get('chart').clientWidth;
+
+/** Brings all rows into view. */
+function fit() {
+    chart.timeScale().setVisibleLogicalRange({from: 0, to: rows.length + AFTER - 1});
+}
+
+/** How many candles a chart shows, with the empty places, until the user zooms: one for each pixel, or all if there are fewer. */
+const usual = () => Math.min(Math.max(3, wide()), total() + AFTER);
+
+/**
+ * Zooms to that many. The app sends the rows that are missing.
+ *
+ * @param right where the right edge should be. It does not go past the newest candle
+ */
+function unzoom(right) {
+    const count = usual(), to = Math.min(rows.length - 1 + after + AFTER, Math.max(right, count - 1 - before));
+    chart.timeScale().setVisibleLogicalRange({from: to - count + 1, to});
+}
+
+/** Prices follow what is in view again, because the user may have stretched them. */
+function rescale() {
+    chart.panes().forEach((pane, i) => chart.priceScale('right', i).applyOptions({autoScale: true}));
+}
+
+/** What a double click in a section does, and how a chart begins. */
+function reset(right) {
+    wish = null;
+    rescale();
+    unzoom(right);
+}
+
+/** Not while the width changes, because the view is another one then before {@link unzoom}. */
+function remember() {
+    const width = wide(), view = look();
+    if (view && (fitted.width === 0 || fitted.width === width)) {
+        fitted = {width, whole: view.whole, usual: Math.abs(view.to - view.from + 1 - usual()) < 1};
+    }
+}
+
+/**
+ * After new candles, for a chart that had all of its time in view: it still has, as long as each candle has a pixel. If they
+ * had less than that already, the user zoomed out to see all of it.
+ */
+function stay(view) {
+    const last = rows.length - 1, to = Math.max(view.to, last + Math.min(AFTER, view.to - view.length + 1));
+    if (chart.timeScale().width() / (to - view.from + 1) >= 1 || chart.timeScale().options().barSpacing < 0.99) {
+        chart.timeScale().setVisibleLogicalRange({from: view.from, to});
+    } else {
+        const by = rows.length - view.length;
+        chart.timeScale().setVisibleLogicalRange({from: view.from + by, to: view.to + by});
+    }
+}
+
+// The bar below the chart
+
+/** Which part of all rows is in view, all of it counted in rows: where it begins, how much it is, and of how many. Null if that is everything. */
+function shown() {
+    const range = chart && rows.length ? chart.timeScale().getVisibleLogicalRange() : null;
+    if (!range || before === 0 && after === 0 && range.from < 0.5 && range.to > rows.length - 1.5) {
+        return null;
+    }
+    const count = range.to - range.from + 1, from = wish ? total() - wish.fromEnd : before + range.from;
+    return {from: Math.max(0, from), count, all: Math.max(total() + AFTER, from + count)};
+}
+
+/** How long the thumb is, and how far it can go, in pixels. */
+function sizes({count, all}) {
+    const width = chart.timeScale().width(), long = Math.min(width, Math.max(28, width * count / all));
+    return {long, room: width - long};
+}
+
+function bar() {
+    if (!chart) {
+        return;
+    }
+    const part = shown(), thumb = get('thumb');
+    get('scroll').style.width = chart.timeScale().width() + 'px';
+    thumb.style.display = part ? 'block' : 'none';
+    if (part) {
+        const {long, room} = sizes(part);
+        thumb.style.width = long + 'px';
+        thumb.style.left = room * Math.min(1, part.from / Math.max(1, part.all - part.count)) + 'px';
+    }
+}
+
+/** Goes to this place, as soon as its rows are here. */
+function scrollTo(next) {
+    const from = total() - next.fromEnd - before, to = from + next.count - 1;
+    if ((from >= 0 || before === 0) && (to <= rows.length - 1 || after === 0)) {
+        wish = null;
+        chart.timeScale().scrollToPosition(to - rows.length + 1, false);
+        return;
+    }
+    wish = next;
+    if (!waiting) {
+        waiting = true;
+        // Later, because the app may just be sending rows.
+        setTimeout(() => {
+            if (wish) {
+                const from = total() - wish.fromEnd - before;
+                alert('scroll ' + from.toFixed(2) + ' ' + (from + wish.count - 1).toFixed(2));
+            }
+        });
+    }
+}
+
+get('scroll').addEventListener('mousedown', e => {
+    const part = shown();
+    if (!part || e.button !== 0) {
+        return;
+    }
+    const box = get('thumb').getBoundingClientRect(), inside = e.clientX >= box.left && e.clientX <= box.right;
+    grip = inside ? e.clientX - box.left : box.width / 2;
+    get('thumb').classList.add('held');
+    slide(e);
+});
+
+/** The thumb follows the mouse. */
+function slide(e) {
+    const part = shown();
+    if (part) {
+        const {room} = sizes(part), at = room > 0 ? Math.min(1, Math.max(0, (e.clientX - grip) / room)) : 0;
+        scrollTo({fromEnd: total() - at * (part.all - part.count), count: part.count});
+        bar();
+    }
+}
+
+document.addEventListener('mousemove', e => {
+    if (grip !== null) {
+        slide(e);
+    }
+});
+document.addEventListener('mouseup', () => {
+    grip = null;
+    get('thumb').classList.remove('held');
+});
+
+/** Takes away a chart that has a successor. It stays in front until that one has drawn, or the page would flicker. */
+function leave(old) {
+    Object.assign(old.chartElement().style, {position: 'absolute', top: 0, left: 0, zIndex: 1, pointerEvents: 'none'});
+    requestAnimationFrame(() => requestAnimationFrame(() => old.remove()));
+}
+
 /** Changes the newest rows, or adds some. */
 function update(changed) {
-    const before = rows.length;
+    const count = rows.length, view = look();
+    // While candles share a pixel, the library only takes changes to the newest one.
+    const late = rows.length > 0 && changed[0][TIME] < rows[rows.length - 1][TIME];
+    if (late) {
+        chart.timeScale().applyOptions({enableConflation: false});
+    }
     for (const row of changed) {
         const newest = rows.length === 0 || row[TIME] >= rows[rows.length - 1][TIME];
         let i = places.get(row[TIME]);
@@ -446,69 +636,76 @@ function update(changed) {
         rows[i] = row;
         parts.forEach(p => p.live.update(p.value(row, i), !newest));
     }
-    if (rows.length !== before) {
+    if (late) {
+        chart.timeScale().applyOptions({enableConflation: true});
+    }
+    if (rows.length !== count) {
         findOutside();
+        bounds();
+        if (view && view.whole && !cut && grip === null) {
+            stay(view);
+        }
+        bar();
     }
     current();
     pointAt(near);
     legend();
 }
 
-/**
- * Makes room for the halt bands as long as the candles keep half of the height. For most stocks they are far away, but close
- * to the candles of one that moves fast.
- */
-function candleScale(original) {
-    const s = halts(), range = chart.timeScale().getVisibleLogicalRange(), usual = original();
-    if (!s || !range) {
-        return usual;
-    }
-    let low = Infinity, high = -Infinity, down = Infinity, up = -Infinity;
-    for (let i = Math.max(0, Math.ceil(range.from)); i <= Math.min(rows.length - 1, range.to); i++) {
-        const r = rows[i];
-        low = Math.min(low, r[LOW]);
-        high = Math.max(high, r[HIGH]);
-        up = Math.max(up, r[s.column] ?? -Infinity);
-        down = Math.min(down, r[s.column + 1] ?? Infinity);
-    }
-    if (up === -Infinity) {
-        return usual;
-    }
-    const fit = [[Math.min(low, down), Math.max(high, up)], [low, Math.max(high, up)], [Math.min(low, down), high]]
-        .find(([from, to]) => to - from <= 2 * (high - low));
-    return fit ? {...usual, priceRange: {minValue: fit[0], maxValue: fit[1]}} : usual;
+/** The places of the first and the last candle in view, also if only a part of it is. */
+function inView() {
+    const range = chart.timeScale().getVisibleLogicalRange();
+    return range ? [Math.max(0, Math.floor(range.from)), Math.min(rows.length - 1, Math.ceil(range.to))] : [0, -1];
 }
 
 /**
- * Up to the largest volume in view. The closing auction can have a hundred times the shares of any other minute, which
- * would leave nothing to see of the others. So its bar is only a little higher than they are, and cut off at the top.
+ * From the lowest to the highest price in view, of the candles and of the studies' lines on them. The halt bands only count as
+ * long as the candles keep half of the height. For most stocks they are far away, but close to the candles of one that moves fast.
  */
-function volumeScale() {
-    const range = chart.timeScale().getVisibleLogicalRange();
-    let most = 0, auction = 0;
-    for (let i = Math.max(0, Math.ceil(range?.from ?? 0)); i <= Math.min(rows.length - 1, range?.to ?? -1); i++) {
-        if (auctions.has(i)) {
-            auction = Math.max(auction, rows[i][VOLUME]);
-        } else {
-            most = Math.max(most, rows[i][VOLUME]);
+function candleScale() {
+    const [first, last] = inView(), halt = halts();
+    const columns = curves.filter(c => c.pane === 0 && c.kind !== 'HALT_BANDS').flatMap(c => c.columns);
+    let low = Infinity, high = -Infinity, from = Infinity, to = -Infinity, down = Infinity, up = -Infinity;
+    for (let i = first; i <= last; i++) {
+        const r = rows[i];
+        low = Math.min(low, r[LOW]);
+        high = Math.max(high, r[HIGH]);
+        for (const column of columns) {
+            if (r[column] !== null) {
+                from = Math.min(from, r[column]);
+                to = Math.max(to, r[column]);
+            }
+        }
+        if (halt && r[halt.column] !== null) {
+            up = Math.max(up, r[halt.column]);
+            down = Math.min(down, r[halt.column + 1]);
         }
     }
-    const top = Math.max(most, most > 0 ? Math.min(auction, 1.2 * most) : auction);
-    return top > 0 ? {priceRange: {minValue: 0, maxValue: top}} : null;
+    if (low > high) {
+        return null;
+    }
+    from = Math.min(from, low);
+    to = Math.max(to, high);
+    [from, to] = [[Math.min(from, down), Math.max(to, up)], [from, Math.max(to, up)], [Math.min(from, down), to]]
+        .find(([a, b]) => b - a <= 2 * (high - low)) || [from, to];
+    // A single price gets 5% on both sides.
+    const more = from === to ? 0.05 * to : 0;
+    return {priceRange: {minValue: from - more, maxValue: to + more}};
+}
+
+/** From zero to the largest volume in view. */
+function volumeScale() {
+    const [first, last] = inView();
+    let most = 0;
+    for (let i = first; i <= last; i++) {
+        most = Math.max(most, rows[i][VOLUME]);
+    }
+    return most > 0 ? {priceRange: {minValue: 0, maxValue: most}} : null;
 }
 
 function findOutside() {
     outside = [];
-    auctions = new Set();
-    let open = false, closed = -Infinity;
     rows.forEach((row, i) => {
-        if (open && row[CLOSES] < 1) {
-            closed = row[TIME];
-        }
-        open = row[OPENS] < 1 && row[CLOSES] === 1;
-        if (row[TIME] - closed < AUCTION) {
-            auctions.add(i);
-        }
         // A candle has the room from half a place before its own to half a place after it.
         const left = i - 0.5;
         for (const [from, to] of [[left, left + row[OPENS]], [left + row[CLOSES], left + 1]]) {
@@ -561,11 +758,13 @@ const bands = {
         context.strokeStyle = s.color;
         context.lineWidth = thick(curve);
         context.lineJoin = 'round';
+        // One point for each pixel is enough.
+        const step = Math.max(1, Math.floor(1 / chart.timeScale().options().barSpacing));
         for (const column of curve.columns) {
             context.beginPath();
-            for (let i = Math.max(0, Math.floor(range.from) - 1); i <= last; i++) {
+            for (let i = Math.max(0, Math.floor(range.from) - 1); i <= last; i += step) {
                 if (rows[i][column] !== null) {
-                    context[goesOn(curve, column, i) ? 'lineTo' : 'moveTo'](across(i), candles.priceToCoordinate(rows[i][column]));
+                    context[goesOn(curve, column, i, step) ? 'lineTo' : 'moveTo'](chart.timeScale().logicalToCoordinate(i), candles.priceToCoordinate(rows[i][column]));
                 }
             }
             context.stroke();
@@ -841,6 +1040,7 @@ const hold = e => {
 };
 
 document.addEventListener('mousedown', e => {
+    drew = tool !== null || e.detail > 1 && drew;
     const at = chart && e.target !== get('remove') ? mouse(e) : null;
     if (!at || e.button !== 0) {
         if (tool && e.button === 2) {
@@ -973,7 +1173,7 @@ function legend() {
     const r = rows[pointed === null ? last : pointed];
     // In a small chart only the studies, or the text would cover the candles.
     const small = get('chart').clientWidth < 420 || get('chart').clientHeight < 240;
-    get('prices').innerHTML = !r ? '' : (note ? `<span class="note">${note}</span>` : '') + (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
+    get('prices').innerHTML = !r ? '' : (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
         + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
@@ -1006,31 +1206,64 @@ function strips(cells) {
             strip.style.width = chart.timeScale().width() + 'px';
             // There is a line of one pixel between two panes, under the strip.
             top += 1;
-            const scale = chart.priceScale('right', i), free = Math.min(0.5, ((fits ? STRIP : 2) + 4) / Math.max(1, height));
+            const scale = chart.priceScale('right', i), covered = Math.min(0.5, (fits ? STRIP : 2) / Math.max(1, height)),
+                room = ROOM * (1 - covered), free = covered + room;
             if (Math.abs(scale.options().scaleMargins.top - free) > 0.001) {
-                scale.applyOptions({scaleMargins: {top: free, bottom: name === 'volume' ? 0 : 0.08}});
+                scale.applyOptions({scaleMargins: {top: free, bottom: name === 'volume' ? 0 : room}});
             }
         }
     });
 }
 
-get('latest').addEventListener('click', () => cut ? alert('latest') : chart.timeScale().scrollToRealTime());
+// In a section it resets the time and the prices, on the scale of the prices only those, and on the scale of the time only that.
+document.addEventListener('dblclick', e => {
+    if (!chart || rows.length === 0 || drew || !get('chart').contains(e.target)) {
+        return;
+    }
+    const right = chart.timeScale().getVisibleLogicalRange().to;
+    if (e.clientX >= wide()) {
+        rescale();
+    } else if (e.clientY >= get('chart').clientHeight - chart.timeScale().height()) {
+        wish = null;
+        unzoom(right);
+    } else {
+        reset(right);
+    }
+});
+
+get('latest').addEventListener('click', () => {
+    const view = look();
+    if (cut) {
+        // The bar can ask the app for those rows.
+        scrollTo({fromEnd: view.to - view.from + 1 - AFTER, count: view.to - view.from + 1});
+    } else {
+        chart.timeScale().scrollToRealTime();
+    }
+});
 new ResizeObserver(() => {
     if (chart) {
         requestAnimationFrame(legend);
-        limit(whole);
+        bounds();
+        bar();
         tell();
     }
 }).observe(get('chart'));
 
-// Zooming out keeps the newest candle at the right edge, if it is in view, so that the older ones fill the chart. Otherwise
-// the candle under the mouse stays where it is.
+// Zooming keeps the newest candle at the right edge if it is in view, or a double click after it would not bring that
+// candle back. Otherwise the chart zooms around the mouse.
 document.addEventListener('wheel', e => {
     if (chart && rows.length) {
-        const scale = chart.timeScale(), stay = e.deltaY > 0 && !cut && scale.scrollPosition() > -0.5;
+        const scale = chart.timeScale(), stay = !cut && scale.scrollPosition() > -0.5;
         if (scale.options().rightBarStaysOnScroll !== stay) {
             chart.applyOptions({timeScale: {rightBarStaysOnScroll: stay}});
         }
+        // At the end of zooming out all of it is in view, wherever the mouse is. Nothing is left to be dragged into view.
+        requestAnimationFrame(() => {
+            const view = look();
+            if (view && view.fits && !view.whole && before === 0 && !cut && wide() / (rows.length + AFTER) < SPACING) {
+                fit();
+            }
+        });
     }
 }, {capture: true, passive: true});
 

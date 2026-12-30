@@ -139,7 +139,7 @@ final class ChartArea extends StackPane {
             return;
         }
         List<Timeframe> shown = timeframes();
-        Timeframe next = Timeframe.CHOICES.stream().filter(t -> !shown.contains(t)).findFirst().orElse(Timeframe.M1);
+        Timeframe next = Arrays.stream(Timeframe.values()).filter(t -> !shown.contains(t)).findFirst().orElse(Timeframe.M1);
         ChartPane largest = charts.stream().max(Comparator.comparing(c -> c.getWidth() * c.getHeight())).orElseThrow();
         ChartPane added = chart(new ChartSetup(next, Study.DEFAULT));
         added.show(candles);
@@ -403,7 +403,7 @@ final class ChartArea extends StackPane {
         if (now >= nextTick) {
             nextTick = now + TICK_EVERY;
             if (candles != null) {
-                candles.tick(charts.stream().flatMap(c -> c.wanted().stream()).toList());
+                candles.tick(charts.stream().map(ChartPane::wanted).toList());
             }
             marks = marks();
         }
