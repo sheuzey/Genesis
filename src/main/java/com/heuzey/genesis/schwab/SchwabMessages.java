@@ -7,6 +7,7 @@ import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.Bar;
+import com.heuzey.genesis.feed.BookedTrades;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
@@ -23,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -480,6 +482,50 @@ final class SchwabMessages {
             }
         }
         return found.stream().findFirst();
+    }
+
+    /**
+     * The trades of these days. Each has what was bought or sold, and one more entry for each kind of fee, also those that are 0.
+     * Checked on 2026-12-30 with real ones: {@code time} is when it filled ({@code tradeDate} is often only the day), a cost
+     * that was charged is negative, and the newest are there with their fees on the same day.
+     */
+    static BookedTrades booked(Collection<JsonNode> all, LocalDate first, LocalDate last) {
+        List<JsonNode> sorted = new ArrayList<>(all);
+        // Schwab only gives whole seconds, and lists the newest first.
+        sorted.sort(Comparator.comparing((JsonNode t) -> time(t.path("time").asString("")), Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparingLong(t -> t.path("activityId").asLong(0)));
+        List<BookedTrades.Trade> trades = new ArrayList<>();
+        int leftOut = 0;
+        for (JsonNode t : sorted) {
+            Instant at = time(t.path("time").asString(""));
+            LocalDate day = at == null ? null : at.atZone(FeedInfo.MARKET).toLocalDate();
+            if (day != null && (day.isBefore(first) || day.isAfter(last))) {
+                continue;
+            }
+            BigDecimal commission = BigDecimal.ZERO;
+            BigDecimal fees = BigDecimal.ZERO;
+            JsonNode stock = null;
+            for (JsonNode part : t.path("transferItems")) {
+                String fee = part.path("feeType").asString("");
+                if (fee.equals("COMMISSION")) {
+                    commission = commission.add(number(part, "cost"));
+                } else if (!fee.isEmpty()) {
+                    fees = fees.add(number(part, "cost"));
+                } else if (isStock(part) && !symbol(part).isEmpty()) {
+                    stock = part;
+                }
+            }
+            if (at == null || stock == null || number(stock, "amount").signum() == 0 || number(stock, "price").signum() <= 0
+                    || !t.path("status").asString("VALID").equals("VALID")) {
+                leftOut++;
+                continue;
+            }
+            String effect = stock.path("positionEffect").asString("");
+            trades.add(new BookedTrades.Trade(at, symbol(stock), stock.path("instrument").path("assetType").asString("").equals("COLLECTIVE_INVESTMENT"),
+                    number(stock, "amount"), number(stock, "price"), effect.equals("OPENING") ? Boolean.TRUE : effect.equals("CLOSING") ? Boolean.FALSE : null,
+                    commission, fees));
+        }
+        return new BookedTrades(List.copyOf(trades), leftOut);
     }
 
     /** Schwab writes +0000, without a colon. Null if it cannot be read. */

@@ -53,3 +53,6 @@ bin/
 *.p12
 *.jks
 *.pem
+
+# Exported trades
+Genesis trades*.csv
