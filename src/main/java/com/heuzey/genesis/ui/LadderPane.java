@@ -405,7 +405,7 @@ public final class LadderPane extends BorderPane {
     // Orders
 
     private void place(Decision shown, int row, long clickedAt) {
-        if (!ticket.place(shown, market.shorting(), clickedAt)) {
+        if (!ticket.place(shown, clickedAt)) {
             flash(row);
         }
     }
@@ -413,7 +413,7 @@ public final class LadderPane extends BorderPane {
     private void trade(QuickOrder q) {
         Decision d = orders().decide(intent(q));
         if (d.allowed()) {
-            ticket.place(d, market.shorting(), System.nanoTime());
+            ticket.place(d, System.nanoTime());
         } else {
             ticket.hint(d.blocked());
         }

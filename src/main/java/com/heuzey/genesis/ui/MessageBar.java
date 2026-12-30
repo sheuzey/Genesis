@@ -2,9 +2,11 @@ package com.heuzey.genesis.ui;
 
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.orders.OrderManager;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 
@@ -24,6 +26,12 @@ final class MessageBar {
         message.setMaxWidth(Double.MAX_VALUE);
         message.setWrapText(true);
         HBox.setHgrow(message, Priority.ALWAYS);
+        // The broker's reasons can be longer than the two lines here.
+        Tooltip whole = new Tooltip();
+        whole.textProperty().bind(message.textProperty());
+        whole.setWrapText(true);
+        whole.setMaxWidth(420);
+        message.tooltipProperty().bind(Bindings.when(message.textTruncatedProperty()).then(whole).otherwise((Tooltip) null));
         Look.small(send, dismiss, checked);
         send.getStyleClass().add(Styles.ACCENT);
         send.setOnAction(e -> ticket.answer(true));

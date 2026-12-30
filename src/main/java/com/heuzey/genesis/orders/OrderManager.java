@@ -8,7 +8,6 @@ import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
 import com.heuzey.genesis.feed.AccountFeed.Snapshot;
 import com.heuzey.genesis.feed.AccountState;
-import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
@@ -455,7 +454,7 @@ public final class OrderManager implements AutoCloseable {
         }
         OrderRules.Context c = context(v, null, false);
         return rules.decide(opening(v, s.position().shares()), new OrderRules.Context(c.symbol(), c.halted(), c.session(),
-                Position.FLAT, List.of(), c.top(), c.shorting()));
+                Position.FLAT, List.of(), c.top()));
     }
 
     /** Opens as many shares as were held, on the opposite side, meant to fill at once. */
@@ -512,7 +511,7 @@ public final class OrderManager implements AutoCloseable {
             }
             OrderRules.Context c = context(v, null, true);
             Decision d = rules.decide(opening(v, was), new OrderRules.Context(c.symbol(), c.halted(), c.session(), Position.FLAT,
-                    List.of(), c.top(), c.shorting()));
+                    List.of(), c.top()));
             if (!d.allowed()) {
                 return "Cannot reverse: " + d.blocked();
             }
@@ -616,9 +615,8 @@ public final class OrderManager implements AutoCloseable {
     /** @param without a pending order to leave out, because it is the one being checked */
     private OrderRules.Context context(View v, String without, boolean closing) {
         Snapshot s = v.account.snapshot();
-        Shorting shorting = v.market.shorting();
         return new OrderRules.Context(v.symbol, halted(v, s, closing), clock.session(), s == null ? null : s.position(),
-                working(v, without), v.market.top(), shorting);
+                working(v, without), v.market.top());
     }
 
     private String halted(View v, Snapshot s, boolean closing) {

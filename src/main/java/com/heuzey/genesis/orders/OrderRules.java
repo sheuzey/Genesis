@@ -3,8 +3,6 @@ package com.heuzey.genesis.orders;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
-import com.heuzey.genesis.feed.DepthListener.Borrow;
-import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.orders.OrderRequest.Type;
@@ -12,7 +10,10 @@ import com.heuzey.genesis.orders.OrderRequest.Type;
 import java.math.BigDecimal;
 import java.util.List;
 
-/** Decides which order an action means, and whether it may be sent. No state and no UI. */
+/**
+ * Decides which order an action means, and whether it may be sent. No state and no UI.
+ * It does not look at whether a stock can be sold short: the user wants the broker to decide that.
+ */
 public final class OrderRules {
 
     /**
@@ -22,8 +23,7 @@ public final class OrderRules {
      * @param position null while unknown
      * @param working  open orders for this symbol, including ones just sent
      */
-    public record Context(String symbol, String halted, Session session, Position position, List<Order> working, Top top,
-                          Shorting shorting) {
+    public record Context(String symbol, String halted, Session session, Position position, List<Order> working, Top top) {
     }
 
     /** How far through the market Flatten and Reverse price their limit outside regular hours, in hundredths of a percent. */
@@ -112,7 +112,7 @@ public final class OrderRules {
     }
 
     private static Decision refuse(Intent i, OrderRequest r, String why) {
-        return new Decision(i, r, why, false, false, false);
+        return new Decision(i, r, why, false, false);
     }
 
     /** @param replaced the order this one takes the place of, or null */
@@ -128,11 +128,7 @@ public final class OrderRules {
         if (why == null) {
             why = position(r, replaced, c);
         }
-        if (why == null && r.instruction() == Instruction.SELL_SHORT) {
-            why = shortSale(r, c);
-        }
-        boolean confirm = r.instruction() == Instruction.SELL_SHORT && c.shorting != null && c.shorting.borrow() == Borrow.HARD;
-        return new Decision(i, r, why, confirm, crosses, waits);
+        return new Decision(i, r, why, crosses, waits);
     }
 
     private static String session(OrderRequest r, boolean crosses, Session s) {
@@ -179,20 +175,6 @@ public final class OrderRules {
         }
         if (held.signum() == 0 && others.stream().anyMatch(o -> o.side() != r.instruction().side() && !o.waiting())) {
             return "While flat, orders can only work on one side";
-        }
-        return null;
-    }
-
-    private static String shortSale(OrderRequest r, Context c) {
-        Borrow borrow = c.shorting == null ? Borrow.UNKNOWN : c.shorting.borrow();
-        if (borrow == Borrow.NONE) {
-            return "This stock cannot be shorted";
-        }
-        if (borrow == Borrow.UNKNOWN || c.shorting.restricted() == null) {
-            return "Not known yet whether this stock can be shorted";
-        }
-        if (c.shorting.restricted() && (r.type() != Type.LIMIT || c.top.bid() <= 0 || r.price() <= c.top.bid())) {
-            return "Short sale restriction: only limits above the bid";
         }
         return null;
     }

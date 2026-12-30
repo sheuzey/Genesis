@@ -21,7 +21,10 @@ import com.heuzey.genesis.orders.OrderRules;
 import com.heuzey.genesis.orders.SessionClock;
 import com.heuzey.genesis.orders.SimulatedGateway;
 import com.heuzey.genesis.orders.TradingDay;
+import com.heuzey.genesis.testing.Fx;
 import com.heuzey.genesis.testing.TestClock;
+import javafx.scene.Scene;
+import javafx.scene.control.Label;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,7 +106,7 @@ class OrderTicketTest {
     }
 
     private boolean place(Decision d) {
-        return ticket.place(d, market.shorting(), System.nanoTime());
+        return ticket.place(d, System.nanoTime());
     }
 
     private long held() {
@@ -159,7 +162,7 @@ class OrderTicketTest {
     }
 
     @Test
-    void autoSendAsksNothingExceptForSharesThatAreHardToBorrow() throws Exception {
+    void autoSendAsksNothingAlsoForAShortSale() throws Exception {
         autoSend = true;
         assertTrue(place(click(Side.BUY, "99.95")));
         assertNull(ticket.question());
@@ -169,8 +172,57 @@ class OrderTicketTest {
         until("the cancel", () -> orders.working().isEmpty());
         feed.onShorting(new Shorting("TEST", Borrow.HARD, new BigDecimal("12.5"), false));
         assertTrue(place(click(Side.SELL, "100.05")));
-        assertEquals("Send SHORT -100 LMT at 100.05?  Hard to borrow, 12.5% a year", ticket.question());
+        assertNull(ticket.question());
+        until("the short sale", () -> orders.working().size() == 1 && orders.working().getFirst().instruction().equals("SELL_SHORT"));
+    }
+
+    @Test
+    void withoutAutoSendAShortSaleAsksLikeAnyOtherOrder() {
+        feed.onShorting(new Shorting("TEST", Borrow.HARD, new BigDecimal("12.5"), false));
+        assertTrue(place(click(Side.SELL, "100.05")));
+        assertEquals("Send SHORT -100 LMT at 100.05?", ticket.question());
         assertTrue(orders.working().isEmpty());
+    }
+
+    @Test
+    void autoSendReversesAtOnceIntoAShortPosition() throws Exception {
+        hold();
+        feed.onShorting(new Shorting("TEST", Borrow.HARD, null, false));
+        autoSend = true;
+        ticket.reverse();
+        assertNull(ticket.question());
+        until("the short position", () -> {
+            quote("99.99", "100.01");
+            return held() == -100;
+        });
+    }
+
+    @Test
+    void aShortSaleGoesOutEvenIfTheBrokerWillRefuseIt() throws Exception {
+        autoSend = true;
+        feed.onShorting(new Shorting("TEST", Borrow.NONE, null, true));
+        assertTrue(place(market(Side.SELL)));
+        assertNull(ticket.question());
+        until("the answer", () -> orders.notice() != null && orders.notice().text().equals("Rejected: No shares available to borrow"));
+    }
+
+    @Test
+    void aReasonThatIsTooLongForTheLadderCanStillBeRead() throws Exception {
+        Fx.start();
+        Fx.run(() -> {
+            MessageBar bar = new MessageBar(ticket);
+            Label message = (Label) bar.view().getChildren().getFirst();
+            new Scene(bar.view(), 360, 46);
+            for (int times : new int[]{1, 12, 1}) {
+                String reason = "Rejected: this order is refused. ".repeat(times).strip();
+                ticket.hint(reason);
+                bar.refresh();
+                bar.view().applyCss();
+                bar.view().layout();
+                assertTrue(message.getText().contains(reason));
+                assertEquals(times == 1 ? null : message.getText(), message.getTooltip() == null ? null : message.getTooltip().getText());
+            }
+        });
     }
 
     @Test

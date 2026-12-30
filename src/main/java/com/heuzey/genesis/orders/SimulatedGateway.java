@@ -33,7 +33,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * A pretend broker. It fills orders against the quotes on screen and never contacts anyone.
- * It checks the session and short-sale rules by itself, without {@link OrderRules}, so a mistake there shows up as a rejection.
+ * It checks orders by itself, without {@link OrderRules}, so a mistake there shows up as a rejection. Only a broker knows whether
+ * a stock can be sold short, so nothing but this looks at that.
  */
 public final class SimulatedGateway implements OrderGateway, AccountFeed {
 

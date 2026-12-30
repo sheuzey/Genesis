@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -203,8 +204,6 @@ class OrdersTest {
     @Test
     void controlStillObeysTheOtherRules() {
         assertEquals("BUY +100 LMT", click(Side.BUY, "99.95", 100, Hours.REG, true).label());
-        shorting(Borrow.EASY, true);
-        assertTrue(click(Side.SELL, "99.95", 100, Hours.REG, true).blocked().contains("Short sale restriction"));
         at("08:00");
         assertNull(click(Side.BUY, "100.05", 100, Hours.EXT, true).blocked());
         assertTrue(click(Side.BUY, "100.05", 100, Hours.REG, true).blocked().contains("EXT"));
@@ -273,9 +272,6 @@ class OrdersTest {
 
     @Test
     void theOtherRulesLookAtThePriceWithTheOffset() {
-        shorting(Borrow.EASY, true);
-        assertNull(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", 1, Hours.REG).blocked());
-        assertTrue(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", 2, Hours.REG).blocked().contains("restriction"));
         at("08:00");
         assertNull(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 1, Hours.REG).blocked());
         assertTrue(atQuote(Side.BUY, Intent.Quote.BID, "99.99", 2, Hours.REG).blocked().contains("EXT"));
@@ -304,10 +300,7 @@ class OrdersTest {
     }
 
     @Test
-    void theQuoteButtonsFollowTheSessionAndShortSaleRules() {
-        shorting(Borrow.EASY, true);
-        assertTrue(atQuote(Side.SELL, Intent.Quote.BID, "99.99", Hours.REG).blocked().contains("restriction"));
-        assertNull(atQuote(Side.SELL, Intent.Quote.ASK, "100.01", Hours.REG).blocked());
+    void theQuoteButtonsFollowTheSession() {
         at("08:00");
         assertEquals("BUY +100 MKTBL LMT EXT", atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.EXT).label());
         assertTrue(atQuote(Side.BUY, Intent.Quote.ASK, "100.01", Hours.REG).blocked().contains("EXT"));
@@ -705,29 +698,29 @@ class OrdersTest {
     // Short sales
 
     @Test
-    void borrowStatusDecidesWhetherAShortIsAllowed() {
-        shorting(Borrow.HARD, false);
-        assertTrue(click(Side.SELL, "100.05", 100).allowed());
-        assertTrue(click(Side.SELL, "100.05", 100).mustConfirm());
-        assertFalse(click(Side.BUY, "99.95", 100).mustConfirm());
-        shorting(Borrow.NONE, false);
-        assertTrue(click(Side.SELL, "100.05", 100).blocked().contains("cannot be shorted"));
-        shorting(Borrow.UNKNOWN, false);
-        assertFalse(click(Side.SELL, "100.05", 100).allowed());
-        assertTrue(click(Side.BUY, "99.95", 100).allowed());
+    void nothingIsCheckedForAShortSale() {
+        for (Borrow borrow : Borrow.values()) {
+            for (Boolean restricted : Arrays.asList(true, false, null)) {
+                shorting(borrow, restricted);
+                String why = borrow + " " + restricted;
+                assertNull(click(Side.SELL, "100.05", 100).blocked(), why);
+                assertNull(click(Side.SELL, "99.95", 100, Hours.REG, true).blocked(), why);
+                assertNull(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)).blocked(), why);
+                assertNull(atQuote(Side.SELL, Intent.Quote.BID, "99.99", 2, Hours.REG).blocked(), why);
+            }
+        }
     }
 
     @Test
-    void theShortSaleRestrictionAllowsOnlyLimitsAboveTheBid() throws Exception {
+    void theBrokerSaysWhyAShortSaleIsNotPossible() throws Exception {
         shorting(Borrow.EASY, true);
-        quote("100.00", "100.02", "100.00");
-        assertTrue(click(Side.SELL, "100.00", 100).blocked().contains("restriction"));
-        assertTrue(click(Side.SELL, "99.95", 100).blocked().contains("restriction"));
-        assertTrue(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)).blocked().contains("restriction"));
-        assertNull(click(Side.SELL, "100.01", 100).blocked());
-        // Selling shares that are owned is not a short sale.
-        hold(100);
-        assertNull(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)).blocked());
+        send(orders.decide(new Intent.Market(Side.SELL, 100, Hours.REG)));
+        untilNotice(orders, "Rejected: Short sale restriction in effect");
+        shorting(Borrow.NONE, false);
+        send(click(Side.SELL, "100.05", 100));
+        untilNotice(orders, "Rejected: No shares available to borrow");
+        assertEquals(0, held());
+        assertTrue(orders.working().isEmpty());
     }
 
     // Sessions
@@ -886,15 +879,15 @@ class OrdersTest {
     }
 
     @Test
-    void reverseChangesNothingIfTheOtherSideCouldNotOpen() throws Exception {
+    void reverseEndsFlatIfTheBrokerRefusesTheShortSale() throws Exception {
         hold(100);
         rest(click(Side.SELL, "100.10", 100));
         shorting(Borrow.NONE, false);
-        assertFalse(orders.reverseWouldOpen().allowed());
+        assertTrue(orders.reverseWouldOpen().allowed());
         orders.reverse();
-        untilNotice(orders, "Cannot reverse");
-        assertEquals(100, held());
-        assertEquals(1, orders.working().size());
+        untilNotice(orders, "Rejected: No shares available to borrow");
+        assertEquals(0, held());
+        assertTrue(orders.working().isEmpty());
     }
 
     @ParameterizedTest

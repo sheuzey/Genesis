@@ -94,7 +94,7 @@ final class SchwabMessages {
         }
 
         /**
-         * VERIFY: fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown.
+         * Fields 48 and 49 are read as 1 for yes, 0 for no, and anything else as unknown. VERIFY: a stock with 0 in field 49.
          *
          * @param carried whether a short sale restriction from the trading day before still holds, or null while unknown
          */
@@ -382,9 +382,9 @@ final class SchwabMessages {
     }
 
     /**
-     * What a message on the stream says about an order. VERIFY: Schwab only documents that field 2 has the kind of message and
-     * field 3 has JSON. What is in that comes from messages that Schwabdev's documentation shows. If it is different, there
-     * is no fill here, and the order list brings it a moment later.
+     * What a message on the stream says about an order. Schwab only documents that field 2 has the kind of message and field 3
+     * has JSON. What is in that comes from messages that Schwabdev's documentation shows, and real ones fit it.
+     * If it is different one day, there is no fill here, and the order list brings it a moment later.
      */
     static Activity activity(JsonNode content) {
         String what = content.path("2").asString("");

@@ -53,7 +53,8 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - One-click buttons for the bid, the ask and market orders
 - Flatten and Reverse
 - A bell and a green message with the price whenever an order fills, simulated or real. Orders placed in thinkorswim count too.
-- Long and short positions, with checks for borrow status and the short sale restriction
+- Long and short positions. Genesis does not check whether a stock can be sold short: a short sale goes out like any other order, and if Schwab refuses it, the ladder shows its reason.
+- A badge at the top of the ladder says whether the stock is easy to borrow (green), hard to borrow (amber, with the rate for a year) or not available to borrow (red). `SSR` means that the short sale restriction is on: the exchanges then only take short sales with a limit above the bid. The badges are only for your information.
 - Pre-market, regular and after-hours sessions
 
 **Blotter**
@@ -200,7 +201,7 @@ Hold **Control** while clicking to always send a limit at that price, even throu
 | Reverse | Flattens, then opens the same size on the other side |
 
 - **Offset ¢** adds cents to the price of a buy, or takes them off a sell, for Join Bid, Buy Ask, Sell Bid and Join Ask. With 3, Buy Ask sends a limit 3¢ above the ask, so it still fills if the price moves away a little. The limit is only the worst price you accept: an order fills at the market's price if that is better. The buttons show the offset, it stays when you load another stock, and each window remembers its own. The other buttons and clicks on the ladder do not use it.
-- **Auto Send** is off at every launch, so each order asks first. Escape dismisses the question.
+- **Auto Send** is off at every launch, so each order asks first. Escape dismisses the question. With it on, every order goes out with one click, also a short sale.
 - **REG** orders work in regular hours only. **EXT** orders also work pre-market and after hours.
 - Outside regular hours, Flatten and Reverse use a limit 0.5% through the bid or ask, because market orders are not accepted then. It may not fill completely.
 - **There are no limits on order size, position size or distance from the market.**
