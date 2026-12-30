@@ -185,9 +185,12 @@ final class BlotterWindow {
         }
     }
 
-    /** The account that the ladders trade with. */
+    /**
+     * The real account if there is one, also while every ladder is simulated: the broker has its whole day, and the
+     * simulated one is empty after every launch.
+     */
     private Book usual() {
-        return services.books().stream().filter(b -> b.real() == live).findFirst().orElse(services.books().getFirst());
+        return services.books().stream().filter(Book::real).findFirst().orElse(services.books().getFirst());
     }
 
     /** Opens it, or brings it to the front. */
@@ -211,7 +214,7 @@ final class BlotterWindow {
         stage.close();
     }
 
-    /** @param anyLive whether a ladder sends real orders. When that changes, so does the account here */
+    /** @param anyLive whether a ladder sends real orders. When one starts to, the real account shows */
     void frame(long now, boolean anyLive) {
         if (!stage.isShowing()) {
             return;
@@ -220,10 +223,10 @@ final class BlotterWindow {
             settling--;
             tables.setDividerPositions(place.divider());
         }
-        if (anyLive != live) {
-            live = anyLive;
+        if (anyLive && !live) {
             choose(usual());
         }
+        live = anyLive;
         if (now >= nextRefresh) {
             nextRefresh = now + REFRESH_EVERY;
             refresh();
@@ -249,7 +252,8 @@ final class BlotterWindow {
             listed = day;
             orders.show(BlotterTables.orders(day, closed, blotter.canCancel()), null, "");
         }
-        results.show(BlotterTables.results(made, byBroker), BlotterTables.total(made, byBroker), "No trades today");
+        results.show(BlotterTables.results(made, byBroker), BlotterTables.total(made, byBroker),
+                book.real() ? "No trades today" : "No simulated trades since Genesis started");
         missing.setText(BlotterTables.missing(made));
     }
 

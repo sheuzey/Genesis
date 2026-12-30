@@ -65,8 +65,8 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - The day's orders in the whole account, newest first, in three groups: active orders, filled orders (your trades), and cancelled or rejected ones. Click a group to fold it. Orders from earlier days are there too while they are open.
 - The red **Cancel** button at the end of an active order cancels it at once, on any stock, whether it came from a ladder or from thinkorswim. On **Schwab** that is a real order, also while every ladder is simulated. If orders move up or down just as you click, it cancels the one that was under the mouse before. The blotter never sends new orders.
 - Below that is today's profit or loss: each stock you traded, what you realized, what is still open, and the total at the bottom. Open positions follow the live price.
-- **Simulated** and **Schwab** pick the account. It starts with simulated orders, and changes by itself when a ladder goes live or back.
-- For the Schwab account, orders and fills come from Schwab every 3 seconds, also those placed in thinkorswim. Nothing is kept on your Mac.
+- **Simulated** and **Schwab** pick the account. It opens with your Schwab account, also while every ladder is simulated, and returns to it when a ladder goes live. Simulated orders and positions start again at every launch.
+- For the Schwab account, orders and fills come from Schwab every 3 seconds, also those placed in thinkorswim. Nothing is kept on your Mac. After a restart the whole day is there again, usually within a few seconds.
 - Schwab gives a profit for the day only for positions, not for each stock you traded. So Genesis works it out from Schwab's fills, before fees. Shares you held overnight count from yesterday's close, and the rest at average cost. **Per Schwab** shows Schwab's own number where it has one, to compare.
 - Stocks and funds only, no options.
 

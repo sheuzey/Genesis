@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * What is remembered of the blotter window. Not the account that it showed, which follows the ladders.
+ * What is remembered of the blotter window. Not the account that it showed: it always starts with the real one.
  *
  * @param divider the part of the height for the orders, from 0 to 1
  * @param orders  each column's part of the width, or empty for the usual ones
