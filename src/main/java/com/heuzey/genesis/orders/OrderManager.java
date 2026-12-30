@@ -1,6 +1,8 @@
 package com.heuzey.genesis.orders;
 
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.AccountFeed.Activity;
+import com.heuzey.genesis.feed.AccountFeed.Fill;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -117,6 +119,16 @@ public final class OrderManager implements AutoCloseable {
             }
 
             @Override
+            public void onFills(Map<String, Fill> fills) {
+                desk.tellFills(fills, OrderManager.this);
+            }
+
+            @Override
+            public void onActivity(Activity activity) {
+                desk.onActivity(activity, OrderManager.this);
+            }
+
+            @Override
             public void onUnknown(String reason) {
                 v.account.onUnknown(reason);
                 changes.incrementAndGet();
@@ -134,7 +146,8 @@ public final class OrderManager implements AutoCloseable {
         v.account.onSnapshot(s);
         pending.values().removeIf(p -> p.symbol().equals(s.symbol()) && listed(p, s));
         desk.tellRefusals(s.refused());
-        desk.tellFills(s, this);
+        desk.listed = s.listed();
+        desk.tellFills(s.fills(), this);
         if (v.closing && s.position().shares().signum() == 0) {
             v.closing = false;
             sayFlat(v.symbol);
@@ -176,6 +189,11 @@ public final class OrderManager implements AutoCloseable {
     }
 
     // What the screen shows
+
+    /** The account it trades, for what goes beyond its own symbol. */
+    public AccountFeed feed() {
+        return account;
+    }
 
     public boolean canTrade() {
         return disabled == null;

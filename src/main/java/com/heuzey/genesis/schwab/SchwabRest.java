@@ -73,11 +73,13 @@ public final class SchwabRest {
         return get("/trader/v1/accounts/" + hash + "?fields=positions", "the account");
     }
 
-    /** Orders entered in the last 60 days, which covers working good-till-cancelled orders. */
-    public JsonNode orders(String hash) throws IOException, InterruptedException {
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        return get("/trader/v1/accounts/" + hash + "/orders?fromEnteredTime=" + TIME.format(now.minus(60, ChronoUnit.DAYS))
-                + "&toEnteredTime=" + TIME.format(now.plus(1, ChronoUnit.DAYS)), "orders");
+    /**
+     * Orders entered since then. Schwab takes long to answer with many of them: 1.3 seconds for those of 60 days, and
+     * 0.3 for those of one day.
+     */
+    public JsonNode orders(String hash, Instant from) throws IOException, InterruptedException {
+        return get("/trader/v1/accounts/" + hash + "/orders?fromEnteredTime=" + TIME.format(from)
+                + "&toEnteredTime=" + TIME.format(Instant.now().plus(1, ChronoUnit.DAYS)), "orders");
     }
 
     private JsonNode get(String path) throws IOException, InterruptedException {

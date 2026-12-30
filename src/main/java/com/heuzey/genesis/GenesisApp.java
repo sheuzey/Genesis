@@ -197,7 +197,7 @@ public class GenesisApp extends Application {
         SchwabHours hours = new SchwabHours(rest, Clock.systemUTC());
         SessionClock clock = new SessionClock(Clock.systemUTC(), hours);
         SchwabDepthFeed.Connector connector = listener -> SchwabStream.connect(http, rest.userPreference(), auth.accessToken(), listener);
-        SchwabDepthFeed depth = new SchwabDepthFeed(connector, rest, account::refresh);
+        SchwabDepthFeed depth = new SchwabDepthFeed(connector, rest, account::onActivity);
         AlpacaNews articles = new AlpacaNews(archive, listener -> AlpacaStream.news(http, AlpacaStream.BASE, secrets, listener),
                 () -> alpaca == null || alpaca.connection() != null && alpaca.connection().status() == FeedEvent.Status.LIVE);
         MarketNews releases = new MarketNews(http, MarketNewsStream.ADDRESS, new MarketNewsRest(http, MarketNewsRest.BASE, secrets));

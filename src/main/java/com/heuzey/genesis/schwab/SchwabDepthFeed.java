@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /** Schwab depth from both books, plus level one, for any number of symbols. Owns the one stream connection Schwab allows, news included. */
 public final class SchwabDepthFeed implements DepthFeed {
@@ -151,17 +152,17 @@ public final class SchwabDepthFeed implements DepthFeed {
 
     private final Connector connector;
     private final SchwabRest rest;
-    private final Runnable onAccountActivity;
+    private final Consumer<JsonNode> onAccountActivity;
     private final KeptConnection<SchwabStream> connection;
     private final SchwabNews news;
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
 
-    /** @param onAccountActivity called when Schwab reports any change to an order */
-    public SchwabDepthFeed(Connector connector, SchwabRest rest, Runnable onAccountActivity) {
+    /** @param onAccountActivity gets each message about an order */
+    public SchwabDepthFeed(Connector connector, SchwabRest rest, Consumer<JsonNode> onAccountActivity) {
         this(connector, rest, onAccountActivity, Duration.ofSeconds(1));
     }
 
-    SchwabDepthFeed(Connector connector, SchwabRest rest, Runnable onAccountActivity, Duration firstRetry) {
+    SchwabDepthFeed(Connector connector, SchwabRest rest, Consumer<JsonNode> onAccountActivity, Duration firstRetry) {
         this.connector = connector;
         this.rest = rest;
         this.onAccountActivity = onAccountActivity;
@@ -207,7 +208,7 @@ public final class SchwabDepthFeed implements DepthFeed {
 
     private void deliver(String service, JsonNode content, Arrival at) {
         if (service.equals("ACCT_ACTIVITY")) {
-            onAccountActivity.run();
+            onAccountActivity.accept(content);
             return;
         }
         if (service.equals(SchwabNews.SERVICE)) {

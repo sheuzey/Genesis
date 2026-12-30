@@ -183,7 +183,7 @@ class LadderTest {
 
     private static void ifFilled(String expected, long held, String average, long shares, String fill, String at) {
         assertEquals(0, new BigDecimal(expected).compareTo(Profit.ifFilled(
-                new Position(BigDecimal.valueOf(held), new BigDecimal(average), null), shares, px(fill), px(at))));
+                new Position(BigDecimal.valueOf(held), new BigDecimal(average)), shares, px(fill), px(at))));
     }
 
     @Test
@@ -202,9 +202,9 @@ class LadderTest {
     @Test
     void profitWorksForLongsAndShorts() {
         assertEquals(0, new BigDecimal("46").compareTo(
-                Profit.open(new Position(new BigDecimal("200"), new BigDecimal("99.90"), null), px("100.13"))));
+                Profit.open(new Position(new BigDecimal("200"), new BigDecimal("99.90")), px("100.13"))));
         assertEquals(0, new BigDecimal("-23").compareTo(
-                Profit.open(new Position(new BigDecimal("-100"), new BigDecimal("99.90"), null), px("100.13"))));
+                Profit.open(new Position(new BigDecimal("-100"), new BigDecimal("99.90")), px("100.13"))));
     }
 
     @Test

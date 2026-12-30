@@ -26,6 +26,7 @@ import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.TextField;
 import org.junit.jupiter.api.AfterEach;
@@ -84,7 +85,7 @@ class LadderPaneTest {
         });
         SymbolContext context = new SymbolContext();
         Fx.run(() -> {
-            ladder = new LadderPane(context, depth, noTrades(), new Drawings(folder.resolve("drawings.json"), "test"), orders);
+            ladder = new LadderPane(context, depth, noTrades(), null, new Drawings(folder.resolve("drawings.json"), "test"), orders);
             new Scene(ladder, 740, 800);
             context.load("TEST");
         });
@@ -210,5 +211,32 @@ class LadderPaneTest {
         assertNotNull(button("Join Bid"));
         type(1, "9999");
         assertTrue(up.get(1).isDisabled());
+    }
+
+    private String daysProfit() throws Exception {
+        Fx.run(() -> ladder.frame(System.nanoTime()));
+        Label caption = all(ladder, Label.class).stream().filter(l -> l.getText().equals("DAY P/L")).findFirst().orElseThrow();
+        return ((Label) caption.getParent().getChildrenUnmodifiable().getLast()).getText();
+    }
+
+    private void waitForDaysProfit(String text) throws Exception {
+        for (int i = 0; i < 500 && !daysProfit().equals(text); i++) {
+            Thread.sleep(10);
+        }
+        assertEquals(text, daysProfit());
+    }
+
+    @Test
+    void theDaysProfitStaysWhenThePositionIsGone() throws Exception {
+        assertEquals("–", daysProfit());
+        Fx.run(() -> button("Auto Send: off").fire());
+        Fx.run(() -> button("Buy MKT").fire());
+        until("the shares", () -> orders.account().position().shares().signum() > 0);
+        feed.onTop(new Top("TEST", px("100.55"), px("100.65"), px("100.60"), 0, Arrival.now()));
+        // Bought at the ask, and counted at the last price.
+        waitForDaysProfit("+55.00");
+        Fx.run(() -> button("Sell MKT").fire());
+        until("the sale", () -> orders.account().position().shares().signum() == 0);
+        waitForDaysProfit("+50.00");
     }
 }

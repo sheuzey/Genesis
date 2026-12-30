@@ -32,6 +32,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -1136,5 +1137,56 @@ class OrdersTest {
         quote("99.93", "99.95", "99.94");
         untilNotice(orders, "Bought 100 TEST at 99.95");
         assertEquals(1, chimes.get());
+    }
+
+    private static AccountFeed.Activity streamed(String id, long shares) {
+        return new AccountFeed.Activity("OrderFillCompleted", id, new AccountFeed.Fill("TEST", "BUY", BigDecimal.valueOf(shares), BigDecimal.valueOf(100), new BigDecimal("99.9500")));
+    }
+
+    @Test
+    void aFillFromTheStreamIsToldAtOnceAndOnlyOnce() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        Order order = rest(click(Side.BUY, "99.95", 100));
+        AccountFeed.Activity news = streamed(order.id(), 100);
+        try (OrderManager second = desk.manager()) {
+            // Both windows pass it on.
+            desk.onActivity(news, orders);
+            desk.onActivity(news, second);
+        }
+        assertEquals("Bought 100 TEST at 99.95", orders.notice().text());
+        assertEquals(1, chimes.get());
+        // The order list has it later.
+        quote("99.93", "99.95", "99.94");
+        until("the shares", () -> held() == 100);
+        assertEquals(1, chimes.get());
+        // An old one, once more.
+        desk.onActivity(streamed(order.id(), 100), orders);
+        desk.onActivity(new AccountFeed.Activity("OrderAccepted", order.id(), null), orders);
+        assertEquals(1, chimes.get());
+    }
+
+    @Test
+    void aFillFromTheStreamWaitsUntilItsOrderIsKnown() throws Exception {
+        AtomicInteger chimes = new AtomicInteger();
+        desk.onFill(chimes::incrementAndGet);
+        desk.onActivity(streamed("4711", 100), orders);
+        assertEquals(0, chimes.get());
+        desk.accept("key", "4711", click(Side.BUY, "99.95", 100).request(), null, orders);
+        assertEquals("Bought 100 TEST at 99.95", orders.notice().text());
+        assertEquals(1, chimes.get());
+    }
+
+    @Test
+    void beforeTheFirstOrderListNoFillIsNews() {
+        AtomicInteger chimes = new AtomicInteger();
+        try (OrderDesk fresh = new OrderDesk(broker, broker, new OrderRules(), new SessionClock(time, d -> day), OrderLog.NONE, FAST, null)) {
+            fresh.onFill(chimes::incrementAndGet);
+            OrderManager window = fresh.manager();
+            fresh.onActivity(streamed("1", 100), window);
+            fresh.tellFills(Map.of("1", streamed("1", 100).fill()), window);
+            assertEquals(0, chimes.get());
+            window.close();
+        }
     }
 }

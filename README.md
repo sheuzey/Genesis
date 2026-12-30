@@ -14,7 +14,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | 2. Time & Sales | Done |
 | 3. View-only ladder | Built; not yet compared with thinkorswim |
 | 4. Simulated trading | Done |
-| 5. Live orders through Schwab | Built; [first real orders](docs/first-live-orders.md) still to be tried by hand |
+| 5. Live orders through Schwab | In use with small real orders; not everything on the [list of first orders](docs/first-live-orders.md) is tried yet |
 | 6. Login screen | Done; not yet tried with a real Schwab login |
 | Charts | In use with live Schwab data; the older prices from Alpaca are not yet tried |
 | Databento for live prices | Built, as an option; not yet tried with a real account |
@@ -33,6 +33,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - Your average price highlighted in yellow, and your profit or loss at every price
 - The price levels you mark on the charts, highlighted in the color they have there
 - A preview of each order before you send it, with the profit or loss if it fills
+- Your position with its open profit, and what the stock made today, also when you are flat again. That is worked out like in the blotter, before fees.
 - [Halts](#halts), with the reason and the prices at which the stock can reopen
 
 #### Halts

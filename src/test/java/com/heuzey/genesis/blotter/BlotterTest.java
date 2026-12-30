@@ -35,6 +35,7 @@ class BlotterTest {
 
     private final Map<String, DepthListener> quotes = new ConcurrentHashMap<>();
     private volatile List<Bar> days = List.of();
+    private AccountFeed.DayListener feed;
     private Blotter blotter;
 
     /** An interface of which only some calls matter here. */
@@ -44,7 +45,12 @@ class BlotterTest {
 
     @BeforeEach
     void start() {
-        blotter = new Blotter(new Book("Test", false, some(AccountFeed.class, (name, args) -> null), null), some(DepthFeed.class, (name, args) -> {
+        blotter = new Blotter(new Book("Test", false, some(AccountFeed.class, (name, args) -> {
+            if (name.equals("followDay")) {
+                feed = (AccountFeed.DayListener) args[0];
+            }
+            return null;
+        }), null), some(DepthFeed.class, (name, args) -> {
             if (name.equals("subscribe")) {
                 quotes.put((String) args[0], (DepthListener) args[1]);
             } else if (name.equals("unsubscribe")) {
@@ -70,7 +76,7 @@ class BlotterTest {
     }
 
     private void read(Map<String, Holding> positions, Entry... orders) {
-        blotter.onDay(AccountDay.of(DAY, List.of(orders), positions, System.nanoTime()));
+        feed.onDay(AccountDay.of(DAY, List.of(orders), positions, System.nanoTime()));
     }
 
     private static Bar day(LocalDate date, long close) {
@@ -119,11 +125,11 @@ class BlotterTest {
         assertEquals("Loading", blotter.unknown());
         long now = System.nanoTime();
         AccountDay newer = AccountDay.of(DAY, List.of(), Map.of(), now);
-        blotter.onDay(newer);
-        blotter.onDay(AccountDay.of(DAY, List.of(fill("AAA", "BUY", "1", "1")), Map.of(), now - 1));
+        feed.onDay(newer);
+        feed.onDay(AccountDay.of(DAY, List.of(fill("AAA", "BUY", "1", "1")), Map.of(), now - 1));
         assertSame(newer, blotter.day());
         assertNull(blotter.unknown());
-        blotter.onUnknown("no answer");
+        feed.onUnknown("no answer");
         assertSame(newer, blotter.day());
         assertEquals("no answer", blotter.unknown());
     }

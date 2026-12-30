@@ -18,6 +18,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -76,7 +77,7 @@ public final class SchwabGateway implements OrderGateway {
 
     @Override
     public Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) throws Exception {
-        return SchwabMessages.find(rest.orders(account.hash()), request, sentAt, known);
+        return SchwabMessages.find(rest.orders(account.hash(), sentAt.minus(1, ChronoUnit.HOURS)), request, sentAt, known);
     }
 
     /** Asks Schwab to check an order without placing it. */
