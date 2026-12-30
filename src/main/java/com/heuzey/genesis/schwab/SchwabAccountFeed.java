@@ -2,6 +2,7 @@ package com.heuzey.genesis.schwab;
 
 import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.BookedTrades;
 import com.heuzey.genesis.feed.FeedInfo;
 import tools.jackson.databind.JsonNode;
 
@@ -9,6 +10,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,12 +32,17 @@ public final class SchwabAccountFeed implements AccountFeed {
     private final AtomicBoolean queued = new AtomicBoolean();
     /** Good-till-cancelled orders can be this old. */
     private static final Duration OLDEST = Duration.ofDays(60);
+    /** Trades are asked for in parts of this length, with a pause between them, so that orders keep most of Schwab's limit. */
+    private static final Duration PART = Duration.ofDays(30);
+    private static final Duration PAUSE = Duration.ofMillis(500);
 
     /** On this day, only orders entered since then can still matter. */
     private record Recent(String hash, LocalDate day, Instant from) {
     }
 
     private volatile Recent recent;
+    /** So many trades in one answer mean that there can be more. */
+    private final int mostTrades;
     /** Every listener, with the symbol it follows. */
     private final Map<Listener, String> following = new ConcurrentHashMap<>();
     private final Set<DayListener> days = ConcurrentHashMap.newKeySet();
@@ -44,11 +51,16 @@ public final class SchwabAccountFeed implements AccountFeed {
     private boolean needsLogin;
 
     public SchwabAccountFeed(SchwabRest rest, SchwabAccount account) {
-        this(rest, account, Duration.ofSeconds(3));
+        this(rest, account, Duration.ofSeconds(3), 3_000);
     }
 
     SchwabAccountFeed(SchwabRest rest, SchwabAccount account, Duration every) {
+        this(rest, account, every, 3_000);
+    }
+
+    SchwabAccountFeed(SchwabRest rest, SchwabAccount account, Duration every, int mostTrades) {
         this.rest = rest;
+        this.mostTrades = mostTrades;
         this.account = account;
         reader.scheduleWithFixedDelay(() -> {
             if (!needsLogin) {
@@ -149,6 +161,37 @@ public final class SchwabAccountFeed implements AccountFeed {
     public Snapshot read(String symbol) throws IOException, InterruptedException {
         return fetch(fills -> {
         }).snapshot(symbol);
+    }
+
+    /** On the caller's thread, so reading the position goes on meanwhile. */
+    @Override
+    public BookedTrades booked(LocalDate first, LocalDate last) throws IOException, InterruptedException {
+        String hash = account.hash();
+        Instant end = last.plusDays(1).atStartOfDay(FeedInfo.MARKET).toInstant();
+        Map<String, JsonNode> found = new LinkedHashMap<>();
+        Instant to;
+        for (Instant from = first.atStartOfDay(FeedInfo.MARKET).toInstant(); from.isBefore(end); from = to) {
+            to = from.plus(PART).isBefore(end) ? from.plus(PART) : end;
+            collect(hash, from, to, found);
+        }
+        return SchwabMessages.booked(found.values(), first, last);
+    }
+
+    /** By their numbers, because one from the moment between two parts can be in both. */
+    private void collect(String hash, Instant from, Instant to, Map<String, JsonNode> found) throws IOException, InterruptedException {
+        if (!found.isEmpty()) {
+            Thread.sleep(PAUSE);
+        }
+        JsonNode some = rest.trades(hash, from, to);
+        some.forEach(t -> found.putIfAbsent(t.path("activityId").asString(""), t));
+        if (some.size() >= mostTrades) {
+            Duration half = Duration.between(from, to).dividedBy(2);
+            if (half.toMinutes() < 1) {
+                throw new IOException("Schwab has too many trades in one minute to list them all");
+            }
+            collect(hash, from, from.plus(half), found);
+            collect(hash, from.plus(half), to, found);
+        }
     }
 
     /** @param early gets the fills as soon as they are known */

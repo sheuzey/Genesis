@@ -82,6 +82,14 @@ public final class SchwabRest {
                 + "&toEnteredTime=" + TIME.format(Instant.now().plus(1, ChronoUnit.DAYS)), "orders");
     }
 
+    /**
+     * What was bought and sold between two moments, with the fees. Schwab answers with at most 3,000, and allows
+     * no more than a year. It took 0.8 seconds for 40 days.
+     */
+    JsonNode trades(String hash, Instant from, Instant to) throws IOException, InterruptedException {
+        return get("/trader/v1/accounts/" + hash + "/transactions?startDate=" + TIME.format(from) + "&endDate=" + TIME.format(to) + "&types=TRADE", "the trades");
+    }
+
     private JsonNode get(String path) throws IOException, InterruptedException {
         return get(path, path);
     }

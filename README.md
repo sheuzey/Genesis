@@ -69,6 +69,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - For the Schwab account, orders and fills come from Schwab every 3 seconds, also those placed in thinkorswim. Nothing is kept on your Mac. After a restart the whole day is there again, usually within a few seconds.
 - Schwab gives a profit for the day only for positions, not for each stock you traded. So Genesis works it out from Schwab's fills, before fees. Shares you held overnight count from yesterday's close, and the rest at average cost. **Per Schwab** shows Schwab's own number where it has one, to compare.
 - Stocks and funds only, no options.
+- **Export…** saves your real trades to a CSV file that my trading journal Chronicles imports: today's, or those of as many trading days as you pick, up to 250. The file has every fill with its time in New York, whether it opened or closed a position, and the fees that Schwab charged. A year can take half a minute to read. Chronicles leaves out the fills it already has, so the days of two files may overlap. For each day use either Genesis or an account statement from thinkorswim, because it is not yet checked that both write every fill the same way. The button is only there while **Schwab** is picked: simulated trades cannot be exported.
 
 **Charts**
 - As many as you like to the left of the ladder, always on the window's symbol. **Add chart** adds one, × closes it.

@@ -43,6 +43,13 @@ public final class FakeSchwab implements AutoCloseable {
     public volatile String fillMarketsAt = "100.00";
     /** Leaves new orders out of the list, as a slow server would. */
     public volatile boolean slowToList;
+    /** How many trades one answer has at most. */
+    public volatile int mostTrades = 3_000;
+    /** Answers with an error when asked for the trades. */
+    public volatile boolean failTrades;
+    /** The dates that the trades were asked for. */
+    public final List<String> tradeReads = new CopyOnWriteArrayList<>();
+    private final List<JsonNode> trades = new CopyOnWriteArrayList<>();
     private final Map<Long, ObjectNode> orders = new LinkedHashMap<>();
     private final HttpServer server;
     private final ExecutorService threads = Executors.newCachedThreadPool(Thread.ofPlatform().daemon().factory());
@@ -103,6 +110,40 @@ public final class FakeSchwab implements AutoCloseable {
                 + shares + ",\"price\":" + price + "}]}]"));
     }
 
+    /** Something that Schwab booked, in its own form. */
+    public void book(String trade) {
+        trades.add(Json.MAPPER.readTree(trade));
+    }
+
+    /**
+     * A fill as Schwab books it, with an entry for each kind of fee.
+     *
+     * @param time   such as 2026-01-05T14:30:00+0000
+     * @param shares negative when sold
+     * @param effect OPENING or CLOSING
+     * @param fees   as text, negative when charged: commission and SEC fee
+     */
+    public void book(long number, String time, String symbol, int shares, String price, String effect, String... fees) {
+        String cash = "{\"instrument\":{\"assetType\":\"CURRENCY\",\"symbol\":\"CURRENCY_USD\"},\"amount\":0.0,\"cost\":%s,\"feeType\":\"%s\"},";
+        book("{\"activityId\":" + number + ",\"time\":\"" + time + "\",\"accountNumber\":\"" + NUMBER + "\",\"type\":\"TRADE\",\"status\":\"VALID\","
+                + "\"tradeDate\":\"" + time.replaceAll("T.*", "T05:00:00+0000") + "\",\"orderId\":" + number + ",\"transferItems\":["
+                + cash.formatted(fees[0], "COMMISSION") + cash.formatted(fees[1], "SEC_FEE") + cash.formatted("0.0", "TAF_FEE")
+                + "{\"instrument\":{\"assetType\":\"EQUITY\",\"symbol\":\"" + symbol + "\",\"type\":\"COMMON_STOCK\"},\"amount\":" + shares + ".0,\"cost\":0,"
+                + "\"price\":" + price + ",\"positionEffect\":\"" + effect + "\"}]}");
+    }
+
+    private String booked(String query) {
+        tradeReads.add(query);
+        Instant from = Instant.parse(query.replaceAll(".*startDate=([^&]+).*", "$1"));
+        Instant to = Instant.parse(query.replaceAll(".*endDate=([^&]+).*", "$1"));
+        ArrayNode all = Json.MAPPER.createArrayNode();
+        trades.reversed().stream().filter(t -> {
+            Instant at = Instant.from(TIME.parse(t.path("time").asString()));
+            return !at.isBefore(from) && !at.isAfter(to);
+        }).limit(mostTrades).forEach(all::add);
+        return all.toString();
+    }
+
     private long enter(ObjectNode o, String status) {
         long id = ++lastId;
         o.put("orderId", id).put("status", status).put("enteredTime", TIME.format(Instant.now()));
@@ -122,7 +163,8 @@ public final class FakeSchwab implements AutoCloseable {
         } else if (!path.startsWith(prefix)) {
             answer(x, 404, "{\"message\":\"Unknown path\"}");
         } else if (x.getRequestMethod().equals("GET")) {
-            answer(x, 200, path.endsWith("/orders") ? list(x.getRequestURI().getQuery()) : account());
+            String query = x.getRequestURI().getQuery();
+            answer(x, failTrades && path.endsWith("/transactions") ? 500 : 200, path.endsWith("/orders") ? list(query) : path.endsWith("/transactions") ? booked(query) : account());
         } else {
             write(x, path.substring(prefix.length()), body);
         }

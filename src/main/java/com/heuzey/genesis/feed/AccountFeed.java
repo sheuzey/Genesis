@@ -1,6 +1,8 @@
 package com.heuzey.genesis.feed;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -93,6 +95,14 @@ public interface AccountFeed extends AutoCloseable {
 
     /** Reads now, and blocks until done. Orders are read before the position. */
     Snapshot read(String symbol) throws Exception;
+
+    /**
+     * What the broker booked on these days and between them. Asks for it now, and blocks until done, which can take many
+     * seconds for many days.
+     */
+    default BookedTrades booked(LocalDate first, LocalDate last) throws IOException, InterruptedException {
+        throw new IOException("This account has no list of its trades");
+    }
 
     /** Reads for every listener again soon. Does not block for long. */
     void refresh();

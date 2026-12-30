@@ -11,6 +11,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.ToggleButton;
@@ -49,6 +50,10 @@ final class BlotterWindow {
     private final Label message = new Label();
     private final Tooltip whole = new Tooltip();
     private final Label missing = new Label();
+    /** Only there while the real account shows. Simulated trades must not get among the real ones in Chronicles. */
+    private final Button export = new Button("Export…");
+    /** Null until it is opened. */
+    private ExportWindow exporter;
     private final TableCanvas orders;
     private final TableCanvas results;
     private final boolean byBroker;
@@ -96,7 +101,16 @@ final class BlotterWindow {
         missing.setStyle(Look.textFill(Look.AMBER));
         date.getStyleClass().add(Styles.TEXT_MUTED);
         date.setMinWidth(Region.USE_PREF_SIZE);
-        tables = new SplitPane(part(new HBox(12, title("Orders and trades"), chooser(), account, message, gap(), date), orders),
+        Look.small(export);
+        export.setTooltip(new Tooltip("Save the trades of one or more days to a file for Chronicles"));
+        export.managedProperty().bind(export.visibleProperty());
+        export.setOnAction(e -> {
+            if (exporter == null) {
+                exporter = new ExportWindow(book.account());
+            }
+            exporter.open(stage);
+        });
+        tables = new SplitPane(part(new HBox(12, title("Orders and trades"), chooser(), account, message, gap(), date, export), orders),
                 part(new HBox(12, title("P/L today"), muted("Before fees"), missing), results));
         tables.setOrientation(Orientation.VERTICAL);
         // The theme gives its background to the root, but not to a split pane.
@@ -110,6 +124,9 @@ final class BlotterWindow {
         stage.setOnCloseRequest(e -> state());
         stage.setOnHidden(e -> {
             choose(null);
+            if (exporter != null) {
+                exporter.close();
+            }
             windows.blotterClosed();
         });
     }
@@ -168,6 +185,7 @@ final class BlotterWindow {
                 blotter.close();
             }
             blotter = next == null ? null : new Blotter(next, services.depth(), services.history());
+            export.setVisible(next != null && next.real());
             book = next;
             listed = null;
             news = null;
