@@ -1,5 +1,6 @@
 package com.heuzey.genesis.alpaca;
 
+import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Halt;
@@ -235,8 +236,8 @@ class AlpacaTradeFeedTest {
         MarketState m = new MarketState();
         feed.subscribe("TEST", inbox);
         feed.subscribe("TEST", m);
-        until("the halts", () -> haltRequests.size() == 2);
-        assertEquals(List.of("action:subscribe,statuses:[*],imbalances:[*]", "action:subscribe,lulds:[TEST]"), haltRequests);
+        until("the halts", () -> haltRequests.size() == 1);
+        assertEquals(List.of("action:subscribe,statuses:[*],imbalances:[*],lulds:[*]"), haltRequests);
         connection.send("[{\"T\":\"l\",\"S\":\"TEST\",\"u\":3.24,\"d\":2.65,\"i\":\"B\",\"t\":\"2026-12-23T15:00:00Z\",\"z\":\"C\"}]");
         connection.send("[" + status("TEST", "P", "LUDP", "2026-12-23T15:01:00.5Z") + ",{\"T\":\"i\",\"S\":\"TEST\",\"p\":3.24,\"z\":\"C\",\"t\":\"2026-12-23T15:01:00.6Z\"}]");
         until("the range", () -> m.halt() != null && m.halt().price(Halt.Mark.REOPEN_HIGH) > 0);
@@ -254,14 +255,14 @@ class AlpacaTradeFeedTest {
     @Test
     void knowsAHaltFromBeforeTheStockWasLoaded() throws Exception {
         feed.subscribe("TEST", inbox);
-        until("the halts", () -> haltRequests.size() == 2);
+        until("the halts", () -> haltRequests.size() == 1);
         connection.send("[" + status("NEWS", "2", "D", "2026-12-23T15:01:00Z") + "," + trade("TEST", 1, "10.00") + "]");
         until("the trade", () -> model.trades() == 1);
         MarketState m = new MarketState();
         feed.subscribe("NEWS", m);
         assertEquals("News released", m.halt().reason());
         // The message about its end was missed, but it trades.
-        until("the second symbol", () -> haltRequests.size() == 3);
+        until("the second symbol", () -> requests.size() == 2);
         connection.send("[" + trade("NEWS", 2, "20.00").replace("\" \"", "\"Z\"") + "," + trade("TEST", 3, "10.00") + "]");
         until("a trade that was reported late", () -> model.trades() == 2);
         assertTrue(m.halt().isOn());
@@ -304,5 +305,25 @@ class AlpacaTradeFeedTest {
         feed.unsubscribe(inbox);
         until("the end", () -> haltRequests.size() == 3);
         assertEquals("action:unsubscribe,statuses:[TEST],imbalances:[TEST],lulds:[TEST]", haltRequests.getLast());
+    }
+
+    @Test
+    void thePriceLimitsOfAStockAreKnownWhenItIsLoaded() throws Exception {
+        feed.subscribe("TEST", inbox);
+        until("the halts", () -> haltRequests.size() == 1);
+        connection.send("[{\"T\":\"l\",\"S\":\"LATER\",\"u\":3.24,\"d\":2.65,\"i\":\"B\",\"t\":\"2026-12-23T15:00:00Z\",\"z\":\"C\"}," + trade("TEST", 1, "10.00") + "]");
+        until("the trade", () -> model.trades() == 1);
+        List<FeedEvent> heard = new CopyOnWriteArrayList<>();
+        feed.subscribe("LATER", heard::add);
+        until("live", () -> heard.size() >= 2);
+        assertEquals(List.of(new FeedEvent.Limits("LATER", 32_400, 26_500, Instant.parse("2026-12-23T15:00:00Z"))),
+                heard.stream().filter(e -> e instanceof FeedEvent.Limits).toList());
+        // They can change while there is no connection.
+        int before = connections.get();
+        feed.connect(true);
+        until("a new connection", () -> connections.get() == before + 1 && feed.connection().status() == Status.LIVE);
+        List<FeedEvent> after = new CopyOnWriteArrayList<>();
+        feed.subscribe("LATER", after::add);
+        assertTrue(after.stream().noneMatch(e -> e instanceof FeedEvent.Limits), after.toString());
     }
 }

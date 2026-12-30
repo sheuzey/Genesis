@@ -27,6 +27,7 @@ final class AlpacaMessages {
             case "c" -> new FeedEvent.Correction(symbol, exchange, m.path("oi").asLong(), m.path("ci").asLong(),
                     number(m, "cp"), number(m, "cs"));
             case "x" -> new FeedEvent.Cancel(symbol, exchange, m.path("i").asLong());
+            case "l" -> new FeedEvent.Limits(symbol, Px.of(number(m, "u")), Px.of(number(m, "d")), time(m));
             default -> null;
         };
     }

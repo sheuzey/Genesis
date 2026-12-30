@@ -22,11 +22,13 @@ const AFTER = 6, ROOM = 2;
 const AUCTION = 600;
 
 let chart = null;
-/** As sent: kind, name, color, and column, the place of the study's first number in a row. */
+/** As sent: kind, name, color, column (the place of the study's first number in a row), and width if its line is not as thick as the others. */
 let studies = [];
 /** Each thing that is drawn: its pane, what it shows for a row, and its two series. */
 let parts = [];
 let candles = null;
+/** The newest numbers of the studies on the price scales: the line that carries each, what it shows for a row, and its color. */
+let labels = [];
 let rows = [];
 let places = new Map();
 let digits = 2;
@@ -74,6 +76,7 @@ const CATCH = 9;
 
 const get = id => document.getElementById(id);
 const has = kind => studies.some(s => s.kind === kind);
+const halts = () => studies.find(s => s.kind === 'HALT_BANDS');
 /** The studies with a pane of their own below the candles, from top to bottom. */
 const below = () => ['volume', 'macd'].filter(name => has(name.toUpperCase()));
 
@@ -158,7 +161,7 @@ function setup(chosen, newHeights) {
     });
 
     const quiet = {lastValueVisible: false, priceLineVisible: false};
-    const line = color => ({...quiet, color, lineWidth: 2, crosshairMarkerVisible: false});
+    const line = (color, width = 2) => ({...quiet, color, lineWidth: width, crosshairMarkerVisible: false});
     const point = column => row => row[column] === null ? {time: row[TIME]} : {time: row[TIME], value: row[column]};
     // The library goes through a whole series for every change, which would hold up the ladder. So the older rows have a
     // series of their own that stays as it is, and only the short one with the newest rows changes.
@@ -167,16 +170,25 @@ function setup(chosen, newHeights) {
         old: chart.addSeries(kind, {...look, ...quiet}, pane), live: chart.addSeries(kind, look, pane),
     });
 
+    labels = [];
+    const label = (series, value, color) => labels.push({value, color, shown: null,
+        line: series.createPriceLine({price: 0, title: '', lineVisible: false, axisLabelVisible: false})});
     // From back to front.
     parts = [];
-    const main = part(0, L.CandlestickSeries, {upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false},
+    const main = part(0, L.CandlestickSeries, {upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false, autoscaleInfoProvider: candleScale},
         r => ({time: r[TIME], open: r[OPEN], high: r[HIGH], low: r[LOW], close: r[CLOSE]}));
     candles = main.live;
     candles.priceScale().applyOptions({scaleMargins: {top: 0.1, bottom: 0.06}});
     parts.push(main);
     for (const s of studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP')) {
         // They never change the price scale. One far away, such as the VWAP on a strong day, would flatten the candles.
-        parts.push(part(0, L.LineSeries, {...line(s.color), autoscaleInfoProvider: () => null}, point(s.column)));
+        parts.push({...part(0, L.LineSeries, {...line(s.color, s.width), autoscaleInfoProvider: () => null}, point(s.column)), kind: s.kind});
+        label(candles, r => r[s.column], () => s.color);
+    }
+    const halt = halts();
+    if (halt) {
+        label(candles, r => r[halt.column], () => halt.color);
+        label(candles, r => r[halt.column + 1], () => halt.color);
     }
     if (has('VOLUME')) {
         // Each bar has the color of its candle.
@@ -184,6 +196,7 @@ function setup(chosen, newHeights) {
             r => ({time: r[TIME], value: r[VOLUME], color: r[CLOSE] >= r[OPEN] ? UP : DOWN}));
         volume.whole = true;
         parts.push(volume);
+        label(volume.live, r => r[VOLUME], r => r[CLOSE] >= r[OPEN] ? UP : DOWN);
     }
     const lowest = below().length;
     for (const s of studies.filter(s => s.kind === 'MACD')) {
@@ -197,7 +210,11 @@ function setup(chosen, newHeights) {
             const grows = before === null || Math.abs(value) >= Math.abs(before);
             return {time: r[TIME], value, color: (value >= 0 ? 'rgba(63, 185, 80, ' : 'rgba(248, 81, 73, ') + (grows ? 0.75 : 0.35) + ')'};
         }));
+        const bars = parts[parts.length - 1].live;
         parts.push(part(lowest, L.LineSeries, line(SLOW), point(s.column + 1)), part(lowest, L.LineSeries, line(FAST), point(s.column)));
+        label(bars, r => histogram(r, s), r => histogram(r, s) >= 0 ? UP : DOWN);
+        label(bars, r => r[s.column + 1], () => SLOW);
+        label(bars, r => r[s.column], () => FAST);
     }
     const lower = below().map(name => heights[name]);
     // The candles always keep some room.
@@ -220,7 +237,27 @@ function setup(chosen, newHeights) {
     mark(marks);
     tags = [];
     candles.attachPrimitive(sketch);
-    chart.panes().forEach(pane => pane.attachPrimitive({paneViews: () => [shade]}));
+    chart.panes().forEach((pane, i) => pane.attachPrimitive({paneViews: () => i === 0 ? [shade, bands] : [shade]}));
+}
+
+/** Changes the line of one kind of study, in pixels. */
+function thickness(kind, width) {
+    parts.filter(p => p.kind === kind).forEach(p => [p.old, p.live].forEach(s => s.applyOptions({lineWidth: width})));
+}
+
+/**
+ * Puts the newest number of each study on its price scale, in the study's color. It stays while the user looks at older
+ * candles, but not if these rows do not reach the newest one.
+ */
+function current() {
+    const newest = cut ? undefined : rows[rows.length - 1];
+    for (const l of labels) {
+        const price = newest ? l.value(newest) : null, color = price === null ? null : l.color(newest), shown = price + ' ' + color;
+        if (shown !== l.shown) {
+            l.shown = shown;
+            l.line.applyOptions(price === null ? {axisLabelVisible: false} : {price, color, axisLabelVisible: true});
+        }
+    }
 }
 
 const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd.column] - row[macd.column + 1];
@@ -263,6 +300,7 @@ function show(all, newNote, isIntraday, decimals, jump, hasNewer) {
         p.old.setData(values.slice(0, split + (p.joined && split > 0 ? 1 : 0)));
         p.live.setData(values.slice(split));
     }
+    current();
     // The last of these rows does not have the latest price.
     candles.applyOptions({lastValueVisible: !cut, priceLineVisible: !cut});
     const last = rows.length - 1;
@@ -339,8 +377,34 @@ function update(changed) {
     if (rows.length !== before) {
         findOutside();
     }
+    current();
     pointAt(near);
     legend();
+}
+
+/**
+ * Makes room for the halt bands as long as the candles keep half of the height. For most stocks they are far away, but close
+ * to the candles of one that moves fast.
+ */
+function candleScale(original) {
+    const s = halts(), range = chart.timeScale().getVisibleLogicalRange(), usual = original();
+    if (!s || !range) {
+        return usual;
+    }
+    let low = Infinity, high = -Infinity, down = Infinity, up = -Infinity;
+    for (let i = Math.max(0, Math.ceil(range.from)); i <= Math.min(rows.length - 1, range.to); i++) {
+        const r = rows[i];
+        low = Math.min(low, r[LOW]);
+        high = Math.max(high, r[HIGH]);
+        up = Math.max(up, r[s.column] ?? -Infinity);
+        down = Math.min(down, r[s.column + 1] ?? Infinity);
+    }
+    if (up === -Infinity) {
+        return usual;
+    }
+    const fit = [[Math.min(low, down), Math.max(high, up)], [low, Math.max(high, up)], [Math.min(low, down), high]]
+        .find(([from, to]) => to - from <= 2 * (high - low));
+    return fit ? {...usual, priceRange: {minValue: fit[0], maxValue: fit[1]}} : usual;
 }
 
 /**
@@ -407,6 +471,34 @@ const shade = {
             if (left < right) {
                 context.fillRect(left, 0, right - left, bitmapSize.height);
             }
+        }
+    })}),
+};
+
+/**
+ * The halt bands: one line above the candles and one below. They end each day, and the lines of the library have no gaps.
+ */
+const bands = {
+    zOrder: () => 'bottom',
+    renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context}) => {
+        const s = halts(), range = chart.timeScale().getVisibleLogicalRange();
+        if (!s || !range || rows.length === 0) {
+            return;
+        }
+        const day = i => Math.floor(rows[i][TIME] / 86400);
+        const last = Math.min(rows.length - 1, Math.ceil(range.to) + 1);
+        context.strokeStyle = s.color;
+        context.lineWidth = 2;
+        context.lineJoin = 'round';
+        for (const column of [s.column, s.column + 1]) {
+            context.beginPath();
+            for (let i = Math.max(0, Math.floor(range.from) - 1); i <= last; i++) {
+                if (rows[i][column] !== null) {
+                    const goesOn = i > 0 && rows[i - 1][column] !== null && day(i - 1) === day(i);
+                    context[goesOn ? 'lineTo' : 'moveTo'](across(i), candles.priceToCoordinate(rows[i][column]));
+                }
+            }
+            context.stroke();
         }
     })}),
 };
@@ -815,6 +907,12 @@ function legend() {
         + plain('C', text(r[CLOSE], digits)) + plain('Range', text(r[HIGH] - r[LOW], digits)) + '<br>')
         + studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP' && r[s.column] !== null)
             .map(s => entry(s.color, s.name, text(r[s.column], digits))).join('');
+    const halt = halts();
+    if (r && halt && r[halt.column] !== null) {
+        // Not from the exchanges, but worked out from the candles.
+        const about = r[halt.column + 2] > 0 ? '≈ ' : '';
+        get('prices').innerHTML += entry(halt.color, 'Halt up', about + text(r[halt.column], digits)) + plain('Halt down', about + text(r[halt.column + 1], digits));
+    }
     const macd = studies.find(s => s.kind === 'MACD');
     strips({
         volume: cell('Volume') + (r ? cell(r[VOLUME].toLocaleString('en-US'), r[CLOSE] >= r[OPEN] ? UP : DOWN) : ''),

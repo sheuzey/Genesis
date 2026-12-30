@@ -3,6 +3,7 @@ package com.heuzey.genesis.chart;
 import com.heuzey.genesis.feed.Bar;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -11,8 +12,8 @@ import java.util.List;
  */
 public final class Indicators {
 
-    private interface Calculator {
-        /** Puts this candle's numbers into the list, from this place on. */
+    interface Calculator {
+        /** Puts this candle's numbers into the list, from this place on. It leaves out what there is not. */
         void add(Bar bar, double[] values, int at);
 
         Calculator copy();
@@ -97,9 +98,6 @@ public final class Indicators {
     private static final Calculator NOTHING = new Calculator() {
         @Override
         public void add(Bar bar, double[] values, int at) {
-            if (at < values.length) {
-                values[at] = Double.NaN;
-            }
         }
 
         @Override
@@ -119,6 +117,8 @@ public final class Indicators {
             case MACD -> new Macd(new Ema(12), new Ema(26), new Ema(9));
             // An average that starts over each day means nothing for candles of a day or more.
             case VWAP -> setup.timeframe().isIntraday() ? new Vwap() : NOTHING;
+            // They change every few minutes.
+            case HALT_BANDS -> setup.timeframe().seconds() <= Timeframe.H1.seconds() ? new HaltBands(setup.timeframe()) : NOTHING;
         }).toList();
     }
 
@@ -133,10 +133,21 @@ public final class Indicators {
     }
 
     public List<ChartRow> add(List<Bar> bars) {
+        return add(bars, List.of());
+    }
+
+    /** @param limits the price limits that the exchanges sent for these candles, oldest first */
+    public List<ChartRow> add(List<Bar> bars, List<Limits> limits) {
+        calculators.forEach(c -> {
+            if (c instanceof HaltBands bands) {
+                bands.sent(limits);
+            }
+        });
         int size = studies.stream().mapToInt(Study::values).sum();
         List<ChartRow> rows = new ArrayList<>(bars.size());
         for (Bar b : bars) {
             double[] values = new double[size];
+            Arrays.fill(values, Double.NaN);
             int at = 0;
             for (int i = 0; i < calculators.size(); i++) {
                 calculators.get(i).add(b, values, at);

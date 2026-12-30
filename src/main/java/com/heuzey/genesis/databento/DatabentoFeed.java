@@ -117,7 +117,7 @@ public final class DatabentoFeed implements TradeFeed {
     /** One symbol with its connection. */
     private final class Followed implements KeptConnection.Link<DatabentoStream> {
         private final String symbol;
-        private final Followers followers = new Followers(null);
+        private final Followers followers = new Followers(null, null);
         private final KeptConnection<DatabentoStream> connection;
 
         Followed(String symbol) {

@@ -10,7 +10,7 @@ import java.util.List;
 public record Study(Kind kind, int length) {
 
     public enum Kind {
-        VOLUME("Volume", 0), VWAP("VWAP", 1), MACD("MACD", 2), EMA("EMA", 1);
+        VOLUME("Volume", 0), VWAP("VWAP", 1), MACD("MACD", 2), EMA("EMA", 1), HALT_BANDS("Halt bands", HaltBands.VALUES);
 
         private final String label;
         private final int values;
@@ -25,6 +25,9 @@ public record Study(Kind kind, int length) {
     public static final Study VOLUME = new Study(Kind.VOLUME, 0);
     public static final Study VWAP = new Study(Kind.VWAP, 0);
     public static final Study MACD = new Study(Kind.MACD, 0);
+    public static final Study HALT_BANDS = new Study(Kind.HALT_BANDS, 0);
+    /** All that have no length to choose. */
+    public static final List<Study> SINGLE = List.of(VOLUME, VWAP, MACD, HALT_BANDS);
     public static final List<Study> DEFAULT = List.of(VOLUME, VWAP, MACD, ema(9), ema(20));
 
     public static Study ema(int length) {
@@ -33,7 +36,7 @@ public record Study(Kind kind, int length) {
 
     /** Reads a {@link #label}. Null if there is no such study. */
     public static Study of(String label) {
-        for (Study s : List.of(VOLUME, VWAP, MACD)) {
+        for (Study s : SINGLE) {
             if (s.label().equals(label)) {
                 return s;
             }

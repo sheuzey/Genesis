@@ -50,6 +50,10 @@ public sealed interface FeedEvent {
     record HaltChange(String symbol, Halt halt) implements FeedEvent {
     }
 
+    /** The stock can only trade between these prices from now on, in {@link Px} units. Both are 0 when there are none any more. */
+    record Limits(String symbol, long up, long down, Instant time) implements FeedEvent {
+    }
+
     record State(Status status, String detail, Instant at) implements FeedEvent {
         /** As of now. */
         public State(Status status, String detail) {

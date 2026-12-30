@@ -57,6 +57,8 @@ public final class Candles implements DepthListener, TradeListener {
     private boolean trades;
     /** The newest minute that is known in its final form. */
     private long finished;
+    /** Today's price limits, as far as the exchanges sent them. Oldest first. */
+    private final List<Limits> limits = new ArrayList<>();
 
     private final Set<Timeframe> reading = EnumSet.noneOf(Timeframe.class);
     private final Set<Timeframe> wantOlder = EnumSet.noneOf(Timeframe.class);
@@ -106,6 +108,7 @@ public final class Candles implements DepthListener, TradeListener {
             day = date;
             past.clear();
             today.clear();
+            limits.clear();
             finished = 0;
             reading.clear();
             wantOlder.clear();
@@ -257,6 +260,17 @@ public final class Candles implements DepthListener, TradeListener {
         return t.join(parts);
     }
 
+    /** The price limits that the exchanges sent today while this was connected, oldest first. */
+    public synchronized List<Limits> limits() {
+        return List.copyOf(limits);
+    }
+
+    private void endLimits(long time) {
+        if (!limits.isEmpty() && limits.getLast().isOn()) {
+            limits.set(limits.size() - 1, limits.getLast().until(time));
+        }
+    }
+
     /** Why there is nothing to draw or it is not up to date, or null. */
     public synchronized String message(Timeframe t) {
         return switch (feed.status()) {
@@ -297,6 +311,18 @@ public final class Candles implements DepthListener, TradeListener {
     public synchronized void on(FeedEvent event) {
         if (event instanceof FeedEvent.State s) {
             trades = s.status() == FeedEvent.Status.LIVE;
+            if (!trades) {
+                // It does not tell what changes in the meantime.
+                endLimits(clock.instant().getEpochSecond());
+                version++;
+            }
+        } else if (event instanceof FeedEvent.Limits l && Timeframe.date(l.time().getEpochSecond()).equals(day)) {
+            long from = l.time().getEpochSecond();
+            endLimits(from);
+            if (l.up() > 0 && l.down() > 0) {
+                limits.add(new Limits(from, Long.MAX_VALUE, l.up(), l.down()));
+            }
+            version++;
         } else if (event instanceof FeedEvent.Trade t && t.setsLast()) {
             long minute = Timeframe.M1.start(t.time().getEpochSecond());
             if (minute > finished && Timeframe.date(minute).equals(day)) {
