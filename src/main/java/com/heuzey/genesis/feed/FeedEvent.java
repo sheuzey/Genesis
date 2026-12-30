@@ -31,13 +31,6 @@ public sealed interface FeedEvent {
         }
     }
 
-    /**
-     * The best bid and ask of one exchange. All of these together are the depth. Prices are in {@link Px} units, and 0 means
-     * that it has no quote on that side.
-     */
-    record VenueQuote(String symbol, String venue, long bid, long bidSize, long ask, long askSize, Arrival arrival) implements FeedEvent {
-    }
-
     /** Replaces an earlier trade. The corrected trade has a new id. */
     record Correction(String symbol, String exchange, long originalId, long newId,
                       BigDecimal price, BigDecimal size) implements FeedEvent {

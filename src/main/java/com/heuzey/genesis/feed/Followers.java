@@ -2,15 +2,12 @@ package com.heuzey.genesis.feed;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /** Everyone who follows one symbol of a trade feed, and what someone who joins later has to hear first. */
 public final class Followers {
 
     private final List<TradeListener> listeners = new ArrayList<>();
-    private final Map<String, FeedEvent> venues = new LinkedHashMap<>();
     private FeedEvent state;
     private FeedEvent quote;
     private FeedEvent halt;
@@ -32,7 +29,6 @@ public final class Followers {
                 listener.on(known);
             }
         }
-        venues.values().forEach(listener::on);
     }
 
     /** Returns true if nobody is left. */
@@ -48,11 +44,9 @@ public final class Followers {
                 if (s.status() != FeedEvent.Status.LIVE) {
                     quote = null;
                     limits = null;
-                    venues.clear();
                 }
             }
             case FeedEvent.Quote q -> quote = q;
-            case FeedEvent.VenueQuote v -> venues.put(v.venue(), v);
             case FeedEvent.HaltChange h -> halt = h;
             case FeedEvent.Limits l -> limits = l;
             case FeedEvent.Trade t -> {

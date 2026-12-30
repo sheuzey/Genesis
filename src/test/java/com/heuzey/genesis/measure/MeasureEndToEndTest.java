@@ -172,7 +172,7 @@ class MeasureEndToEndTest {
     }
 
     private Access access() {
-        return Access.of(HttpClient.newHttpClient(), secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(), market.uri("/v1/stream"), http.uri(), http.uri(), http.uri(), dir);
+        return Access.of(HttpClient.newHttpClient(), secrets, http.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(), market.uri("/v1/stream"), http.uri(), http.uri(), dir);
     }
 
     private String measure(Duration length, boolean useSchwab, boolean useAlpaca) throws Exception {
@@ -278,7 +278,7 @@ class MeasureEndToEndTest {
     void previewChecksOrdersWithoutPlacingAny() throws Exception {
         try (FakeSchwab fake = new FakeSchwab()) {
             MeasureCli cli = new MeasureCli(Access.of(HttpClient.newHttpClient(), secrets, fake.uri(), alpaca.uri("/v2/"), http.uri(), http.uri(),
-                    market.uri("/v1/stream"), http.uri(), http.uri(), http.uri(), dir));
+                    market.uri("/v1/stream"), http.uri(), http.uri(), dir));
             assertEquals(0, cli.dispatch(new String[]{"preview", "test", "99.90"}));
             assertEquals(10, fake.writes.size());
             assertTrue(fake.writes.stream().allMatch(w -> w.startsWith("POST /previewOrder ") && w.contains("\"quantity\":1,")));

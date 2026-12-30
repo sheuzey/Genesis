@@ -112,7 +112,6 @@ public final class AlpacaTradeFeed implements TradeFeed {
             case FeedEvent.Correction c -> c.symbol();
             case FeedEvent.Cancel c -> c.symbol();
             case FeedEvent.HaltChange h -> h.symbol();
-            case FeedEvent.VenueQuote v -> v.symbol();
             case FeedEvent.Limits l -> l.symbol();
             case FeedEvent.State s -> "";
         };

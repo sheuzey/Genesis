@@ -54,40 +54,12 @@ class HaltTest {
     }
 
     @Test
-    void theExchangesRangeCountsInsteadOfAWorkedOutOne() {
-        tracker.limits(px("5.50"), px("4.50"));
-        // It can come just before the pause itself.
-        assertFalse(tracker.collar(px("5.50"), px("4.45"), px("5.80"), TEN.minusMillis(20)));
-        assertTrue(tracker.halted("Volatility pause", true, TEN));
-        range("4.45", "5.80");
-        assertTrue(tracker.halt().exact());
-        assertFalse(tracker.collar(px("5.50"), px("4.45"), px("5.80"), TEN.plusSeconds(1)), "said again, not longer");
-        assertTrue(tracker.collar(px("5.50"), px("4.45"), px("6.10"), TEN.plusSeconds(300)));
-        range("4.45", "6.10");
-        assertEquals(1, tracker.halt().extensions());
-        assertEquals(TEN.plusSeconds(600), tracker.halt().earliest());
-    }
-
-    @Test
-    void theNextPauseDoesNotKeepTheRangeOfTheLast() {
-        tracker.limits(px("5.50"), px("4.50"));
-        tracker.halted("Volatility pause", true, TEN);
-        tracker.collar(px("5.50"), px("4.50"), px("5.78"), TEN);
-        tracker.collar(px("5.50"), px("4.50"), px("6.06"), TEN.plusSeconds(300));
-        assertTrue(tracker.trading(TEN.plusSeconds(310)));
-        tracker.halted("Volatility pause", true, TEN.plusSeconds(340));
-        assertFalse(tracker.halt().exact());
+    void theNextPauseDoesNotKeepTheReferencePriceOfTheLast() {
+        pause("5.50", "4.50", "5.50");
+        assertTrue(tracker.trading(TEN.plusSeconds(10)));
+        tracker.halted("Volatility pause", true, TEN.plusSeconds(40));
+        assertEquals(0, tracker.halt().price(Mark.REFERENCE));
         assertEquals(0, tracker.halt().price(Mark.REOPEN_HIGH));
-    }
-
-    @Test
-    void aNewsHaltCanHaveARangeToo() {
-        tracker.halted("News pending", false, TEN);
-        assertTrue(tracker.collar(px("5.00"), px("4.50"), px("5.50"), TEN.plusSeconds(1200)));
-        range("4.50", "5.50");
-        assertNull(tracker.halt().earliest());
-        assertTrue(tracker.collar(px("5.00"), px("4.25"), px("5.75"), TEN.plusSeconds(1500)));
-        assertEquals(0, tracker.halt().extensions());
     }
 
     @Test

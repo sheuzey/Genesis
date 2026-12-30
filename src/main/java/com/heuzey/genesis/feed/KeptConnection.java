@@ -1,7 +1,7 @@
 package com.heuzey.genesis.feed;
 
 import com.heuzey.genesis.net.ServiceException;
-import com.heuzey.genesis.net.LiveStream;
+import com.heuzey.genesis.net.SocketStream;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -21,7 +21,7 @@ import java.util.function.Consumer;
  *
  * @param <S> the open stream
  */
-public final class KeptConnection<S extends LiveStream> implements AutoCloseable {
+public final class KeptConnection<S extends SocketStream> implements AutoCloseable {
 
     /** How to work one kind of stream. Every method runs on the control thread, so it may block. */
     public interface Link<S> {

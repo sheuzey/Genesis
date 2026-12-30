@@ -51,9 +51,6 @@ public final class TapeModel {
             case FeedEvent.HaltChange h -> {
                 // The ladder shows it.
             }
-            case FeedEvent.VenueQuote v -> {
-                // So is this.
-            }
             case FeedEvent.Limits l -> {
                 // The chart shows them.
             }

@@ -3,9 +3,6 @@ package com.heuzey.genesis.measure;
 import com.heuzey.genesis.alpaca.AlpacaPrices;
 import com.heuzey.genesis.alpaca.AlpacaRest;
 import com.heuzey.genesis.alpaca.AlpacaStream;
-import com.heuzey.genesis.databento.DatabentoRest;
-import com.heuzey.genesis.databento.DatabentoStream;
-import com.heuzey.genesis.databento.HistoryCheck;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
@@ -26,14 +23,11 @@ import com.heuzey.genesis.secrets.SecretStore;
 import java.io.Console;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.net.http.HttpClient;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -47,7 +41,7 @@ public final class MeasureCli {
     private static final String USAGE = """
             Usage: ./measure <command>
 
-              keys             Store the keys for Schwab, Alpaca, Databento and MarketNewsAPI in the macOS Keychain
+              keys             Store the keys for Schwab, Alpaca and MarketNewsAPI in the macOS Keychain
               login            Log in to Schwab in the browser (needed about every 7 days)
               check            Test the login, account access, market hours and stream address
               run SYMBOL       Measure every feed for one symbol
@@ -62,8 +56,6 @@ public final class MeasureCli {
                 --alpaca FEED  sip (default) or iex
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
-              databento SYMBOL [2026-12-28T13:47]
-                               Check one past minute from Databento, New York time. Shows the cost and asks first
               logout           Delete the stored Schwab login
             """;
 
@@ -78,7 +70,7 @@ public final class MeasureCli {
     public static void main(String[] args) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         MeasureCli cli = new MeasureCli(Access.of(http, new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE,
-                MarketNewsRest.BASE, MarketNewsStream.ADDRESS, SecRest.DATA, SecRest.SITE, DatabentoRest.BASE, Path.of("")));
+                MarketNewsRest.BASE, MarketNewsStream.ADDRESS, SecRest.DATA, SecRest.SITE, Path.of("")));
         int exit;
         try {
             exit = cli.dispatch(args);
@@ -102,7 +94,6 @@ public final class MeasureCli {
             case "speed" -> speed(args);
             case "halts" -> halts(args);
             case "preview" -> preview(args);
-            case "databento" -> databento(args);
             case "logout" -> {
                 to.auth().logout();
                 System.out.println("Schwab login deleted. Your keys are still stored.");
@@ -122,7 +113,6 @@ public final class MeasureCli {
         names.put(SchwabAuth.APP_SECRET, "Schwab app secret");
         names.put(AlpacaStream.KEY_ID, "Alpaca key ID");
         names.put(AlpacaStream.SECRET, "Alpaca secret key");
-        names.put(DatabentoStream.KEY, "Databento key, if you use it");
         names.put(MarketNewsRest.KEY, "MarketNewsAPI key, if you use it");
         for (Map.Entry<String, String> e : names.entrySet()) {
             boolean stored = to.secrets().has(e.getKey());
@@ -239,27 +229,6 @@ public final class MeasureCli {
             }
         }
         new HaltCheck(to).listen(feed, Duration.ofMinutes(minutes));
-    }
-
-    /** Uses the credit of the Databento account, so it asks first. */
-    private void databento(String[] args) throws Exception {
-        String symbol = args.length == 2 || args.length == 3 ? args[1].toUpperCase(Locale.ROOT) : "";
-        check(symbol.matches(SYMBOL) && (args.length == 2 || args[2].matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}")));
-        HistoryCheck check = args.length == 2 ? HistoryCheck.newest(to.databento(), symbol, Instant.now())
-                : new HistoryCheck(to.databento(), symbol, LocalDateTime.parse(args[2]).atZone(FeedInfo.MARKET).toInstant());
-        System.out.println(check.title());
-        String cost = "$" + check.cost().setScale(2, RoundingMode.UP);
-        String answer = console().readLine("This takes about %s from your Databento credit. Download it? (y/n) ", cost);
-        if (answer == null || !answer.strip().equalsIgnoreCase("y")) {
-            System.out.println("Nothing was downloaded.");
-            return;
-        }
-        Path name = to.captures("DATABENTO-", symbol, check.start(), "");
-        for (int i = 2; Files.exists(name.resolveSibling(name.getFileName() + "-trades.dbn")); i++) {
-            name = to.captures("DATABENTO-", symbol, check.start(), "-" + i);
-        }
-        System.out.println("\n" + check.run(name));
-        System.out.println("Saved: " + name + "-*.dbn");
     }
 
     private static void check(boolean options) {
