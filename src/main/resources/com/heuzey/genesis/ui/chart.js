@@ -12,6 +12,8 @@ const FRAME = '#57606a';
 /** The height of a strip, and the least that a pane must have for one. */
 const STRIP = 22, LEAST = 56;
 const TIME = 0, OPEN = 1, HIGH = 2, LOW = 3, CLOSE = 4, VOLUME = 5, OPENS = 6, CLOSES = 7;
+/** How thick the lines of the studies are, in pixels, unless the app says otherwise. */
+const THICK = 2;
 /** How many rows the live series begin with. */
 const LIVE = 60;
 /** Pixels from one candle to the next: at first, and how close they can get while larger ones are on their way. */
@@ -27,6 +29,12 @@ let studies = [];
 /** Each thing that is drawn: its pane, what it shows for a row, and its two series. */
 let parts = [];
 let candles = null;
+/** The lines of the studies: the pane, the column of each line, how thick they are, and the series that draw them. The page itself draws those without series. */
+let curves = [];
+/** The one under the mouse, which is thicker, or null. */
+let over = null;
+/** How close to a line the mouse must be, and how much thicker that makes it, in pixels. */
+const BESIDE = 4, THICKER = 1.5;
 /** The newest numbers of the studies on the price scales: the line that carries each, what it shows for a row, and its color. */
 let labels = [];
 let rows = [];
@@ -146,9 +154,13 @@ function setup(chosen, newHeights) {
     lines = [];
     pointed = null;
     cross = null;
+    curves = [];
+    over = null;
     whole = 0;
     chart = L.createChart(get('chart'), {
         autoSize: true,
+        // Otherwise the candles cover the lines of the studies while the mouse is on them.
+        hoveredSeriesOnTop: false,
         layout: {
             background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: 11, fontFamily: '-apple-system, sans-serif',
             panes: {separatorColor: FRAME, separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
@@ -161,7 +173,7 @@ function setup(chosen, newHeights) {
     });
 
     const quiet = {lastValueVisible: false, priceLineVisible: false};
-    const line = (color, width = 2) => ({...quiet, color, lineWidth: width, crosshairMarkerVisible: false});
+    const line = (color, width) => ({...quiet, color, lineWidth: width, crosshairMarkerVisible: false});
     const point = column => row => row[column] === null ? {time: row[TIME]} : {time: row[TIME], value: row[column]};
     // The library goes through a whole series for every change, which would hold up the ladder. So the older rows have a
     // series of their own that stays as it is, and only the short one with the newest rows changes.
@@ -169,6 +181,13 @@ function setup(chosen, newHeights) {
         pane, value, joined: kind === L.LineSeries,
         old: chart.addSeries(kind, {...look, ...quiet}, pane), live: chart.addSeries(kind, look, pane),
     });
+
+    // Adds a line of a study, with the number in this column.
+    const curve = (pane, kind, column, color, width, more = {}) => {
+        const p = part(pane, L.LineSeries, {...line(color, width), ...more}, point(column));
+        parts.push(p);
+        curves.push({pane, kind, columns: [column], width, series: [p.live, p.old]});
+    };
 
     labels = [];
     const label = (series, value, color) => labels.push({value, color, shown: null,
@@ -182,11 +201,12 @@ function setup(chosen, newHeights) {
     parts.push(main);
     for (const s of studies.filter(s => s.kind === 'EMA' || s.kind === 'VWAP')) {
         // They never change the price scale. One far away, such as the VWAP on a strong day, would flatten the candles.
-        parts.push({...part(0, L.LineSeries, {...line(s.color, s.width), autoscaleInfoProvider: () => null}, point(s.column)), kind: s.kind});
+        curve(0, s.kind, s.column, s.color, s.width || THICK, {autoscaleInfoProvider: () => null});
         label(candles, r => r[s.column], () => s.color);
     }
     const halt = halts();
     if (halt) {
+        curves.push({pane: 0, kind: halt.kind, columns: [halt.column, halt.column + 1], width: THICK, series: []});
         label(candles, r => r[halt.column], () => halt.color);
         label(candles, r => r[halt.column + 1], () => halt.color);
     }
@@ -211,7 +231,8 @@ function setup(chosen, newHeights) {
             return {time: r[TIME], value, color: (value >= 0 ? 'rgba(63, 185, 80, ' : 'rgba(248, 81, 73, ') + (grows ? 0.75 : 0.35) + ')'};
         }));
         const bars = parts[parts.length - 1].live;
-        parts.push(part(lowest, L.LineSeries, line(SLOW), point(s.column + 1)), part(lowest, L.LineSeries, line(FAST), point(s.column)));
+        curve(lowest, s.kind, s.column + 1, SLOW, THICK);
+        curve(lowest, s.kind, s.column, FAST, THICK);
         label(bars, r => histogram(r, s), r => histogram(r, s) >= 0 ? UP : DOWN);
         label(bars, r => r[s.column + 1], () => SLOW);
         label(bars, r => r[s.column], () => FAST);
@@ -224,6 +245,8 @@ function setup(chosen, newHeights) {
         const place = e.time === undefined ? undefined : places.get(e.time);
         pointed = place === undefined ? null : place;
         cross = e.point ? {...e.point, pane: e.paneIndex ?? 0} : null;
+        // What the user draws comes first.
+        hover(cross && !tool && !drag && !near ? curveAt(cross) : null);
         legend();
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -242,7 +265,56 @@ function setup(chosen, newHeights) {
 
 /** Changes the line of one kind of study, in pixels. */
 function thickness(kind, width) {
-    parts.filter(p => p.kind === kind).forEach(p => [p.old, p.live].forEach(s => s.applyOptions({lineWidth: width})));
+    curves.filter(c => c.kind === kind).forEach(c => {
+        c.width = width;
+        stroke(c);
+    });
+}
+
+const thick = curve => curve.width + (curve === over ? THICKER : 0);
+
+function stroke(curve) {
+    curve.series.forEach(s => s.applyOptions({lineWidth: thick(curve)}));
+    if (curve.series.length === 0 && sketch.redraw) {
+        sketch.redraw();
+    }
+}
+
+/** Makes this line thicker, and the one before as it was. */
+function hover(curve) {
+    const before = over;
+    over = curve;
+    if (before !== curve) {
+        [before, curve].filter(c => c !== null).forEach(stroke);
+    }
+}
+
+/** The study's line at this point of a pane, or null. The library would say that it is a candle if the line goes through one. */
+function curveAt({x, y, pane}) {
+    const scale = chart.timeScale(), middle = scale.coordinateToLogical(x), around = Math.ceil(2 * BESIDE / scale.options().barSpacing) + 1;
+    let found = null, least = BESIDE;
+    for (const c of rows.length === 0 ? [] : curves.filter(c => c.pane === pane)) {
+        const series = c.series[0] || candles;
+        const at = (i, column) => [scale.logicalToCoordinate(i), series.priceToCoordinate(rows[i][column])];
+        for (const column of c.columns) {
+            for (let i = Math.max(1, middle - around); i <= Math.min(rows.length - 1, middle + around); i++) {
+                if (goesOn(c, column, i)) {
+                    const far = nearest([at(i - 1, column), at(i, column)], {x, y}).far - c.width / 2;
+                    if (far < least) {
+                        least = far;
+                        found = c;
+                    }
+                }
+            }
+        }
+    }
+    return found;
+}
+
+/** Whether a line comes to this row from the one before. The halt bands end each day. */
+function goesOn(curve, column, i) {
+    const day = i => Math.floor(rows[i][TIME] / 86400);
+    return i > 0 && rows[i - 1][column] !== null && rows[i][column] !== null && (curve.kind !== 'HALT_BANDS' || day(i - 1) === day(i));
 }
 
 /**
@@ -481,21 +553,19 @@ const shade = {
 const bands = {
     zOrder: () => 'bottom',
     renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context}) => {
-        const s = halts(), range = chart.timeScale().getVisibleLogicalRange();
+        const s = halts(), curve = curves.find(c => c.kind === 'HALT_BANDS'), range = chart.timeScale().getVisibleLogicalRange();
         if (!s || !range || rows.length === 0) {
             return;
         }
-        const day = i => Math.floor(rows[i][TIME] / 86400);
         const last = Math.min(rows.length - 1, Math.ceil(range.to) + 1);
         context.strokeStyle = s.color;
-        context.lineWidth = 2;
+        context.lineWidth = thick(curve);
         context.lineJoin = 'round';
-        for (const column of [s.column, s.column + 1]) {
+        for (const column of curve.columns) {
             context.beginPath();
             for (let i = Math.max(0, Math.floor(range.from) - 1); i <= last; i++) {
                 if (rows[i][column] !== null) {
-                    const goesOn = i > 0 && rows[i - 1][column] !== null && day(i - 1) === day(i);
-                    context[goesOn ? 'lineTo' : 'moveTo'](across(i), candles.priceToCoordinate(rows[i][column]));
+                    context[goesOn(curve, column, i) ? 'lineTo' : 'moveTo'](across(i), candles.priceToCoordinate(rows[i][column]));
                 }
             }
             context.stroke();
