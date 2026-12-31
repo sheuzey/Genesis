@@ -83,6 +83,15 @@ class AlpacaArchiveTest {
     }
 
     @Test
+    void candlesSinceAMomentComeWithAllPages() throws Exception {
+        answer = q -> q.contains("page_token=b=2") ? "{\"bars\":{\"SPY\":[{\"t\":\"2026-12-31T21:00:00Z\",\"o\":9.5,\"h\":10,\"l\":9.4,\"c\":10,\"v\":300}]},\"next_page_token\":null}"
+                : "{\"bars\":{\"SPY\":[{\"t\":\"2026-12-31T21:01:00Z\",\"o\":9.5,\"h\":10,\"l\":9.4,\"c\":10,\"v\":100}]},\"next_page_token\":\"b=2\"}";
+        assertEquals(List.of(100L, 300L), new AlpacaPrices(rest).since("SPY", 1, Instant.parse("2026-12-31T05:00:00Z")).stream().map(Bar::volume).toList());
+        assertEquals("GET /v2/stocks/bars?symbols=SPY&timeframe=1Min&start=2026-12-31T05:00:00Z&limit=10000&adjustment=split&feed=sip&sort=desc", queries.getFirst());
+        assertEquals(2, queries.size());
+    }
+
+    @Test
     void aRefusalSaysWhyWithoutTheKeys() {
         status = 403;
         IOException e = assertThrows(ServiceException.class, () -> new AlpacaPrices(rest).older("TEST", 1, Instant.now()));

@@ -1,11 +1,14 @@
 package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.Bar;
+import com.heuzey.genesis.feed.CheckedPrices;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -15,7 +18,7 @@ import java.util.List;
  * Candles from all exchanges since 2016, pre-market and after hours included, and adjusted for splits like Schwab's.
  * The free plan has them too, except for the last 15 minutes.
  */
-public final class AlpacaPrices implements PriceHistory.Older {
+public final class AlpacaPrices implements PriceHistory.Older, CheckedPrices.Check {
 
     /** The most that Alpaca sends at once. */
     private static final int MOST = 10_000;
@@ -29,9 +32,32 @@ public final class AlpacaPrices implements PriceHistory.Older {
     @Override
     public List<Bar> older(String symbol, int size, Instant before) throws IOException, InterruptedException {
         // The end counts too.
-        JsonNode answer = rest.get("/v2/stocks/bars?symbols=" + AlpacaRest.symbol(symbol) + "&timeframe=" + (size == 60 ? "1Hour" : size + "Min")
-                + "&start=2016-01-01&end=" + before.minusSeconds(1) + "&limit=" + MOST + "&adjustment=split&feed=sip&sort=desc", "older prices");
         List<Bar> result = new ArrayList<>();
+        read(symbol, size, "2016-01-01&end=" + before.minusSeconds(1), "older prices", result);
+        Collections.reverse(result);
+        return result;
+    }
+
+    /** Needs a plan with all exchanges in real time. */
+    @Override
+    public List<Bar> since(String symbol, int size, Instant from) throws IOException, InterruptedException {
+        List<Bar> result = new ArrayList<>();
+        String next = "";
+        do {
+            next = read(symbol, size, from + (next.isEmpty() ? "" : "&page_token=" + URLEncoder.encode(next, StandardCharsets.UTF_8)), "prices", result);
+        } while (!next.isEmpty());
+        return result;
+    }
+
+    /**
+     * Adds one page, newest first.
+     *
+     * @param start where to begin, and more of the request
+     * @return what to ask for to get the next page, or an empty text after the last one
+     */
+    private String read(String symbol, int size, String start, String name, List<Bar> result) throws IOException, InterruptedException {
+        JsonNode answer = rest.get("/v2/stocks/bars?symbols=" + AlpacaRest.symbol(symbol) + "&timeframe=" + (size == 60 ? "1Hour" : size + "Min")
+                + "&start=" + start + "&limit=" + MOST + "&adjustment=split&feed=sip&sort=desc", name);
         for (JsonNode ofSymbol : answer.path("bars")) {
             for (JsonNode b : ofSymbol) {
                 Bar bar = bar(b);
@@ -40,8 +66,7 @@ public final class AlpacaPrices implements PriceHistory.Older {
                 }
             }
         }
-        Collections.reverse(result);
-        return result;
+        return answer.path("next_page_token").asString("");
     }
 
     /** Null if it makes no sense. */

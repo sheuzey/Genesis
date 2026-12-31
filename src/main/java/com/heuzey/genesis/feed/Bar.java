@@ -32,6 +32,26 @@ public record Bar(long time, long open, long high, long low, long close, long vo
         return new Bar(time, open, high, low, close, volume + moreShares, traded + moreTraded);
     }
 
+    /**
+     * The same shares, but only the prices that another source has for this time as well. If the two have none in common, the
+     * other one's.
+     */
+    public Bar within(Bar other) {
+        long top = Math.min(high, other.high);
+        long bottom = Math.max(low, other.low);
+        if (top == high && bottom == low) {
+            return this;
+        }
+        if (top < bottom) {
+            return of(time, other.open, other.high, other.low, other.close, volume);
+        }
+        return of(time, between(bottom, open, top, other.open), top, bottom, between(bottom, close, top, other.close), volume);
+    }
+
+    private static long between(long bottom, long price, long top, long instead) {
+        return price >= bottom && price <= top ? price : Math.clamp(instead, bottom, top);
+    }
+
     public Bar at(long newTime) {
         return new Bar(newTime, open, high, low, close, volume, traded);
     }

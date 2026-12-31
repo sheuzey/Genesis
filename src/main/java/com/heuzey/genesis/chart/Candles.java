@@ -57,6 +57,13 @@ public final class Candles implements DepthListener, TradeListener {
     private long lastVolume = -1;
     /** Whether the trades themselves come, too. */
     private boolean trades;
+    /**
+     * Today's minutes from only the trades that count as a last price, as far as all of a minute's trades came. Schwab's have
+     * other trades too, such as reports at an average price, and those can be far from the market.
+     */
+    private final TreeMap<Long, Bar> counted = new TreeMap<>();
+    /** Since when all trades come. */
+    private long tradesSince;
     /** The newest minute that is known in its final form. */
     private long finished;
     /** Today's price limits, as far as the exchanges sent them. Oldest first. */
@@ -111,6 +118,7 @@ public final class Candles implements DepthListener, TradeListener {
             past.clear();
             readFrom.clear();
             today.clear();
+            counted.clear();
             limits.clear();
             finished = 0;
             reading.clear();
@@ -216,7 +224,13 @@ public final class Candles implements DepthListener, TradeListener {
     /** Takes a minute from the history. The newest one was still going on, so then the one that saw more trades is better. */
     private void keep(Bar bar, long asked) {
         boolean complete = bar.time() + 120 <= asked;
-        today.merge(bar.time(), bar, (old, read) -> complete || read.volume() > old.volume() ? read : old);
+        today.merge(bar.time(), checked(bar), (old, read) -> complete || read.volume() > old.volume() ? read : old);
+    }
+
+    /** Without the prices of trades that do not count, if the others are known. */
+    private Bar checked(Bar minute) {
+        Bar trades = counted.get(minute.time());
+        return trades == null ? minute : minute.within(trades);
     }
 
     /** The candles before today, or null while they are not known. It stays the same object until it is read again. */
@@ -317,7 +331,7 @@ public final class Candles implements DepthListener, TradeListener {
     public synchronized void onMinute(Bar minute) {
         // On connecting the feed can repeat the last minute of an earlier day.
         if (Timeframe.date(minute.time()).equals(day)) {
-            today.put(minute.time(), minute);
+            today.put(minute.time(), checked(minute));
             finished = Math.max(finished, minute.time());
             version++;
         }
@@ -327,10 +341,16 @@ public final class Candles implements DepthListener, TradeListener {
     @Override
     public synchronized void on(FeedEvent event) {
         if (event instanceof FeedEvent.State s) {
+            long now = clock.instant().getEpochSecond();
+            if (!trades) {
+                tradesSince = now;
+            }
             trades = s.status() == FeedEvent.Status.LIVE;
             if (!trades) {
+                // The connection can have been gone for some seconds before anyone noticed.
+                counted.tailMap(Timeframe.M1.start(now) - 60).clear();
                 // It does not tell what changes in the meantime.
-                endLimits(clock.instant().getEpochSecond());
+                endLimits(now);
                 version++;
             }
         } else if (event instanceof FeedEvent.Limits l && Timeframe.date(l.time().getEpochSecond()).equals(day)) {
@@ -342,8 +362,15 @@ public final class Candles implements DepthListener, TradeListener {
             version++;
         } else if (event instanceof FeedEvent.Trade t && t.setsLast()) {
             long minute = Timeframe.M1.start(t.time().getEpochSecond());
-            if (minute > finished && Timeframe.date(minute).equals(day)) {
-                today.merge(minute, Bar.first(minute, Px.of(t.price()), 0), Bar::then);
+            if (!Timeframe.date(minute).equals(day)) {
+                return;
+            }
+            Bar first = Bar.first(minute, Px.of(t.price()), 0);
+            if (trades && minute >= tradesSince) {
+                counted.merge(minute, first, Bar::then);
+            }
+            if (minute > finished) {
+                today.merge(minute, first, Bar::then);
                 version++;
             }
         }

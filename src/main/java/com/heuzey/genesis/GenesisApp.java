@@ -10,6 +10,7 @@ import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.AccountFeed;
+import com.heuzey.genesis.feed.CheckedPrices;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
@@ -181,7 +182,10 @@ public class GenesisApp extends Application {
         SchwabAuth auth = new SchwabAuth(http, api, secrets, Clock.systemUTC());
         SchwabRest rest = new SchwabRest(http, api, auth);
         AlpacaRest archive = new AlpacaRest(http, AlpacaRest.BASE, secrets);
-        PriceHistory prices = new SchwabPrices(rest, new AlpacaPrices(archive));
+        AlpacaPrices older = new AlpacaPrices(archive);
+        PriceHistory schwabOnly = new SchwabPrices(rest, older);
+        // The free plan does not have the last 15 minutes.
+        PriceHistory prices = info.hasEveryExchange() ? new CheckedPrices(schwabOnly, older) : schwabOnly;
         SchwabAccount number = new SchwabAccount(rest);
         SchwabAccountFeed account = new SchwabAccountFeed(rest, number);
         SchwabHours hours = new SchwabHours(rest, Clock.systemUTC());

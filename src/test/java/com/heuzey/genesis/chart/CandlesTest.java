@@ -450,6 +450,43 @@ class CandlesTest {
     }
 
     @Test
+    void aFinishedMinuteOnlyKeepsThePricesOfTradesThatCount() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        trade(NOW, "10.00", true);
+        Bar cut = bar(MINUTE, 100_000, 101_000, 99_000, 100_000, 900);
+        candles.onMinute(cut);
+        assertEquals(cut, newest(Timeframe.M1), "the first trades of this minute came before the connection");
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        trade(clock.now, "10.05", true);
+        trade(clock.now, "17.00", false);
+        trade(clock.now, "9.98", true);
+        candles.onMinute(bar(MINUTE + 60, 100_000, 170_000, 99_800, 99_800, 5_000));
+        Bar clean = bar(MINUTE + 60, 100_000, 100_500, 99_800, 99_800, 5_000);
+        assertEquals(clean, newest(Timeframe.M1));
+        // The same minute from the history.
+        minutes.add(bar(MINUTE + 60, 100_000, 170_000, 99_800, 99_800, 5_100));
+        clock.now = NOW.plusSeconds(301);
+        tick(Timeframe.M1);
+        assertEquals(bar(MINUTE + 60, 100_000, 100_500, 99_800, 99_800, 5_100), newest(Timeframe.M1));
+    }
+
+    @Test
+    void aMinuteWithABreakIsTakenAsItComes() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", clock.now));
+        candles.on(new FeedEvent.State(Status.LIVE, "", clock.now));
+        trade(clock.now, "10.01", true);
+        Bar whole = bar(MINUTE + 60, 100_000, 100_900, 99_800, 99_800, 5_000);
+        candles.onMinute(whole);
+        assertEquals(whole, newest(Timeframe.M1), "the high can be from the break");
+    }
+
+    @Test
     void withoutTradesTheQuotesSetThePricesAgain() {
         live(Timeframe.M1);
         candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
