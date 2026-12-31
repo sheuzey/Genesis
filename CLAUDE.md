@@ -69,7 +69,7 @@ Schwab sends depth and quotes in one batch about once a second. `MarketState` th
 
 Depth that has stopped is not shown, because it looks just like live depth (`LadderPane.silent`). There are two signs of it. `MarketState.isDepthLate`: the live best bid or ask is not Schwab's, and Schwab sent neither a book nor a quote of the stock for 3 seconds. `DepthFeed.isSilent`: the server did not answer pings for 5 seconds. `KeptConnection` pings every 2 seconds and gives a connection up after 10 without any frame, or after 20 if that server never answered a ping. A connection that lasted 30 seconds is replaced at once, and one that keeps failing after longer and longer waits.
 
-`SchwabStream.subscribeAll` asks for the quote, both books and the minutes of a symbol in one message, because each answer takes a round trip (VERIFY: Schwab answers each of them; other open-source clients send several requests in a message too). `KeptConnection` always asks for new symbols before it ends old ones, because someone is waiting for them.
+`SchwabStream.subscribeAll` sends the requests for the quote, both books and the minutes of a symbol without waiting for the answers in between, because each answer takes a round trip. Each is a message of its own, because schwab-py and Schwabdev do not put several services in one either. `KeptConnection` always asks for new symbols before it ends old ones, because someone is waiting for them.
 
 `SharedVenues` counts an exchange once per price and side when it is in both books, with its shares from the newer book. It goes by the names in field 3 of each level (VERIFY: an exchange has the same name in both books). Shares without a name all count.
 

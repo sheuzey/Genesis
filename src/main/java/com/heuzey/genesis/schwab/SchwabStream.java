@@ -6,7 +6,6 @@ import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.net.SocketStream;
 import com.heuzey.genesis.net.TextSocket;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -103,8 +102,7 @@ public final class SchwabStream extends SocketStream {
     }
 
     /**
-     * Asks for several services in one message. One after the other, the last one would wait for the answers to all before it.
-     * VERIFY: Schwab answers each of them.
+     * Asks for several services at once. One after the other, the last one would wait for the answers to all before it.
      *
      * @param fields the fields to ask for, by service
      * @param extra  the one service that may be refused
@@ -119,7 +117,7 @@ public final class SchwabStream extends SocketStream {
         }
     }
 
-    /** Ends several services in one message. Those that Schwab refused are left out. */
+    /** Ends several services at once. Those that Schwab refused are left out. */
     void unsubscribeAll(String symbol, Collection<String> services) throws Exception {
         SequencedMap<String, Refused> refused = requestAll(services.stream().filter(service -> symbols(service).contains(symbol)).toList(),
                 service -> "UNSUBS", service -> Map.of("keys", symbol));
@@ -156,29 +154,29 @@ public final class SchwabStream extends SocketStream {
 
     /** @param patience null for a request that the stream is no use without */
     private void request(String service, String command, Map<String, String> parameters, Duration patience) throws Exception {
-        ObjectNode message = Json.MAPPER.createObjectNode();
-        Call call = add(message.putArray("requests"), service, command, parameters);
+        Call call = call(service, command);
         try {
-            send(message.toString());
+            send(call, service, command, parameters);
             await(call, patience == null ? PATIENCE : patience, patience == null);
         } finally {
             waiting.remove(call.id);
         }
     }
 
-    /** Sends one request to each service in one message. Returns what Schwab refused, once it has answered all. */
+    /**
+     * Sends a request to each service without waiting for the answers in between. Each is a message of its own, because
+     * schwab-py and Schwabdev do not put several services in one either. Returns what Schwab refused, once it has answered all.
+     */
     private SequencedMap<String, Refused> requestAll(Collection<String> services, UnaryOperator<String> command,
                                                      Function<String, Map<String, String>> parameters) throws Exception {
         SequencedMap<String, Refused> refused = new LinkedHashMap<>();
-        if (services.isEmpty()) {
-            return refused;
-        }
-        ObjectNode message = Json.MAPPER.createObjectNode();
-        ArrayNode requests = message.putArray("requests");
         SequencedMap<String, Call> calls = new LinkedHashMap<>();
-        services.forEach(service -> calls.put(service, add(requests, service, command.apply(service), parameters.apply(service))));
         try {
-            send(message.toString());
+            for (String service : services) {
+                Call call = call(service, command.apply(service));
+                calls.put(service, call);
+                send(call, service, command.apply(service), parameters.apply(service));
+            }
             long end = System.nanoTime() + PATIENCE.toNanos();
             for (Map.Entry<String, Call> call : calls.entrySet()) {
                 try {
@@ -193,16 +191,21 @@ public final class SchwabStream extends SocketStream {
         return refused;
     }
 
-    private Call add(ArrayNode requests, String service, String command, Map<String, String> parameters) {
+    private Call call(String service, String command) {
         Call call = new Call(String.valueOf(nextId.getAndIncrement()), service + " " + command, new CompletableFuture<>());
-        ObjectNode request = requests.addObject();
+        waiting.put(call.id, call.answer);
+        return call;
+    }
+
+    private void send(Call call, String service, String command, Map<String, String> parameters) throws Exception {
+        ObjectNode message = Json.MAPPER.createObjectNode();
+        ObjectNode request = message.putArray("requests").addObject();
         request.put("service", service).put("requestid", call.id).put("command", command)
                 .put("SchwabClientCustomerId", info.path("schwabClientCustomerId").asString(""))
                 .put("SchwabClientCorrelId", info.path("schwabClientCorrelId").asString(""));
         ObjectNode p = request.putObject("parameters");
         parameters.forEach(p::put);
-        waiting.put(call.id, call.answer);
-        return call;
+        send(message.toString());
     }
 
     /** @param needed whether the stream is no use without it */
