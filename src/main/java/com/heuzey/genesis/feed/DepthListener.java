@@ -9,8 +9,21 @@ import java.util.List;
 /** Receives market state on a feed thread. Except for the candles, each message replaces the one before it. */
 public interface DepthListener {
 
-    /** Shares offered at one price. Prices are in {@link Px} units. */
-    record Level(long price, long size) {
+    /** Shares of one exchange or market maker. */
+    record Venue(String name, long size) {
+    }
+
+    /**
+     * Shares offered at one price. Prices are in {@link Px} units.
+     *
+     * @param venues whose shares these are, as far as known
+     */
+    record Level(long price, long size, List<Venue> venues) {
+
+        /** Without knowing whose they are. */
+        public Level(long price, long size) {
+            this(price, size, List.of());
+        }
     }
 
     /**

@@ -3,7 +3,9 @@ package com.heuzey.genesis.ui;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.DepthListener.Book;
 import com.heuzey.genesis.feed.DepthListener.Borrow;
+import com.heuzey.genesis.feed.DepthListener.Level;
 import com.heuzey.genesis.feed.DepthListener.Shorting;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
@@ -29,6 +31,8 @@ import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.TextField;
+import javafx.scene.image.WritableImage;
+import javafx.scene.paint.Color;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +53,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class LadderPaneTest {
 
     private DepthListener feed;
+    /** Whether Schwab stopped answering. */
+    private volatile boolean silent;
     private SimulatedGateway broker;
     private OrderDesk desk;
     private OrderManager orders;
@@ -77,6 +83,11 @@ class LadderPaneTest {
 
             @Override
             public void unsubscribe(DepthListener listener) {
+            }
+
+            @Override
+            public boolean isSilent() {
+                return silent;
             }
 
             @Override
@@ -157,6 +168,37 @@ class LadderPaneTest {
 
     private void type(int box, String text) throws Exception {
         Fx.run(() -> all(ladder, TextField.class).get(box).setText(text));
+    }
+
+    /** Whether the drawn ladder has any pixel of this color. */
+    private boolean shows(String color) throws Exception {
+        boolean[] found = {false};
+        Fx.run(() -> {
+            ladder.applyCss();
+            ladder.layout();
+            ladder.frame(System.nanoTime());
+            WritableImage image = all(ladder, LadderCanvas.class).getFirst().snapshot(null, null);
+            for (int y = 0; y < image.getHeight(); y++) {
+                for (int x = 0; x < image.getWidth(); x++) {
+                    found[0] |= image.getPixelReader().getColor(x, y).equals(Color.web(color));
+                }
+            }
+        });
+        return found[0];
+    }
+
+    @Test
+    void depthThatStoppedIsNotShownAndTheLadderSaysSo() throws Exception {
+        String bidSize = "#1a4d2a";
+        feed.onBook(new Book("NYSE_BOOK", "TEST", List.of(new Level(px("99.95"), 300), new Level(px("99.94"), 200)), List.of(), Arrival.now()));
+        assertTrue(shows(bidSize));
+        assertFalse(shows(Look.AMBER_SHADE));
+        silent = true;
+        assertFalse(shows(bidSize));
+        assertTrue(shows(Look.AMBER_SHADE));
+        silent = false;
+        assertTrue(shows(bidSize), "it was only a pause");
+        assertFalse(shows(Look.AMBER_SHADE));
     }
 
     @Test

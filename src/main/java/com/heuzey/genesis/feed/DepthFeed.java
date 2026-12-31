@@ -9,6 +9,11 @@ public interface DepthFeed extends AutoCloseable {
     /** The listener gets nothing more. */
     void unsubscribe(DepthListener listener);
 
+    /** True while the server does not answer, so what it sent last may be out of date. The connection may still come back by itself. */
+    default boolean isSilent() {
+        return false;
+    }
+
     @Override
     void close();
 

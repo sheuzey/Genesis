@@ -8,6 +8,7 @@ import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.tape.TapeInbox;
 import com.heuzey.genesis.tape.TapeModel;
+import com.heuzey.genesis.tape.TapeRow;
 import com.heuzey.genesis.testing.FakeWebSocketServer;
 import com.heuzey.genesis.testing.FakeWebSocketServer.Connection;
 import com.heuzey.genesis.testing.MemorySecretStore;
@@ -163,6 +164,18 @@ class AlpacaTradeFeedTest {
     }
 
     @Test
+    void colorsATradeByTheQuoteThatItMet() throws Exception {
+        feed.subscribe("TEST", inbox);
+        until("live", () -> model.state().status() == Status.LIVE);
+        // In this order: the quote that the trade left behind is here before it.
+        connection.send("[{\"T\":\"q\",\"S\":\"TEST\",\"bp\":10.01,\"ap\":10.02,\"bs\":100,\"as\":100,\"t\":\"2026-12-31T15:00:00.000000100Z\"},"
+                + "{\"T\":\"q\",\"S\":\"TEST\",\"bp\":10.02,\"ap\":10.03,\"bs\":100,\"as\":100,\"t\":\"2026-12-31T15:00:00.000000300Z\"},"
+                + "{\"T\":\"t\",\"S\":\"TEST\",\"i\":1,\"x\":\"V\",\"p\":10.02,\"s\":100,\"c\":[\"@\"],\"t\":\"2026-12-31T15:00:00.000000200Z\",\"z\":\"C\"}]");
+        until("the trade", () -> model.trades() == 1);
+        assertEquals(TapeRow.Side.BUY, model.row(0).side());
+    }
+
+    @Test
     void reconnectsAndMarksTheGap() throws Exception {
         feed.subscribe("TEST", inbox);
         until("live", () -> model.state().status() == Status.LIVE);
@@ -181,14 +194,16 @@ class AlpacaTradeFeedTest {
         TapeInbox old = new TapeInbox();
         feed.subscribe("OLD", old);
         until("the first subscription", () -> requests.contains("subscribe OLD"));
-        feed.unsubscribe(old);
+        // As the windows do it.
         feed.subscribe("NEW", inbox);
+        feed.unsubscribe(old);
         until("live", () -> model.state().status() == Status.LIVE);
+        until("the old one to go", () -> requests.size() == 3);
         connection.send("[" + trade("OLD", 1, "99.00") + "," + trade("NEW", 2, "10.00") + "]");
         until("the new trade", () -> model.trades() == 1);
         assertEquals(new BigDecimal("10.00"), model.row(0).price());
         assertEquals(0, old.tradesReceived());
-        assertEquals(List.of("subscribe OLD", "unsubscribe OLD", "subscribe NEW"), requests);
+        assertEquals(List.of("subscribe OLD", "subscribe NEW", "unsubscribe OLD"), requests);
         assertEquals(1, connections.get());
     }
 

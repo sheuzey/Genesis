@@ -20,7 +20,7 @@ Alpaca's free IEX feed only runs from 8:00 AM to 5:00 PM ET, so these windows co
 - **Delay** is arrival time minus the sender's own timestamp. It includes any clock error, which each run notes.
 - **Level-one rows:** "all" counts every message. The two rows under it count only messages that changed the bid or ask, or the last trade.
 - **Snapshots:** the first message from each Schwab service can hold old data, so it is left out of the rate and delay.
-- **Same venue in both books:** a frequent match with an identical size suggests that merging the books would count that venue twice.
+- **Same venue in both books:** a frequent match with an identical size shows that merging the books would count that venue twice. The ladder therefore counts a venue once per price (`SharedVenues`), if it has the same name in both books.
 - **Sizes:** if every size is a multiple of 100, the feed may be rounding to round lots. If sizes look 100 times too small, they are in lots. Compare with thinkorswim to be sure.
 
 ## Decision

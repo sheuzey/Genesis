@@ -15,8 +15,10 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -148,7 +150,15 @@ public final class SchwabDepthFeed implements DepthFeed {
     private static final Duration ASK_AGAIN = Duration.ofMinutes(1);
 
     private static final String MINUTES = "CHART_EQUITY";
-    private static final String[] BOOKS = {"NYSE_BOOK", "NASDAQ_BOOK"};
+    /** What a stock needs, with the fields of each. */
+    private static final SequencedMap<String, String> SERVICES = new LinkedHashMap<>();
+
+    static {
+        SERVICES.put("LEVELONE_EQUITIES", "0,1,2,3,8,11,12,32,34,35,46,47,48,49");
+        SERVICES.put("NYSE_BOOK", "0,1,2,3");
+        SERVICES.put("NASDAQ_BOOK", "0,1,2,3");
+        SERVICES.put(MINUTES, "0,1,2,3,4,5,6,7,8");
+    }
 
     private final Connector connector;
     private final SchwabRest rest;
@@ -184,6 +194,11 @@ public final class SchwabDepthFeed implements DepthFeed {
     /** How the connection is doing, or null before it was needed. */
     public FeedEvent.State connection() {
         return connection.overall();
+    }
+
+    @Override
+    public boolean isSilent() {
+        return connection.isSilent();
     }
 
     public void connect(boolean evenIfConnected) {
@@ -252,15 +267,8 @@ public final class SchwabDepthFeed implements DepthFeed {
                 SchwabNews.subscribe(stream, symbol);
                 return;
             }
-            stream.subscribe("LEVELONE_EQUITIES", symbol, "0,1,2,3,8,11,12,32,34,35,46,47,48,49");
-            for (String book : BOOKS) {
-                stream.subscribe(book, symbol, "0,1,2,3");
-            }
-            try {
-                stream.subscribe(MINUTES, symbol, "0,1,2,3,4,5,6,7,8");
-            } catch (SchwabStream.Refused e) {
-                // The ladder matters more. The chart still gets its candles from the quotes and the price history.
-            }
+            // The ladder matters more than the minutes. Without them the chart still gets its candles from the quotes and the price history.
+            stream.subscribeAll(symbol, SERVICES, MINUTES);
         }
 
         @Override
@@ -269,11 +277,7 @@ public final class SchwabDepthFeed implements DepthFeed {
                 SchwabNews.unsubscribe(stream, symbol);
                 return;
             }
-            stream.unsubscribe("LEVELONE_EQUITIES", symbol);
-            for (String book : BOOKS) {
-                stream.unsubscribe(book, symbol);
-            }
-            stream.unsubscribe(MINUTES, symbol);
+            stream.unsubscribeAll(symbol, SERVICES.keySet());
         }
 
         @Override

@@ -52,6 +52,11 @@ public final class AlpacaTradeFeed implements TradeFeed {
         return connection.overall();
     }
 
+    @Override
+    public boolean isSilent() {
+        return connection.isSilent();
+    }
+
     public void connect(boolean evenIfConnected) {
         connection.connect(evenIfConnected);
     }

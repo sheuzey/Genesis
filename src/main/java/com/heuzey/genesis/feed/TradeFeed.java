@@ -11,6 +11,11 @@ public interface TradeFeed extends AutoCloseable {
 
     FeedInfo info();
 
+    /** True while the server does not answer, so what it sent last may be out of date. The connection may still come back by itself. */
+    default boolean isSilent() {
+        return false;
+    }
+
     @Override
     void close();
 }

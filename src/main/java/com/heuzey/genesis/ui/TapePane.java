@@ -239,11 +239,13 @@ public final class TapePane extends BorderPane {
         FeedEvent.State state = model.state();
         boolean isLive = symbol != null && state.status() == FeedEvent.Status.LIVE;
 
-        boolean good = open && isLive && info.isReal();
+        boolean silent = isLive && feed.isSilent();
+
+        boolean good = open && isLive && !silent && info.isReal();
         Look.paint(badge, open ? info.label() : info.closed(), good ? Look.GOOD_SHADE : Look.AMBER_SHADE, good ? Look.GOOD : Look.AMBER);
         status.setText(symbol == null ? "" : switch (state.status()) {
             case CONNECTING -> "Connecting…";
-            case LIVE -> scroll.live() ? "" : "Paused, still collecting";
+            case LIVE -> silent ? "No answer, trades may be missing" : scroll.live() ? "" : "Paused, still collecting";
             case RECONNECTING -> "Reconnecting: " + state.detail();
             case FAILED -> "Not connected";
         });

@@ -9,10 +9,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Size at each ladder row, summed across books.
- * VERIFY: if one venue appears in both books, this counts it twice.
- */
+/** Size at each ladder row, summed across books. The books must not overlap, which {@code MarketState} takes care of. */
 public final class Depth {
 
     private final Map<Long, Long> bids = new HashMap<>();

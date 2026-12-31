@@ -21,11 +21,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * whichever feed has the newer one by the exchange's own time. If one falls behind or is lost, the other takes over.
  *
  * <p>The depth only comes from Schwab. In a fast market the trade feed's quote is ahead of it, and then the quote wins
- * wherever the two overlap: see {@link #books()}.
+ * wherever the two overlap: see {@link #books()}. If Schwab says nothing at all about a price that changed, its depth
+ * cannot be trusted any more: see {@link #isDepthLate()}.
  */
 public final class MarketState implements DepthListener, TradeListener {
 
     private final Map<String, Book> books = new ConcurrentHashMap<>();
+    /** The same, with the shares of each venue only once. */
+    private volatile List<Book> counted = List.of();
+    /** Since when Schwab owes a newer quote, in nanoseconds, or null while its quote is like the live one. */
+    private volatile Long behindSince;
     private final AtomicLong version = new AtomicLong();
     /** Whether the trade feed has the best quote of the whole market. */
     private final boolean everyExchange;
@@ -55,8 +60,10 @@ public final class MarketState implements DepthListener, TradeListener {
     }
 
     @Override
-    public void onBook(Book book) {
+    public synchronized void onBook(Book book) {
         books.put(book.source(), book);
+        counted = SharedVenues.countedOnce(books.values());
+        compare(true);
         version.incrementAndGet();
     }
 
@@ -64,7 +71,23 @@ public final class MarketState implements DepthListener, TradeListener {
     public synchronized void onTop(Top newTop) {
         broker = newTop;
         join();
+        compare(true);
         version.incrementAndGet();
+    }
+
+    /** @param heard whether Schwab just sent something, which gives it time again for the rest */
+    private void compare(boolean heard) {
+        boolean differs = live != null && (differs(live.bid(), broker.bid()) || differs(live.ask(), broker.ask()));
+        if (!differs) {
+            behindSince = null;
+        } else if (heard || behindSince == null) {
+            behindSince = System.nanoTime();
+        }
+    }
+
+    /** Nothing can be said where one of them has no price. */
+    private static boolean differs(BigDecimal ours, long brokers) {
+        return price(ours) > 0 && brokers > 0 && price(ours) != brokers;
     }
 
     /** Takes the newer bid and ask, and the newer last price. */
@@ -158,6 +181,7 @@ public final class MarketState implements DepthListener, TradeListener {
     /** @param same whether it looks the same, so there is nothing to draw */
     private void changed(boolean same) {
         join();
+        compare(false);
         if (!same) {
             version.incrementAndGet();
         }
@@ -173,8 +197,10 @@ public final class MarketState implements DepthListener, TradeListener {
         if (isBroken()) {
             // Old depth looks just like live depth, so it must not stay on screen.
             books.clear();
+            counted = List.of();
             broker = null;
             join();
+            compare(false);
             shorting = null;
         }
         version.incrementAndGet();
@@ -200,7 +226,7 @@ public final class MarketState implements DepthListener, TradeListener {
     }
 
     synchronized Collection<Book> books(long now) {
-        return isBroken() ? List.of() : books.values().stream().map(b -> upToDate(b, now)).toList();
+        return isBroken() ? List.of() : counted.stream().map(b -> upToDate(b, now)).toList();
     }
 
     private Book upToDate(Book b, long now) {
@@ -230,6 +256,19 @@ public final class MarketState implements DepthListener, TradeListener {
     public boolean settledSince(long then) {
         long at = settles;
         return at - then > 0 && System.nanoTime() - at >= 0;
+    }
+
+    /**
+     * Whether the best bid or ask changed some seconds ago and Schwab has not said anything since. It sends a change within
+     * about a second, so its depth has stopped, although it may still look right.
+     */
+    public boolean isDepthLate() {
+        return isDepthLate(System.nanoTime());
+    }
+
+    boolean isDepthLate(long now) {
+        Long since = behindSince;
+        return since != null && now - since >= PriceTrail.KEPT;
     }
 
     /** The latest quote, or null if there is none to trust. */

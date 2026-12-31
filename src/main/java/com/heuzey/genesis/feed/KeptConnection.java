@@ -5,15 +5,18 @@ import com.heuzey.genesis.net.SocketStream;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.HashMap;
-import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Keeps one stream connected and following any number of symbols, because the providers allow one
@@ -73,20 +76,34 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
     private record Wanted(String symbol, Consumer<FeedEvent.State> states) {
     }
 
-    private static final Duration PING_EVERY = Duration.ofSeconds(5);
-    /** No frame for this long, pongs included, means the connection is dead even if nothing said so. */
-    private static final Duration DEAD_AFTER = Duration.ofSeconds(20);
+    /**
+     * When silence means trouble. Any frame ends it, pongs included.
+     *
+     * @param ping    how often to ask for a sign of life
+     * @param silent  after this long the user should know
+     * @param dead    after this long the connection is given up, even if nothing said that it is gone
+     * @param unknown the same for a server that never answered a ping
+     * @param steady  a connection that lasted this long is worth another one at once
+     */
+    record Patience(Duration ping, Duration silent, Duration dead, Duration unknown, Duration steady) {
+        static final Patience NORMAL = new Patience(Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(20),
+                Duration.ofSeconds(30));
+    }
 
     private final Link<S> link;
     private final Duration firstRetry;
+    private final Patience patience;
     private final ScheduledExecutorService control;
     /** Sorted, because they are subscribed in this order. */
     private final Map<String, Wanted> wanted = new ConcurrentSkipListMap<>();
     private volatile int connection;
     private volatile FeedEvent.State overall;
 
+    /** Only the control thread changes it. */
+    private volatile S stream;
+
     // Used on the control thread only.
-    private S stream;
+    private long connectedAt;
     private final Map<String, Wanted> subscribed = new HashMap<>();
     /** Symbols that stay refused until someone asks for them again, and since when. */
     private final Map<String, Long> refused = new HashMap<>();
@@ -97,10 +114,21 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
     private boolean idle;
 
     public KeptConnection(String name, Link<S> link, Duration firstRetry) {
+        this(name, link, firstRetry, Patience.NORMAL);
+    }
+
+    KeptConnection(String name, Link<S> link, Duration firstRetry, Patience patience) {
         this.link = link;
         this.firstRetry = firstRetry;
+        this.patience = patience;
         control = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name(name).factory());
-        control.scheduleWithFixedDelay(this::watch, PING_EVERY.toMillis(), PING_EVERY.toMillis(), TimeUnit.MILLISECONDS);
+        control.scheduleWithFixedDelay(this::watch, patience.ping.toMillis(), patience.ping.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    /** True while the server does not answer, but may still come back by itself. Any thread may ask. */
+    public boolean isSilent() {
+        S now = stream;
+        return now != null && now.answersPings() && now.silence().compareTo(patience.silent) > 0;
     }
 
     /** Follows a symbol as well as any others, reporting to the first caller until it is unfollowed. Also retries after a permanent failure. */
@@ -162,29 +190,33 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
     /** Makes the connection match what is wanted now. */
     private void sync() {
         cancelNext();
+        if (stream == null && wanted.isEmpty() && !idle) {
+            // Nothing is being tried any more.
+            overall = null;
+            return;
+        }
         try {
-            for (Wanted old : List.copyOf(subscribed.values())) {
-                // Also when it was dropped and wanted again meanwhile: the new follower needs a full first answer.
-                if (wanted.get(old.symbol) != old) {
-                    subscribed.remove(old.symbol);
-                    link.unsubscribe(stream, old.symbol);
-                }
-            }
-            if (wanted.isEmpty() && !idle) {
-                if (stream == null) {
-                    // Nothing is being tried any more.
-                    overall = null;
-                }
-                return;
-            }
             if (stream == null) {
                 states(FeedEvent.Status.CONNECTING, "");
                 stream = link.connect(new Attempt(++connection));
+                connectedAt = System.nanoTime();
                 overall = new FeedEvent.State(FeedEvent.Status.LIVE, "");
             }
-            for (Wanted w : wanted.values()) {
-                if (!subscribed.containsKey(w.symbol) && !refused.containsKey(w.symbol)) {
-                    subscribe(w);
+            // Each step can take as long as an answer, and what is wanted can change meanwhile. New ones always go first,
+            // because someone is waiting for them.
+            Set<Wanted> tried = new HashSet<>();
+            while (true) {
+                Wanted missing = first(wanted.values(), w -> !subscribed.containsKey(w.symbol) && !refused.containsKey(w.symbol) && !tried.contains(w));
+                // Also when it was dropped and wanted again meanwhile: the new follower needs a full first answer.
+                Wanted old = missing != null ? null : first(subscribed.values(), w -> wanted.get(w.symbol) != w);
+                if (missing != null) {
+                    tried.add(missing);
+                    subscribe(missing);
+                } else if (old != null) {
+                    subscribed.remove(old.symbol);
+                    link.unsubscribe(stream, old.symbol);
+                } else {
+                    break;
                 }
             }
             failures = 0;
@@ -196,6 +228,10 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
                 retry(reason(e));
             }
         }
+    }
+
+    private static Wanted first(Collection<Wanted> from, Predicate<Wanted> test) {
+        return from.stream().filter(test).findFirst().orElse(null);
     }
 
     private void subscribe(Wanted w) throws Exception {
@@ -225,8 +261,10 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
     }
 
     private void retry(String reason) {
+        // A connection that was fine until now gets another one at once. One that keeps failing has to wait longer each time.
+        boolean steady = stream != null && System.nanoTime() - connectedAt > patience.steady.toNanos();
         disconnect();
-        long delay = Math.min(30_000, firstRetry.toMillis() << Math.min(failures++, 5));
+        long delay = steady ? 0 : Math.min(30_000, firstRetry.toMillis() << Math.min(failures++, 5));
         states(FeedEvent.Status.RECONNECTING, reason);
         later(delay);
     }
@@ -247,7 +285,7 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
         if (stream == null) {
             return;
         }
-        if (stream.silence().compareTo(DEAD_AFTER) > 0) {
+        if (stream.silence().compareTo(stream.answersPings() ? patience.dead : patience.unknown) > 0) {
             retry("no answer from the server");
         } else {
             stream.ping();

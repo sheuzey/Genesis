@@ -286,4 +286,44 @@ class LiveQuoteTest {
         bids(350, 200, 0);
         asks(0, 100, 70, 500);
     }
+
+    /** Whether the depth counts as stopped this long from now. */
+    private boolean lateIn(long millis) {
+        return m.isDepthLate(System.nanoTime() + millis * 1_000_000);
+    }
+
+    @Test
+    void depthIsLateWhenThePriceMovedAndSchwabSaysNothing() {
+        schwab(0, "10.00", "10.02", "10.01");
+        m.on(quote(100, "10.00", 40, "10.02", 40));
+        assertFalse(lateIn(60_000), "nothing moved, so silence is fine");
+        m.on(quote(300, "10.03", 40, "10.05", 40));
+        assertFalse(lateIn(2_000), "Schwab needs about a second");
+        assertTrue(lateIn(3_100));
+        m.on(quote(900, "10.04", 40, "10.06", 40));
+        assertTrue(lateIn(3_100), "more moves do not give it more time");
+        schwab(950, "10.04", "10.06", "10.05");
+        assertFalse(lateIn(60_000));
+    }
+
+    @Test
+    void anythingFromSchwabGivesItTimeAgain() throws Exception {
+        schwab(0, "10.00", "10.02", "10.01");
+        m.on(quote(300, "10.03", 40, "10.05", 40));
+        long moved = System.nanoTime();
+        Thread.sleep(50);
+        m.onBook(new Book("NYSE_BOOK", "X", List.of(), List.of(), T, Arrival.now()));
+        assertFalse(m.isDepthLate(moved + PriceTrail.KEPT + 10_000_000));
+        assertTrue(lateIn(3_100));
+    }
+
+    @Test
+    void depthIsNotLateWithoutALiveQuoteToCompare() {
+        schwab(0, "10.00", "10.02", "10.01");
+        m.on(quote(300, "10.03", 40, "10.05", 40));
+        m.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "", Instant.now()));
+        assertFalse(lateIn(60_000));
+        m.on(quote(400, "0", 0, "10.02", 40));
+        assertFalse(lateIn(60_000), "one side is empty and the other the same");
+    }
 }

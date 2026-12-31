@@ -36,6 +36,7 @@ public final class TextSocket implements AutoCloseable {
     private WebSocket socket;
     private volatile boolean closing;
     private volatile long lastFrameNanos = System.nanoTime();
+    private volatile boolean answersPings;
 
     private TextSocket(String name, Handler handler) {
         worker = Thread.ofPlatform().name(name).daemon().unstarted(() -> deliver(handler));
@@ -64,6 +65,11 @@ public final class TextSocket implements AutoCloseable {
     /** How long since anything arrived. */
     public Duration silence() {
         return Duration.ofNanos(System.nanoTime() - lastFrameNanos);
+    }
+
+    /** Whether the server has ever answered a {@link #ping}. If not, silence may only mean that there is no news. */
+    public boolean answersPings() {
+        return answersPings;
     }
 
     /** Asks the server for a sign of life. A failure shows up as growing {@link #silence()}. */
@@ -143,6 +149,7 @@ public final class TextSocket implements AutoCloseable {
         @Override
         public CompletionStage<?> onPong(WebSocket ws, ByteBuffer message) {
             frameSeen();
+            answersPings = true;
             ws.request(1);
             return null;
         }

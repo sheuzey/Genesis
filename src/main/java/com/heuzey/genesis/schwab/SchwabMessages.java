@@ -64,7 +64,19 @@ final class SchwabMessages {
             BigDecimal price = level.path("0").decimalValue(BigDecimal.ZERO);
             long size = level.path("1").asLong(0);
             if (price.signum() > 0 && size > 0) {
-                result.add(new DepthListener.Level(Px.of(price), size));
+                result.add(new DepthListener.Level(Px.of(price), size, venues(level.path("3"))));
+            }
+        }
+        return result;
+    }
+
+    /** VERIFY: the names are the same in both books, for an exchange that is in both. */
+    private static List<DepthListener.Venue> venues(JsonNode list) {
+        List<DepthListener.Venue> result = new ArrayList<>(list.size());
+        for (JsonNode venue : list) {
+            String name = venue.path("0").asString("");
+            if (!name.isEmpty()) {
+                result.add(new DepthListener.Venue(name, venue.path("1").asLong(0)));
             }
         }
         return result;

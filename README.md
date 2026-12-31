@@ -25,9 +25,10 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 ## What it does
 
 **Ladder**
-- Market depth added up at each price, from the NYSE and Nasdaq books. Schwab sends it about once a second.
+- Market depth added up at each price, from the NYSE and Nasdaq books. Schwab sends it about once a second. An exchange that is in both books counts once.
 - The best bid, best ask and last price live from Alpaca's feed of all exchanges, or from Schwab when that is newer. The order buttons use the same prices.
 - In a fast market, Alpaca's live quote wins over depth from Schwab that is out of date. Prices that the market went through disappear, and stay away if it comes back, until Schwab sends newer depth or 3 seconds have passed. After each change of the best bid or ask, its row shows only Alpaca's shares, which are those of one exchange, until Schwab catches up about a second later. While the price stands, it shows the combined shares from Schwab's books. This needs Alpaca's feed of all exchanges.
+- If Schwab's depth stops, it disappears and the top of the ladder says `NO DEPTH: SCHWAB IS SILENT`, because old depth looks just like live depth. That is the case when the best bid or ask changed and Schwab sent nothing about the stock for 3 seconds, or when its server does not answer for 5 seconds. Alpaca's best bid and ask stay. The depth comes back with Schwab's next message, and after 10 seconds without an answer Genesis connects again.
 - Row steps from $0.01 to $100
 - Recenters every 4 seconds, except while the mouse is over it. The Center button also returns to one-cent rows.
 - Your average price highlighted in yellow, and your profit or loss at every price
@@ -56,6 +57,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - A bell and a green message with the price whenever an order fills, simulated or real. Orders placed in thinkorswim count too.
 - Long and short positions. Genesis does not check whether a stock can be sold short: a short sale goes out like any other order, and if Schwab refuses it, the ladder shows its reason.
 - A badge at the top of the ladder says whether the stock is easy to borrow (green), hard to borrow (amber, with the rate for a year) or not available to borrow (red). `SSR` means that the short sale restriction is on: the exchanges then only take short sales with a limit above the bid. The badges are only for your information.
+- Simulated orders fill at the prices on the ladder: at Alpaca's live quotes with its feed of all exchanges, otherwise at Schwab's. Each quote fills at most 300 shares of an order, so larger orders fill in parts.
 - Pre-market, regular and after-hours sessions
 
 **Blotter**
@@ -104,9 +106,10 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - If one of the sources fails, the panel says so and the others carry on.
 
 **Time & Sales**
-- Trades at or above the ask in green, at or below the bid in red
+- Trades at or above the ask in green, at or below the bid in red. Both come from Alpaca, and each trade counts against the bid and ask at the moment it happened, also if newer ones are here already or the trade is reported some seconds late. Alpaca does not send the side of a trade itself. A trade stays white if it is between the two, or if it is reported so late that its quote is not known any more (over about 15 seconds).
 - Minimum size filter
 - Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
+- Says "No answer, trades may be missing" when Alpaca's server does not answer for 5 seconds. After 10 seconds Genesis connects again.
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
