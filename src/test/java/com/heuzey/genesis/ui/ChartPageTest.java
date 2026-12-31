@@ -9,6 +9,7 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.Stage;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -52,8 +53,8 @@ class ChartPageTest {
         }));
     }
 
-    @Test
-    void theCrosshairIsGoneOnlyWhileTheNewestCandlesChange() throws Exception {
+    /** A chart with this many candles, all in view. */
+    private void open(int count) throws Exception {
         Fx.run(() -> {
             web = new WebView();
             engine = web.getEngine();
@@ -66,8 +67,19 @@ class ChartPageTest {
         ask("""
                 const candle = (i, close) => [1000000 + 60 * i, 100, 102, 98, close, 1000, 0, 1];
                 setup([{kind: 'VOLUME', name: 'Volume', color: '#888', column: 8}], {volume: 0.2, macd: 0.2});
-                show([...Array(200).keys()].map(i => candle(i, 101)), true, 2, true, 0, 0);""");
+                const all = count => [...Array(count).keys()].map(i => candle(i, 101));
+                show(all(""" + count + "), true, 2, true, 0, 0);");
         until("the view", () -> (boolean) ask("chart.timeScale().getVisibleLogicalRange() !== null && candles.priceToCoordinate(100) !== null"));
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        Fx.run(stage::close);
+    }
+
+    @Test
+    void theCrosshairIsGoneOnlyWhileTheNewestCandlesChange() throws Exception {
+        open(200);
         ask("""
                 let gone = 0, put = null;
                 const clear = chart.clearCrosshairPosition.bind(chart), set = chart.setCrosshairPosition.bind(chart);
@@ -91,7 +103,7 @@ class ChartPageTest {
         }
         assertEquals(99.5, ((Number) ask("rows[199][CLOSE]")).doubleValue());
         // All new rows, and then again only the newest.
-        ask("show([...Array(200).keys()].map(i => candle(i, 101)), true, 2, false, 0, 0)");
+        ask("show(all(200), true, 2, false, 0, 0)");
         assertEquals(where, ask(WHERE));
         ask("put = null; update([candle(199, 99.6)])");
         assertEquals(4, ask("gone"));
@@ -101,6 +113,46 @@ class ChartPageTest {
         ask("update([candle(199, 99.7)])");
         assertEquals(4, ask("gone"));
         assertEquals(false, ask("lifted"));
-        Fx.run(stage::close);
+    }
+
+    /** The row of the numbers at the top left, the one with the crosshair, and the one under the mouse. */
+    private static final String ROWS = "[pointed, places.get(aimed), chart.timeScale().coordinateToLogical(300)].join(' ')";
+
+    private void addUnderARestingMouse(int from, int count) throws Exception {
+        // Where the library has the crosshair, which it does not tell: the last time that it was put somewhere or told about.
+        ask("""
+                let aimed = null;
+                const set = chart.setCrosshairPosition.bind(chart);
+                chart.setCrosshairPosition = (price, time, series) => {
+                    aimed = time;
+                    set(price, time, series);
+                };
+                chart.subscribeCrosshairMove(e => aimed = e.time ?? aimed);""");
+        moveUntil("pointed !== null", 300);
+        String mouse = (String) ask(WHERE);
+        for (int i = from; i < from + count; i++) {
+            ask("update([candle(" + i + ", 101)])");
+            until("the crosshair to be on the candle under the mouse, and the numbers to be that one's: " + ask(ROWS) + " after row " + i,
+                    () -> ((String) ask(ROWS)).matches("(\\d+) \\1 \\1"));
+            assertEquals(mouse, ask(WHERE));
+        }
+        // The same with all rows anew.
+        ask("show(all(" + (from + count + 1) + "), true, 2, false, 0, 0)");
+        until("the crosshair to be right after new rows: " + ask(ROWS), () -> ((String) ask(ROWS)).matches("(\\d+) \\1 \\1"));
+        assertEquals(mouse, ask(WHERE));
+    }
+
+    @Test
+    void theNumbersFollowWhenCandlesMoveUnderTheMouse() throws Exception {
+        open(70);
+        ask("chart.timeScale().setVisibleLogicalRange({from: 30, to: 74})");
+        until("the zoom", () -> (boolean) ask("chart.timeScale().getVisibleLogicalRange().from > 25"));
+        addUnderARestingMouse(70, 5);
+    }
+
+    @Test
+    void theCrosshairStaysWithTheMouseWhenCandlesGetNarrower() throws Exception {
+        open(60);
+        addUnderARestingMouse(60, 20);
     }
 }

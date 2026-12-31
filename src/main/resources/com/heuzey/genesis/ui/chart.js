@@ -241,7 +241,12 @@ function setup(chosen, newHeights) {
         }
         const place = e.time === undefined ? undefined : places.get(e.time);
         pointed = place === undefined ? null : place;
-        cross = e.point ? {...e.point, pane: e.paneIndex ?? 0} : null;
+        if (!e.point) {
+            cross = null;
+        } else if (e.sourceEvent) {
+            // Otherwise it is not from the mouse, but the middle of the candle where the crosshair was put.
+            cross = {...e.point, pane: e.paneIndex ?? 0};
+        }
         // What the user draws comes first.
         hover(cross && !tool && !drag && !near ? curveAt(cross) : null);
         legend();
@@ -429,17 +434,15 @@ function show(all, isIntraday, decimals, jump, earlier, later) {
     back = null;
     remember();
     go(true);
-    const aim = held && aimAt(held);
-    if (aim) {
-        chart.setCrosshairPosition(...aim);
-        // The library only tells about moves of the mouse.
-        cross = held;
-    }
+    putBack(held);
     refresh();
     tell();
     legend();
-    // Once more when the panes have their heights.
-    requestAnimationFrame(legend);
+    // Once more when the panes have their heights and the view has moved.
+    requestAnimationFrame(() => {
+        putBack(cross);
+        legend();
+    });
 }
 
 /** How many rows the chart has in all, with those that only the app has. */
@@ -629,6 +632,16 @@ function aimAt(point) {
     return row && price !== null ? [price, row[TIME], series] : null;
 }
 
+/** Puts the crosshair back to where the mouse is. The library only tells about moves of the mouse, so the rest must follow here. */
+function putBack(point) {
+    const aim = point && aimAt(point);
+    if (aim) {
+        chart.setCrosshairPosition(...aim);
+        cross = point;
+        pointed = places.get(aim[1]);
+    }
+}
+
 /** Changes the newest rows, or adds some. */
 function update(changed) {
     const count = rows.length, view = look();
@@ -666,11 +679,15 @@ function update(changed) {
     }
     current();
     if (held) {
-        const aim = aimAt(held);
-        if (aim) {
-            chart.setCrosshairPosition(...aim);
-        }
+        putBack(held);
         lifted = false;
+        if (rows.length !== count) {
+            // The candles only move with the next frame, and then another one can be under the mouse.
+            requestAnimationFrame(() => {
+                putBack(cross);
+                legend();
+            });
+        }
     }
     pointAt(near);
     legend();
