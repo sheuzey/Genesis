@@ -12,10 +12,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KeptConnectionTest {
@@ -77,6 +81,89 @@ class KeptConnectionTest {
     }, Duration.ofMillis(10));
 
     KeptConnectionTest() throws IOException {
+    }
+
+    private static KeptConnection.Patience patience(int silent, int dead, int unknown, int steady) {
+        return new KeptConnection.Patience(Duration.ofMillis(20), Duration.ofMillis(silent), Duration.ofMillis(dead), Duration.ofMillis(unknown),
+                Duration.ofMillis(steady));
+    }
+
+    private final CountDownLatch busy = new CountDownLatch(1);
+
+    /** Writes down what is asked, in order. The symbol BUSY takes until its latch opens. */
+    private KeptConnection<Stream> logging(List<String> log, Duration firstRetry, KeptConnection.Patience patience) {
+        return new KeptConnection<>("test-control", new KeptConnection.Link<>() {
+            @Override
+            public Stream connect(KeptConnection.Session session) throws Exception {
+                log.add("connect");
+                return new Stream(server.uri("/"));
+            }
+
+            @Override
+            public void subscribe(Stream stream, String symbol) throws Exception {
+                log.add("+" + symbol);
+                if (symbol.equals("BUSY")) {
+                    busy.await();
+                }
+            }
+
+            @Override
+            public void unsubscribe(Stream stream, String symbol) {
+                log.add("-" + symbol);
+            }
+
+            @Override
+            public boolean isRefusal(Exception e) {
+                return true;
+            }
+        }, firstRetry, patience);
+    }
+
+    @Test
+    void aServerThatHangsIsNoticedAndThenReplaced() throws Exception {
+        List<String> log = new CopyOnWriteArrayList<>();
+        // A first retry of a minute shows that a connection that was fine is replaced at once.
+        try (KeptConnection<Stream> kept = logging(log, Duration.ofMinutes(1), patience(200, 600, 60_000, 100))) {
+            kept.follow("A", s -> { });
+            Wait.until("the connection", () -> log.equals(List.of("connect", "+A")));
+            Thread.sleep(500);
+            assertFalse(kept.isSilent(), "it answers pings although nothing else comes");
+            server.answersPings(false);
+            Wait.until("the silence", kept::isSilent);
+            assertEquals(List.of("connect", "+A"), log, "it may still come back by itself");
+            Wait.until("a new connection", () -> log.equals(List.of("connect", "+A", "connect", "+A")));
+            assertFalse(kept.isSilent());
+        }
+    }
+
+    @Test
+    void aServerThatNeverAnswersPingsGetsMoreTime() throws Exception {
+        server.answersPings(false);
+        List<String> log = new CopyOnWriteArrayList<>();
+        try (KeptConnection<Stream> kept = logging(log, Duration.ofMillis(10), patience(50, 100, 700, 60_000))) {
+            kept.follow("A", s -> { });
+            Wait.until("the connection", () -> log.contains("+A"));
+            Thread.sleep(300);
+            assertFalse(kept.isSilent(), "it may just have nothing to say");
+            assertEquals(List.of("connect", "+A"), log);
+            Wait.until("a new connection", () -> log.size() >= 4);
+        }
+    }
+
+    @Test
+    void theNewSymbolIsAskedForBeforeTheOldOneIsDropped() throws Exception {
+        List<String> log = new CopyOnWriteArrayList<>();
+        try (KeptConnection<Stream> kept = logging(log, Duration.ofMillis(10), KeptConnection.Patience.NORMAL)) {
+            kept.follow("OLD", s -> { });
+            Wait.until("the old one", () -> log.contains("+OLD"));
+            kept.follow("BUSY", s -> { });
+            Wait.until("something to do", () -> log.contains("+BUSY"));
+            kept.unfollow("OLD");
+            kept.follow("NEW", s -> { });
+            busy.countDown();
+            Wait.until("both", () -> log.size() == 5);
+            assertEquals(List.of("connect", "+OLD", "+BUSY", "+NEW", "-OLD"), log);
+        }
     }
 
     @AfterEach

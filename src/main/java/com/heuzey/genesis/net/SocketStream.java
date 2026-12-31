@@ -29,6 +29,11 @@ public abstract class SocketStream implements AutoCloseable {
         return socket.silence();
     }
 
+    /** Whether the server answers {@link #ping}, so that {@link #silence} means trouble. */
+    public final boolean answersPings() {
+        return socket.answersPings();
+    }
+
     @Override
     public final void close() {
         socket.close();

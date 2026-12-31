@@ -46,6 +46,12 @@ public final class FakeWebSocketServer implements AutoCloseable {
             out.flush();
         }
 
+        private synchronized void pong(byte[] data) throws IOException {
+            out.write(new byte[]{(byte) 0x8a, (byte) data.length});
+            out.write(data);
+            out.flush();
+        }
+
         /** Ends the connection with a reason. */
         public synchronized void close(int code) throws IOException {
             out.write(new byte[]{(byte) 0x88, 2, (byte) (code >> 8), (byte) code});
@@ -57,6 +63,7 @@ public final class FakeWebSocketServer implements AutoCloseable {
         }
     }
 
+    private volatile boolean answersPings = true;
     private final ServerSocket server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
 
     public FakeWebSocketServer(Script script) throws IOException {
@@ -76,7 +83,12 @@ public final class FakeWebSocketServer implements AutoCloseable {
         return URI.create("ws://127.0.0.1:" + server.getLocalPort() + path);
     }
 
-    private static void serve(Socket socket, Script script) {
+    /** Off for a server that hangs while its connection stays open. */
+    public void answersPings(boolean on) {
+        answersPings = on;
+    }
+
+    private void serve(Socket socket, Script script) {
         try (socket) {
             DataInputStream in = new DataInputStream(socket.getInputStream());
             StringBuilder head = new StringBuilder();
@@ -104,6 +116,9 @@ public final class FakeWebSocketServer implements AutoCloseable {
                 }
                 if (opcode == 8) {
                     return;
+                }
+                if (opcode == 9 && answersPings) {
+                    c.pong(data);
                 }
                 if (opcode == 1) {
                     script.received(c, new String(data, StandardCharsets.UTF_8));

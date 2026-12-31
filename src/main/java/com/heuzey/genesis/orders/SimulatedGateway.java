@@ -9,9 +9,13 @@ import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
+import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
+import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.feed.TradeFeed;
+import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.orders.OrderRequest.Type;
 
 import java.math.BigDecimal;
@@ -72,6 +76,66 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private record Watch(String symbol, DepthListener listener) {
     }
 
+    /** How long the live quotes of a stock still come after its last order, in nanoseconds. Another order often follows. */
+    private static final long LINGER = 60_000_000_000L;
+
+    /** The market of one stock, from the same two feeds and by the same rules as on the ladder. */
+    private final class Market implements TradeListener {
+        private final String symbol;
+        private final MarketState state;
+        /** Schwab's newest quote. Every window that shows the stock passes it on. */
+        private Top broker;
+        /** The quote that the orders last filled from: one of Schwab's, or a live one. */
+        private Object used;
+        /** Whether the live quotes come too, and until when. Guarded by {@link #markets}. */
+        private boolean live;
+        private long until;
+
+        Market(String symbol, boolean everyExchange) {
+            this.symbol = symbol;
+            state = new MarketState(everyExchange);
+        }
+
+        void onTop(Top top) {
+            boolean filled = false;
+            synchronized (this) {
+                if (top != broker) {
+                    broker = top;
+                    state.onTop(top);
+                    filled = use();
+                }
+            }
+            if (filled) {
+                refresh();
+            }
+        }
+
+        @Override
+        public void on(FeedEvent event) {
+            boolean filled;
+            synchronized (this) {
+                state.on(event);
+                // When the live quotes stop, the next one of Schwab counts, and not its last one again.
+                filled = !(event instanceof FeedEvent.State) && use();
+            }
+            if (filled) {
+                refresh();
+            }
+        }
+
+        /** Returns true if it changed any order. */
+        private boolean use() {
+            Top now = state.top();
+            if (now == null) {
+                return false;
+            }
+            Object from = state.live() != null ? state.live() : broker;
+            boolean isNew = from != used;
+            used = from;
+            return quote(now, isNew);
+        }
+    }
+
     private final SessionClock clock;
     private final Duration delay;
     private final long mostPerQuote;
@@ -80,6 +144,10 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private final Map<String, Working> all = new LinkedHashMap<>();
     private final Map<String, Held> holdings = new HashMap<>();
     private final Map<String, DepthListener.Top> quotes = new HashMap<>();
+    /** The stocks that a window shows. */
+    private final Map<String, Market> markets = new HashMap<>();
+    /** Null if it does not have the best quote of the whole market. */
+    private volatile TradeFeed trades;
     /** By symbol, also of those that no window shows any more. */
     private final Map<String, BigDecimal> lastPrices = new HashMap<>();
     private final Map<String, DepthListener.Shorting> shorting = new HashMap<>();
@@ -106,7 +174,59 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         this.clock = clock;
         this.delay = delay;
         this.mostPerQuote = mostPerQuote;
-        timer.scheduleWithFixedDelay(this::refresh, 1, 1, TimeUnit.SECONDS);
+        timer.scheduleWithFixedDelay(() -> {
+            refresh();
+            followOrders(System.nanoTime());
+        }, 1, 1, TimeUnit.SECONDS);
+    }
+
+    /**
+     * The same, and orders also fill from the live quotes of a trade feed of all exchanges. Otherwise they would fill at
+     * prices of a second ago, which the ladder does not show any more.
+     */
+    public DepthFeed watching(DepthFeed inner, TradeFeed live) {
+        trades = live.info().hasEveryExchange() ? live : null;
+        return watching(inner);
+    }
+
+    private Market market(String symbol) {
+        synchronized (markets) {
+            return markets.computeIfAbsent(symbol, s -> new Market(s, trades != null));
+        }
+    }
+
+    /** Only stocks with orders need live quotes here. The blotter shows many others. */
+    private void follow(String symbol) {
+        synchronized (markets) {
+            Market m = markets.get(symbol);
+            if (m != null && trades != null) {
+                m.until = System.nanoTime() + LINGER;
+                if (!m.live) {
+                    m.live = true;
+                    // Says at once what is already known.
+                    trades.subscribe(symbol, m);
+                }
+            }
+        }
+    }
+
+    /** Follows the stocks that have orders, also if no window showed them for a while, and ends those that had none for long. */
+    void followOrders(long now) {
+        Set<String> busy = new HashSet<>();
+        synchronized (this) {
+            working.values().forEach(w -> busy.add(w.request.symbol()));
+        }
+        busy.forEach(this::follow);
+        synchronized (markets) {
+            markets.values().stream().filter(m -> !busy.contains(m.symbol) && now - m.until > 0).forEach(this::end);
+        }
+    }
+
+    private void end(Market m) {
+        if (m.live) {
+            m.live = false;
+            trades.unsubscribe(m);
+        }
     }
 
     /** Passes a depth feed through unchanged, while filling orders from its quotes. */
@@ -124,7 +244,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                     @Override
                     public void onTop(Top top) {
                         listener.onTop(top);
-                        quote(top);
+                        market(symbol).onTop(top);
                     }
 
                     @Override
@@ -169,10 +289,21 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
                 }
                 inner.unsubscribe(watch.listener);
                 if (watches.values().stream().noneMatch(w -> w.symbol.equals(watch.symbol))) {
+                    synchronized (markets) {
+                        Market gone = markets.remove(watch.symbol);
+                        if (gone != null) {
+                            end(gone);
+                        }
+                    }
                     synchronized (SimulatedGateway.this) {
                         quotes.remove(watch.symbol);
                     }
                 }
+            }
+
+            @Override
+            public boolean isSilent() {
+                return inner.isSilent();
             }
 
             @Override
@@ -185,6 +316,11 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     /** The next place or replace gets no answer. */
     synchronized void loseNext(boolean arrives) {
         loseNext = arrives;
+    }
+
+    /** A quote that has not reached the window yet. */
+    void quote(Top top) {
+        market(top.symbol()).onTop(top);
     }
 
     synchronized void rejectNext(String reason) {
@@ -210,6 +346,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     }
 
     private Result take(String replaced, OrderRequest r) {
+        follow(r.symbol());
         pause();
         Runnable before;
         synchronized (this) {
@@ -321,24 +458,23 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         return Boolean.TRUE.equals(s.restricted()) && !above ? "Short sale restriction in effect" : null;
     }
 
-    void quote(DepthListener.Top top) {
-        boolean changed;
-        synchronized (this) {
-            if (quotes.put(top.symbol(), top) == top) {
-                // Another window follows the same symbol. A quote must not fill orders twice.
-                return;
-            }
-            if (top.last() > 0) {
-                lastPrices.put(top.symbol(), Px.toDecimal(top.last()));
-            }
-            changed = false;
-            for (Working w : new ArrayList<>(working.values())) {
+    /**
+     * Returns true if any order changed.
+     *
+     * @param isNew whether the bid and ask are. If not, only the last price is, which can trigger stops. A quote must not fill orders twice
+     */
+    private synchronized boolean quote(Top top, boolean isNew) {
+        quotes.put(top.symbol(), top);
+        if (top.last() > 0) {
+            lastPrices.put(top.symbol(), Px.toDecimal(top.last()));
+        }
+        boolean changed = false;
+        for (Working w : new ArrayList<>(working.values())) {
+            if (isNew || w.request.type() == Type.STOP && !w.triggered) {
                 changed |= update(top.symbol(), w);
             }
         }
-        if (changed) {
-            refresh();
-        }
+        return changed;
     }
 
     /** Expires an order, or fills it from the latest quote. Returns true if anything changed. */

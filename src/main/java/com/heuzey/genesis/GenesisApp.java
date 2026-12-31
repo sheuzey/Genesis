@@ -247,7 +247,7 @@ public class GenesisApp extends Application {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
-        DepthFeed watched = broker.watching(depth);
+        DepthFeed watched = broker.watching(depth, trades);
         closing.addAll(0, List.of(trades, watched, desk, broker));
         Book pretend = new Book("Simulated", false, broker, () -> desk);
         List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));

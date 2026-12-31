@@ -73,6 +73,8 @@ class SchwabFeedsTest {
     /** Schwab's answer to a request for news: 0 for yes, -1 for none at all. */
     private volatile int newsAnswer;
     private final AtomicInteger connections = new AtomicInteger();
+    /** What came to the stream. One message can hold several requests. */
+    private final AtomicInteger messages = new AtomicInteger();
     private volatile int orderStatus = 200;
     private volatile String orders = ORDERS;
     /** Schwab answers about the position once this is open. */
@@ -97,7 +99,13 @@ class SchwabFeedsTest {
 
             @Override
             public void received(Connection c, String text) throws Exception {
-                JsonNode r = Json.MAPPER.readTree(text).path("requests").path(0);
+                messages.incrementAndGet();
+                for (JsonNode r : Json.MAPPER.readTree(text).path("requests")) {
+                    answer(c, r);
+                }
+            }
+
+            private void answer(Connection c, JsonNode r) throws Exception {
                 requests.add(r.path("service").asString() + " " + r.path("command").asString() + " "
                         + r.path("parameters").path("keys").asString(""));
                 int code = r.path("parameters").path("keys").asString("").equals("REFUSED")
@@ -334,6 +342,7 @@ class SchwabFeedsTest {
         until("live", () -> m.state().status() == Status.LIVE);
         assertEquals(List.of("ADMIN LOGIN ", "ACCT_ACTIVITY SUBS CORREL", "LEVELONE_EQUITIES SUBS TEST",
                 "NYSE_BOOK SUBS TEST", "NASDAQ_BOOK SUBS TEST", "CHART_EQUITY SUBS TEST"), requests);
+        assertEquals(3, messages.get(), "all four of the symbol in one message, so none waits for the others");
         connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"1\":1798483635301,\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[{\"0\":10.03,\"1\":200},{\"0\":0,\"1\":5}]}"));
         connection.send(data("NASDAQ_BOOK", "{\"key\":\"OLD\",\"2\":[{\"0\":99,\"1\":1}],\"3\":[]}"));
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02,\"8\":5000,\"34\":1798483635308,\"35\":1798483635149}"));
@@ -504,8 +513,10 @@ class SchwabFeedsTest {
         assertEquals(200_100, other.top().bid());
 
         requests.clear();
+        int before = messages.get();
         depth.unsubscribe(other);
         until("the end", () -> requests.size() == 4);
+        assertEquals(before + 1, messages.get());
         assertEquals("LEVELONE_EQUITIES UNSUBS OTHER", requests.getFirst());
         assertEquals(Status.LIVE, m.state().status());
     }
@@ -530,6 +541,33 @@ class SchwabFeedsTest {
         until("the new ask", () -> second.top().ask() == 100_400);
         assertEquals(100_300, m.top().ask());
         assertEquals(before, requests.size());
+    }
+
+    @Test
+    void anExchangeInBothBooksCountsOnce() throws Exception {
+        MarketState m = new MarketState();
+        depth.subscribe("TEST", m);
+        until("live", () -> m.state().status() == Status.LIVE);
+        connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":500,\"2\":2,\"3\":[{\"0\":\"NYSE\",\"1\":300,\"2\":1},{\"0\":\"ARCX\",\"1\":200,\"2\":2}]}],\"3\":[]}"));
+        connection.send(data("NASDAQ_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":300,\"2\":2,\"3\":[{\"0\":\"NSDQ\",\"1\":100,\"2\":1},{\"0\":\"ARCX\",\"1\":200,\"2\":2}]}],\"3\":[]}"));
+        until("both books", () -> m.books().size() == 2);
+        assertEquals(300 + 200 + 100, m.books().stream().flatMap(b -> b.bids().stream()).mapToLong(DepthListener.Level::size).sum());
+    }
+
+    @Test
+    void whatSchwabRefusedIsNotEndedEither() throws Exception {
+        refuseMinutes = true;
+        MarketState m = new MarketState();
+        MarketState other = new MarketState();
+        depth.subscribe("TEST", m);
+        depth.subscribe("OTHER", other);
+        until("live", () -> m.state().status() == Status.LIVE && other.state().status() == Status.LIVE);
+        requests.clear();
+        depth.unsubscribe(other);
+        until("the end", () -> requests.size() >= 3);
+        depth.subscribe("THIRD", other);
+        until("the third", () -> other.state().status() == Status.LIVE && requests.contains("CHART_EQUITY SUBS THIRD"));
+        assertFalse(requests.contains("CHART_EQUITY UNSUBS OTHER"));
     }
 
     @Test

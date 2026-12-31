@@ -54,6 +54,9 @@ final class LadderCanvas extends RowCanvas {
     private static final Color HALT = Color.web(Look.HALT);
     private static final Color HALT_ROW = Color.web(Look.HALT, 0.2);
 
+    private static final Color SILENT = Color.web(Look.AMBER_SHADE);
+    private static final Color SILENT_TEXT = Color.web(Look.AMBER);
+
     private static final Color GHOST_BLOCKED = Color.web("#6e7681");
     private static final Color MISFIT = Color.web(Look.WARNING);
     private static final Color FLASH = Color.web(Look.WARNING, 0.35);
@@ -120,10 +123,11 @@ final class LadderCanvas extends RowCanvas {
      * @param dragged ID of the order being dragged, or null
      * @param top     null if there is no quote
      * @param hover   row under the mouse, or -1
+     * @param silent  whether there is no depth because Schwab stopped sending it
      * @param message shown instead of prices while there are none
      */
     void draw(LadderGrid grid, Depth depth, Top top, Levels levels, List<Halt.Level> halt, List<Order> orders, Position position, Session session, int hover,
-              int flash, Ghost ghost, String dragged, String message) {
+              int flash, Ghost ghost, String dragged, boolean silent, String message) {
         GraphicsContext g = graphics();
         double w = getWidth();
         double h = getHeight();
@@ -166,9 +170,16 @@ final class LadderCanvas extends RowCanvas {
         g.setFill(BACKGROUND);
         g.fillRect(0, 0, w, HEADER);
         header(g, "BUY ORDERS", 0, buyEnd);
-        header(g, "BID SIZE", buyEnd, bidEnd);
-        header(g, "PRICE", bidEnd, priceEnd);
-        header(g, "ASK SIZE", priceEnd, askEnd);
+        if (silent) {
+            // In the header, so that nothing on the ladder moves.
+            g.setFill(SILENT);
+            g.fillRect(buyEnd, 0, askEnd - buyEnd, HEADER);
+            text(g, LABELS, SILENT_TEXT, TextAlignment.CENTER, "NO DEPTH: SCHWAB IS SILENT", (buyEnd + askEnd) / 2, HEADER / 2, askEnd - buyEnd - 4);
+        } else {
+            header(g, "BID SIZE", buyEnd, bidEnd);
+            header(g, "PRICE", bidEnd, priceEnd);
+            header(g, "ASK SIZE", priceEnd, askEnd);
+        }
         header(g, "SELL ORDERS", askEnd, sellEnd);
         header(g, position != null && ghost != null && ghost.shares() != 0 ? "IF FILLED" : "P/L", sellEnd, w);
         g.setStroke(LINE);

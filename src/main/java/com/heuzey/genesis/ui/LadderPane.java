@@ -84,6 +84,8 @@ public final class LadderPane extends BorderPane {
     private long drawnDrawings = -1;
     /** When the depth was last put together, in nanoseconds. */
     private long drawnDepth = System.nanoTime();
+    /** Whether Schwab's depth has stopped. Old depth looks just like live depth, so it is not shown then. */
+    private boolean silent;
     private LadderCanvas.Levels levels;
     private Session session;
     /** When the parts around the ladder are due again. */
@@ -485,15 +487,17 @@ public final class LadderPane extends BorderPane {
             levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()));
             dirty = true;
         }
-        if (market.settledSince(drawnDepth)) {
+        boolean nowSilent = feed.isSilent() || market.isDepthLate();
+        if (nowSilent != silent || market.settledSince(drawnDepth)) {
+            silent = nowSilent;
             dirty = true;
         }
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
             drawnDepth = System.nanoTime();
-            depth.rebuild(market.books(), grid, market.live());
+            depth.rebuild(silent ? List.of() : market.books(), grid, market.live());
             AccountFeed.Snapshot account = orders().account();
             canvas.draw(grid, depth, top, levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
-                    ghost(), press instanceof DragPress d ? d.order.id() : null, message());
+                    ghost(), press instanceof DragPress d ? d.order.id() : null, silent, message());
             if (ordersVersion != drawnOrders) {
                 nextRefresh = 0;
             }

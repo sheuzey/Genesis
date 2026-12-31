@@ -6,13 +6,17 @@ import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.net.SocketStream;
 import com.heuzey.genesis.net.TextSocket;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +24,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /** Schwab's market data stream. Schwab allows one connection per user. */
 public final class SchwabStream extends SocketStream {
@@ -53,6 +59,10 @@ public final class SchwabStream extends SocketStream {
     }
 
     private static final Duration PATIENCE = Duration.ofSeconds(15);
+
+    /** A request that Schwab has yet to answer. */
+    private record Call(String id, String name, CompletableFuture<Void> answer) {
+    }
 
     private final JsonNode info;
     private final Listener listener;
@@ -88,19 +98,46 @@ public final class SchwabStream extends SocketStream {
         return stream;
     }
 
+    private Set<String> symbols(String service) {
+        return subscribed.computeIfAbsent(service, s -> ConcurrentHashMap.newKeySet());
+    }
+
+    /**
+     * Asks for several services in one message. One after the other, the last one would wait for the answers to all before it.
+     * VERIFY: Schwab answers each of them.
+     *
+     * @param fields the fields to ask for, by service
+     * @param extra  the one service that may be refused
+     */
+    void subscribeAll(String symbol, SequencedMap<String, String> fields, String extra) throws Exception {
+        SequencedMap<String, Refused> refused = requestAll(fields.keySet(),
+                service -> symbols(service).isEmpty() ? "SUBS" : "ADD", service -> Map.of("keys", symbol, "fields", fields.get(service)));
+        fields.keySet().stream().filter(service -> !refused.containsKey(service)).forEach(service -> symbols(service).add(symbol));
+        refused.remove(extra);
+        if (!refused.isEmpty()) {
+            throw refused.firstEntry().getValue();
+        }
+    }
+
+    /** Ends several services in one message. Those that Schwab refused are left out. */
+    void unsubscribeAll(String symbol, Collection<String> services) throws Exception {
+        SequencedMap<String, Refused> refused = requestAll(services.stream().filter(service -> symbols(service).contains(symbol)).toList(),
+                service -> "UNSUBS", service -> Map.of("keys", symbol));
+        if (!refused.isEmpty()) {
+            throw refused.firstEntry().getValue();
+        }
+        services.forEach(service -> symbols(service).remove(symbol));
+    }
+
     public void subscribe(String service, String symbol, String fields) throws Exception {
         subscribe(service, symbol, fields, null);
     }
 
     /** @param patience how long to wait for a service that is not essential, which then ends in {@link NoAnswer} */
     void subscribe(String service, String symbol, String fields, Duration patience) throws Exception {
-        Set<String> symbols = subscribed.computeIfAbsent(service, s -> ConcurrentHashMap.newKeySet());
+        Set<String> symbols = symbols(service);
         request(service, symbols.isEmpty() ? "SUBS" : "ADD", Map.of("keys", symbol, "fields", fields), patience);
         symbols.add(symbol);
-    }
-
-    public void unsubscribe(String service, String symbol) throws Exception {
-        unsubscribe(service, symbol, null);
     }
 
     void unsubscribe(String service, String symbol, Duration patience) throws Exception {
@@ -119,28 +156,65 @@ public final class SchwabStream extends SocketStream {
 
     /** @param patience null for a request that the stream is no use without */
     private void request(String service, String command, Map<String, String> parameters, Duration patience) throws Exception {
-        String id = String.valueOf(nextId.getAndIncrement());
-        ObjectNode root = Json.MAPPER.createObjectNode();
-        ObjectNode request = root.putArray("requests").addObject();
-        request.put("service", service).put("requestid", id).put("command", command)
+        ObjectNode message = Json.MAPPER.createObjectNode();
+        Call call = add(message.putArray("requests"), service, command, parameters);
+        try {
+            send(message.toString());
+            await(call, patience == null ? PATIENCE : patience, patience == null);
+        } finally {
+            waiting.remove(call.id);
+        }
+    }
+
+    /** Sends one request to each service in one message. Returns what Schwab refused, once it has answered all. */
+    private SequencedMap<String, Refused> requestAll(Collection<String> services, UnaryOperator<String> command,
+                                                     Function<String, Map<String, String>> parameters) throws Exception {
+        SequencedMap<String, Refused> refused = new LinkedHashMap<>();
+        if (services.isEmpty()) {
+            return refused;
+        }
+        ObjectNode message = Json.MAPPER.createObjectNode();
+        ArrayNode requests = message.putArray("requests");
+        SequencedMap<String, Call> calls = new LinkedHashMap<>();
+        services.forEach(service -> calls.put(service, add(requests, service, command.apply(service), parameters.apply(service))));
+        try {
+            send(message.toString());
+            long end = System.nanoTime() + PATIENCE.toNanos();
+            for (Map.Entry<String, Call> call : calls.entrySet()) {
+                try {
+                    await(call.getValue(), Duration.ofNanos(Math.max(0, end - System.nanoTime())), true);
+                } catch (Refused e) {
+                    refused.put(call.getKey(), e);
+                }
+            }
+        } finally {
+            calls.values().forEach(call -> waiting.remove(call.id));
+        }
+        return refused;
+    }
+
+    private Call add(ArrayNode requests, String service, String command, Map<String, String> parameters) {
+        Call call = new Call(String.valueOf(nextId.getAndIncrement()), service + " " + command, new CompletableFuture<>());
+        ObjectNode request = requests.addObject();
+        request.put("service", service).put("requestid", call.id).put("command", command)
                 .put("SchwabClientCustomerId", info.path("schwabClientCustomerId").asString(""))
                 .put("SchwabClientCorrelId", info.path("schwabClientCorrelId").asString(""));
         ObjectNode p = request.putObject("parameters");
         parameters.forEach(p::put);
+        waiting.put(call.id, call.answer);
+        return call;
+    }
 
-        CompletableFuture<Void> answer = new CompletableFuture<>();
-        waiting.put(id, answer);
+    /** @param needed whether the stream is no use without it */
+    private static void await(Call call, Duration patience, boolean needed) throws Exception {
         try {
-            send(root.toString());
-            answer.get((patience == null ? PATIENCE : patience).toMillis(), TimeUnit.MILLISECONDS);
+            call.answer.get(patience.toMillis(), TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
-            String why = service + " " + command + " failed: " + e.getCause().getMessage();
+            String why = call.name + " failed: " + e.getCause().getMessage();
             throw e.getCause() instanceof Refused ? new Refused(why) : new IOException(why);
         } catch (TimeoutException e) {
-            String why = service + " " + command + " got no answer from Schwab";
-            throw patience == null ? new IOException(why) : new NoAnswer(why);
-        } finally {
-            waiting.remove(id);
+            String why = call.name + " got no answer from Schwab";
+            throw needed ? new IOException(why) : new NoAnswer(why);
         }
     }
 

@@ -181,14 +181,16 @@ class AlpacaTradeFeedTest {
         TapeInbox old = new TapeInbox();
         feed.subscribe("OLD", old);
         until("the first subscription", () -> requests.contains("subscribe OLD"));
-        feed.unsubscribe(old);
+        // As the windows do it.
         feed.subscribe("NEW", inbox);
+        feed.unsubscribe(old);
         until("live", () -> model.state().status() == Status.LIVE);
+        until("the old one to go", () -> requests.size() == 3);
         connection.send("[" + trade("OLD", 1, "99.00") + "," + trade("NEW", 2, "10.00") + "]");
         until("the new trade", () -> model.trades() == 1);
         assertEquals(new BigDecimal("10.00"), model.row(0).price());
         assertEquals(0, old.tradesReceived());
-        assertEquals(List.of("subscribe OLD", "unsubscribe OLD", "subscribe NEW"), requests);
+        assertEquals(List.of("subscribe OLD", "subscribe NEW", "unsubscribe OLD"), requests);
         assertEquals(1, connections.get());
     }
 
