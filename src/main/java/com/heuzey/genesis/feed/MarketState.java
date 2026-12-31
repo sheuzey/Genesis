@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -18,6 +19,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Schwab only sends its depth and quote about once a second, some 0.3 to 0.4 seconds late (measured 2026-12-28). A trade
  * feed of all exchanges has the same quote within about 15 ms. So the bid, the ask and the last price each come from
  * whichever feed has the newer one by the exchange's own time. If one falls behind or is lost, the other takes over.
+ *
+ * <p>The depth only comes from Schwab. In a fast market the trade feed's quote is ahead of it, and then the quote wins
+ * wherever the two overlap: see {@link #books()}.
  */
 public final class MarketState implements DepthListener, TradeListener {
 
@@ -30,6 +34,10 @@ public final class MarketState implements DepthListener, TradeListener {
     /** From the trade feed, or null. */
     private FeedEvent.Quote quote;
     private FeedEvent.Trade trade;
+    private final PriceTrail bidTrail = new PriceTrail();
+    private final PriceTrail askTrail = new PriceTrail();
+    /** When the last change of the best bid or ask no longer counts against the books, in nanoseconds. */
+    private volatile long settles = System.nanoTime();
     private volatile Top top;
     private volatile FeedEvent.Quote live;
     private volatile Shorting shorting;
@@ -113,6 +121,7 @@ public final class MarketState implements DepthListener, TradeListener {
                 boolean same = live != null && Objects.equals(q.bid(), live.bid()) && Objects.equals(q.ask(), live.ask())
                         && q.bidSize() == live.bidSize() && q.askSize() == live.askSize();
                 quote = q;
+                follow(q);
                 changed(same);
             }
             case FeedEvent.Trade t when everyExchange && t.setsLast() -> {
@@ -125,10 +134,24 @@ public final class MarketState implements DepthListener, TradeListener {
             case FeedEvent.State s when s.status() != FeedEvent.Status.LIVE -> {
                 quote = null;
                 trade = null;
+                bidTrail.clear();
+                askTrail.clear();
                 changed(false);
             }
             default -> {
             }
+        }
+    }
+
+    private void follow(FeedEvent.Quote q) {
+        if (q.time() == null) {
+            return;
+        }
+        long now = q.arrival().nanos();
+        boolean bidMoved = q.bid() != null && bidTrail.add(price(q.bid()), q.time(), now);
+        boolean askMoved = q.ask() != null && askTrail.add(price(q.ask()), q.time(), now);
+        if (bidMoved || askMoved) {
+            settles = now + PriceTrail.KEPT;
         }
     }
 
@@ -167,8 +190,46 @@ public final class MarketState implements DepthListener, TradeListener {
         return version.get();
     }
 
+    /**
+     * The depth, without what the trade feed's quotes show to be out of date. A book loses every bid above the lowest best
+     * bid since it was taken, and every ask below the highest best ask: the market went through those prices. If the best
+     * price moved at all since then, it also loses its shares at the best price of now, because {@link #live()} has newer ones.
+     */
     public Collection<Book> books() {
-        return isBroken() ? List.of() : books.values();
+        return books(System.nanoTime());
+    }
+
+    synchronized Collection<Book> books(long now) {
+        return isBroken() ? List.of() : books.values().stream().map(b -> upToDate(b, now)).toList();
+    }
+
+    private Book upToDate(Book b, long now) {
+        if (b.time() == null) {
+            return b;
+        }
+        OptionalLong low = bidTrail.since(b.time(), now).min();
+        OptionalLong high = askTrail.since(b.time(), now).max();
+        if (low.isEmpty() && high.isEmpty()) {
+            return b;
+        }
+        // Only where the quote has shares to show instead.
+        long bid = live == null || live.bidSize() <= 0 ? 0 : price(live.bid());
+        long ask = live == null || live.askSize() <= 0 ? 0 : price(live.ask());
+        return new Book(b.source(), b.symbol(),
+                low.isEmpty() ? b.bids() : b.bids().stream().filter(l -> l.price() <= low.getAsLong() && l.price() != bid).toList(),
+                high.isEmpty() ? b.asks() : b.asks().stream().filter(l -> l.price() >= high.getAsLong() && l.price() != ask).toList(),
+                b.time(), b.arrival());
+    }
+
+    /**
+     * Whether {@link #books()} may have shares again that it left out at that moment, although no message came. Schwab is
+     * silent if a book is the same as before.
+     *
+     * @param then in nanoseconds
+     */
+    public boolean settledSince(long then) {
+        long at = settles;
+        return at - then > 0 && System.nanoTime() - at >= 0;
     }
 
     /** The latest quote, or null if there is none to trust. */

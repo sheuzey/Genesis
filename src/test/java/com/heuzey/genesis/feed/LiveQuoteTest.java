@@ -13,8 +13,10 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Schwab's quote comes about once a second, and the trade feed's at once. */
 class LiveQuoteTest {
@@ -170,5 +172,118 @@ class LiveQuoteTest {
         depth.rebuild(books, grid, new FeedEvent.Quote("X", null, new BigDecimal("10.04"), 0, 40, T, Arrival.now()));
         bids(350, 200, 0);
         asks(0, 0, 70, 500);
+    }
+
+    // The same, with what the quote did since Schwab took the depth
+
+    /** The books from above, as Schwab took them at that moment. */
+    private void booksOf(int millis) {
+        books.forEach(b -> m.onBook(new Book(b.source(), b.symbol(), b.bids(), b.asks(), T.plusMillis(millis), Arrival.now())));
+    }
+
+    private void draw() {
+        depth.rebuild(m.books(), grid, m.live());
+    }
+
+    @Test
+    void whileTheQuoteStandsTheDepthOfAllExchangesShows() {
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        booksOf(0);
+        m.on(quote(200, "10.02", 60, "10.03", 80));
+        draw();
+        bids(350, 200, 0);
+        asks(0, 100, 70, 500);
+    }
+
+    @Test
+    void sharesThatTheMarketWentThroughDoNotComeBackWithThePrice() {
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        booksOf(0);
+        // Down through two prices and up again, all before Schwab's next batch.
+        m.on(quote(100, "10.00", 30, "10.01", 30));
+        m.on(quote(200, "10.02", 60, "10.03", 80));
+        draw();
+        bids(60, 0, 0);
+        asks(0, 80, 70, 500);
+
+        // The same upwards.
+        m.on(quote(300, "10.04", 30, "10.05", 30));
+        m.on(quote(400, "10.02", 60, "10.03", 80));
+        draw();
+        asks(0, 80, 0, 500);
+    }
+
+    @Test
+    void theQuoteReplacesTheOldSharesAtItsPrice() {
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        booksOf(0);
+        m.on(quote(100, "10.01", 40, "10.03", 40));
+        draw();
+        bids(0, 40, 0);
+        asks(0, 100, 70, 500);
+
+        m.on(quote(200, "10.03", 40, "10.05", 90));
+        draw();
+        asks(0, 0, 0, 90);
+    }
+
+    @Test
+    void theDepthThatComesLateIsMeasuredByItsOwnTime() {
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        m.on(quote(300, "10.00", 30, "10.01", 30));
+        m.on(quote(500, "10.02", 60, "10.03", 80));
+        // Taken before all that, although it arrives after it.
+        booksOf(200);
+        draw();
+        bids(60, 0, 0);
+        // And this one after it.
+        booksOf(600);
+        draw();
+        bids(350, 200, 0);
+        asks(0, 100, 70, 500);
+    }
+
+    @Test
+    void aBookThatSchwabDoesNotReplaceIsRightAgain() {
+        long now = System.nanoTime();
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        booksOf(0);
+        assertFalse(m.settledSince(now));
+        m.on(quote(100, "10.00", 30, "10.01", 30));
+        m.on(quote(200, "10.02", 60, "10.03", 80));
+        assertFalse(m.settledSince(now), "too soon");
+        depth.rebuild(m.books(System.nanoTime() + PriceTrail.KEPT), grid, m.live());
+        bids(350, 200, 0);
+        asks(0, 100, 70, 500);
+    }
+
+    @Test
+    void theLadderHearsWhenTheDepthIsRightAgain() {
+        long now = System.nanoTime();
+        long then = now - PriceTrail.KEPT - 1;
+        for (String bid : List.of("10.02", "10.01")) {
+            m.on(new FeedEvent.Quote("X", new BigDecimal(bid), new BigDecimal("10.03"), 40, 40, T, new Arrival(then, Instant.now())));
+        }
+        // More of the same later does not put it off.
+        m.on(quote(100, "10.01", 40, "10.03", 40));
+        assertTrue(m.settledSince(then));
+        assertFalse(m.settledSince(now), "it is drawn already");
+    }
+
+    @Test
+    void withoutTheTradeFeedSchwabsDepthIsWhole() {
+        schwab(0, "10.02", "10.03", "10.02");
+        m.on(quote(0, "10.02", 40, "10.03", 40));
+        booksOf(0);
+        m.on(quote(100, "10.00", 30, "10.01", 30));
+        m.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "gone"));
+        draw();
+        bids(350, 200, 0);
+        asks(0, 100, 70, 500);
     }
 }

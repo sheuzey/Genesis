@@ -51,8 +51,11 @@ final class SchwabMessages {
     private SchwabMessages() {
     }
 
+    /** VERIFY: field 1 is when the snapshot was taken, on the same clock as the quotes. */
     static DepthListener.Book book(String service, JsonNode c, Arrival at) {
-        return new DepthListener.Book(service, c.path("key").asString(""), levels(c.path("2")), levels(c.path("3")), at);
+        long millis = c.path("1").asLong(0);
+        return new DepthListener.Book(service, c.path("key").asString(""), levels(c.path("2")), levels(c.path("3")),
+                millis > 0 ? Instant.ofEpochMilli(millis) : null, at);
     }
 
     private static List<DepthListener.Level> levels(JsonNode list) {

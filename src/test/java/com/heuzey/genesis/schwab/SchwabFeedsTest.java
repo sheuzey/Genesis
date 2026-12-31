@@ -334,7 +334,7 @@ class SchwabFeedsTest {
         until("live", () -> m.state().status() == Status.LIVE);
         assertEquals(List.of("ADMIN LOGIN ", "ACCT_ACTIVITY SUBS CORREL", "LEVELONE_EQUITIES SUBS TEST",
                 "NYSE_BOOK SUBS TEST", "NASDAQ_BOOK SUBS TEST", "CHART_EQUITY SUBS TEST"), requests);
-        connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[{\"0\":10.03,\"1\":200},{\"0\":0,\"1\":5}]}"));
+        connection.send(data("NYSE_BOOK", "{\"key\":\"TEST\",\"1\":1798483635301,\"2\":[{\"0\":10.01,\"1\":300}],\"3\":[{\"0\":10.03,\"1\":200},{\"0\":0,\"1\":5}]}"));
         connection.send(data("NASDAQ_BOOK", "{\"key\":\"OLD\",\"2\":[{\"0\":99,\"1\":1}],\"3\":[]}"));
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"1\":10.01,\"2\":10.03,\"3\":10.02,\"8\":5000,\"34\":1798483635308,\"35\":1798483635149}"));
         connection.send(data("LEVELONE_EQUITIES", "{\"key\":\"TEST\",\"2\":10.04}"));
@@ -345,7 +345,9 @@ class SchwabFeedsTest {
         assertEquals(Instant.ofEpochMilli(1798483635308L), m.top().quoted());
         assertEquals(Instant.ofEpochMilli(1798483635149L), m.top().traded());
         assertEquals(1, m.books().size());
-        assertEquals(1, m.books().iterator().next().asks().size());
+        DepthListener.Book book = m.books().iterator().next();
+        assertEquals(1, book.asks().size());
+        assertEquals(Instant.ofEpochMilli(1798483635301L), book.time());
         connection.send(data("ACCT_ACTIVITY", "{\"key\":\"CORREL\",\"1\":\"12345678\"}"));
         until("the order change", () -> activity.get() == 1);
     }

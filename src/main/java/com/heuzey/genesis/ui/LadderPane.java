@@ -82,6 +82,8 @@ public final class LadderPane extends BorderPane {
     private long drawnMarket = -1;
     private long drawnOrders = -1;
     private long drawnDrawings = -1;
+    /** When the depth was last put together, in nanoseconds. */
+    private long drawnDepth = System.nanoTime();
     private LadderCanvas.Levels levels;
     private Session session;
     /** When the parts around the ladder are due again. */
@@ -483,7 +485,11 @@ public final class LadderPane extends BorderPane {
             levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()));
             dirty = true;
         }
+        if (market.settledSince(drawnDepth)) {
+            dirty = true;
+        }
         if ((dirty || fresh || ordersVersion != drawnOrders) && canvas.isShown()) {
+            drawnDepth = System.nanoTime();
             depth.rebuild(market.books(), grid, market.live());
             AccountFeed.Snapshot account = orders().account();
             canvas.draw(grid, depth, top, levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
