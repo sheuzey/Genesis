@@ -17,14 +17,16 @@ public final class TapeModel {
     /** Prices and sizes repeat a lot. This many different ones are shared between trades. */
     private static final int SHARED = 4096;
 
-    private final RowRing rows = new RowRing();
+    /** A quote this much later than a trade does not change its color any more, in nanoseconds. */
+    private static final long TOO_LATE = 1_000_000_000L;
+
+    private final Ring<TapeRow> rows = new Ring<>();
     private final Map<BigDecimal, BigDecimal> shared = new HashMap<>();
     /** The rows that pass the filter. Empty while there is no filter. */
-    private final RowRing shown = new RowRing();
+    private final Ring<TapeRow> shown = new Ring<>();
     private BigDecimal minimumSize = BigDecimal.ZERO;
 
-    private BigDecimal bid;
-    private BigDecimal ask;
+    private final PastQuotes quotes = new PastQuotes();
     private FeedEvent.State state = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
     private Instant lostAt;
     private long trades;
@@ -33,10 +35,7 @@ public final class TapeModel {
 
     public void apply(FeedEvent event) {
         switch (event) {
-            case FeedEvent.Quote q -> {
-                bid = share(q.bid());
-                ask = share(q.ask());
-            }
+            case FeedEvent.Quote q -> quote(quotes.add(q.time(), share(q.bid()), share(q.ask())));
             case FeedEvent.Trade t -> trade(t);
             case FeedEvent.Correction c -> correct(c);
             case FeedEvent.Cancel c -> {
@@ -82,10 +81,27 @@ public final class TapeModel {
         return null;
     }
 
+    /** The trades that came before a quote, but happened after it, met this one. */
+    private void quote(PastQuotes.Quote quote) {
+        if (quote == null || quote.since() == Long.MIN_VALUE) {
+            return;
+        }
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            TapeRow row = rows.get(i);
+            // Almost always at the first one.
+            if (row.isGap() || row.newest <= quote.since() || row.receivedBefore(rows.get(rows.size() - 1).received() - TOO_LATE)) {
+                return;
+            }
+            if (row.time > quote.since()) {
+                row.met(quote);
+            }
+        }
+    }
+
     private void trade(FeedEvent.Trade t) {
         TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange() == null ? null : t.exchange().intern(), t.id(),
-                share(t.price()), share(t.size()), bid, ask);
-        row.side = side(row);
+                share(t.price()), share(t.size()), rows.size() == 0 ? null : rows.get(rows.size() - 1));
+        row.met(quotes.before(row.time));
         trades++;
         append(row);
     }
@@ -100,7 +116,7 @@ public final class TapeModel {
         row.id = c.newId();
         row.price = share(c.price());
         row.size = share(c.size());
-        row.side = side(row);
+        row.color();
         if (filtering() && before != passes(row)) {
             refilter();
         }
@@ -116,21 +132,10 @@ public final class TapeModel {
             }
             if (state.status() != FeedEvent.Status.LIVE) {
                 // A quote from before the break must not color trades after it.
-                bid = null;
-                ask = null;
+                quotes.clear();
             }
         }
         state = s;
-    }
-
-    private static TapeRow.Side side(TapeRow row) {
-        if (row.ask != null && row.price.compareTo(row.ask) >= 0) {
-            return TapeRow.Side.BUY;
-        }
-        if (row.bid != null && row.price.compareTo(row.bid) <= 0) {
-            return TapeRow.Side.SELL;
-        }
-        return TapeRow.Side.NEUTRAL;
     }
 
     private void append(TapeRow row) {

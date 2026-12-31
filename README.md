@@ -106,7 +106,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - If one of the sources fails, the panel says so and the others carry on.
 
 **Time & Sales**
-- Trades at or above the ask in green, at or below the bid in red
+- Trades at or above the ask in green, at or below the bid in red. Both come from Alpaca, and each trade counts against the bid and ask at the moment it happened, also if newer ones are here already or the trade is reported some seconds late. Alpaca does not send the side of a trade itself. A trade stays white if it is between the two, or if it is reported so late that its quote is not known any more (over about 15 seconds).
 - Minimum size filter
 - Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
 - Says "No answer, trades may be missing" when Alpaca's server does not answer for 5 seconds. After 10 seconds Genesis connects again.

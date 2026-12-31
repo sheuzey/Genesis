@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,7 +34,7 @@ class TapeModelTest {
     }
 
     @Test
-    void colorsByTheQuoteAtTheTimeOfTheTrade() {
+    void aQuoteWithoutATimeCountsFromItsArrival() {
         trade(1, "10.00", 1);
         quote("10.00", "10.02");
         trade(2, "10.02", 1);
@@ -47,6 +49,98 @@ class TapeModelTest {
         for (int i = 0; i < expected.length; i++) {
             assertEquals(expected[i], model.row(i).side(), "row " + i);
         }
+    }
+
+    /** Times are in milliseconds after noon, on the exchanges' clock. */
+    private void quoteAt(int millis, String bid, String ask) {
+        model.apply(new FeedEvent.Quote("X", new BigDecimal(bid), new BigDecimal(ask), 100, 100, NOON.plusMillis(millis), Arrival.now()));
+    }
+
+    private void tradeAt(int millis, String price) {
+        model.apply(new FeedEvent.Trade("X", millis, "V", new BigDecimal(price), BigDecimal.TEN, NOON.plusMillis(millis), Arrival.now()));
+    }
+
+    private void shows(TapeRow.Side... sides) {
+        List<TapeRow.Side> shown = new ArrayList<>();
+        for (int i = 0; i < model.size(); i++) {
+            shown.add(model.row(i).side());
+        }
+        assertEquals(List.of(sides), shown);
+    }
+
+    @Test
+    void aTradeCountsAgainstTheQuoteThatItMet() {
+        quoteAt(0, "10.01", "10.02");
+        // The trade at 10 takes the last shares at 10.02. The quotes that follow from it are here first.
+        quoteAt(11, "10.02", "10.03");
+        tradeAt(10, "10.02");
+        tradeAt(12, "10.02");
+        shows(TapeRow.Side.BUY, TapeRow.Side.SELL);
+    }
+
+    @Test
+    void aQuoteFromTheSameMomentIsWhatTheTradeLeftBehind() {
+        quoteAt(0, "10.01", "10.02");
+        quoteAt(10, "10.02", "10.03");
+        tradeAt(10, "10.02");
+        shows(TapeRow.Side.BUY);
+    }
+
+    @Test
+    void aQuoteThatComesAfterItsTradesStillColorsThem() {
+        quoteAt(0, "10.01", "10.02");
+        tradeAt(5, "10.02");
+        tradeAt(20, "10.02");
+        tradeAt(8, "10.02");
+        tradeAt(21, "10.03");
+        shows(TapeRow.Side.BUY, TapeRow.Side.BUY, TapeRow.Side.BUY, TapeRow.Side.BUY);
+        quoteAt(10, "10.02", "10.03");
+        shows(TapeRow.Side.BUY, TapeRow.Side.SELL, TapeRow.Side.BUY, TapeRow.Side.BUY);
+        correct(20, 99, "10.03", 10);
+        shows(TapeRow.Side.BUY, TapeRow.Side.BUY, TapeRow.Side.BUY, TapeRow.Side.BUY);
+    }
+
+    @Test
+    void aTradeReportedSecondsLateCountsAgainstItsOwnTime() {
+        quoteAt(0, "10.01", "10.02");
+        for (int i = 1; i <= 200; i++) {
+            quoteAt(i * 100, "11." + (100 + i), "11." + (101 + i));
+        }
+        // Now it is 20 seconds after noon, and the quote is 11.300 to 11.301.
+        tradeAt(10_050, "11.201");
+        tradeAt(19_950, "11.299");
+        // Nobody knows any more what the quote was then.
+        tradeAt(50, "10.02");
+        shows(TapeRow.Side.BUY, TapeRow.Side.SELL, TapeRow.Side.NEUTRAL);
+    }
+
+    @Test
+    void aQuoteCountsUntilTheNextOneHoweverLongThatTakes() {
+        quoteAt(0, "10.01", "10.02");
+        tradeAt(3_600_000, "10.02");
+        quoteAt(3_600_100, "10.05", "10.06");
+        tradeAt(3_600_050, "10.01");
+        shows(TapeRow.Side.BUY, TapeRow.Side.SELL);
+    }
+
+    @Test
+    void theLastQuoteCountsEvenIfItsExchangesClockIsBehind() {
+        quoteAt(5, "10.02", "10.03");
+        quoteAt(4, "10.01", "10.02");
+        tradeAt(10, "10.02");
+        shows(TapeRow.Side.BUY);
+    }
+
+    @Test
+    void aQuoteAfterABreakLeavesTheTradesBeforeItAlone() {
+        state(Status.LIVE, NOON);
+        quoteAt(0, "10.01", "10.02");
+        tradeAt(20, "10.02");
+        state(Status.RECONNECTING, NOON.plusMillis(30));
+        state(Status.LIVE, NOON.plusMillis(40));
+        quoteAt(10, "10.02", "10.03");
+        tradeAt(50, "10.02");
+        shows(TapeRow.Side.BUY, TapeRow.Side.NEUTRAL, TapeRow.Side.SELL);
     }
 
     @Test

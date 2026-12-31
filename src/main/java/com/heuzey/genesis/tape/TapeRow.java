@@ -17,9 +17,12 @@ public final class TapeRow {
         NEUTRAL
     }
 
-    final BigDecimal bid;
-    final BigDecimal ask;
-    private final long time;
+    /** The best quote that it met, or null while unknown. */
+    BigDecimal bid;
+    BigDecimal ask;
+    final long time;
+    /** The newest time of this row and those before it, back to a gap. */
+    final long newest;
     /** When it reached this Mac, which decides when it is forgotten. For a gap, when it ended. */
     private final long received;
     private final boolean gap;
@@ -32,26 +35,24 @@ public final class TapeRow {
     boolean cancelled;
 
     TapeRow(Instant time, Instant received, String exchange, long id, BigDecimal price, BigDecimal size,
-            BigDecimal bid, BigDecimal ask) {
+            TapeRow before) {
         this.time = nanos(time);
+        this.newest = before == null || before.gap ? this.time : Math.max(before.newest, this.time);
         this.received = nanos(received);
         this.id = id;
         this.gap = false;
         this.exchange = exchange;
         this.price = price;
         this.size = size;
-        this.bid = bid;
-        this.ask = ask;
     }
 
     /** A stretch where trades may be missing. */
     TapeRow(Instant from, Instant to) {
         this.time = nanos(from);
+        this.newest = this.time;
         this.received = nanos(to);
         this.gap = true;
         this.exchange = "";
-        this.bid = null;
-        this.ask = null;
         this.side = Side.NEUTRAL;
     }
 
@@ -65,6 +66,21 @@ public final class TapeRow {
 
     boolean receivedBefore(long nanos) {
         return received < nanos;
+    }
+
+    long received() {
+        return received;
+    }
+
+    /** Colors it by the quote that it met. */
+    void met(PastQuotes.Quote quote) {
+        bid = quote.bid();
+        ask = quote.ask();
+        color();
+    }
+
+    void color() {
+        side = ask != null && price.compareTo(ask) >= 0 ? Side.BUY : bid != null && price.compareTo(bid) <= 0 ? Side.SELL : Side.NEUTRAL;
     }
 
     public boolean isGap() {
