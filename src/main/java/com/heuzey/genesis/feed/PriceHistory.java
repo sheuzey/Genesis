@@ -24,6 +24,15 @@ public interface PriceHistory {
      */
     List<Bar> minutes(String symbol, int size, Instant from) throws Exception;
 
+    /** @param checked false if some candles can have wrong prices, because a second source could not be asked */
+    record Read(List<Bar> bars, boolean checked) {
+    }
+
+    /** The same candles as {@link #minutes}, for who wants to ask again if they could not be checked. */
+    default Read read(String symbol, int size, Instant from) throws Exception {
+        return new Read(minutes(symbol, size, from), true);
+    }
+
     Older older();
 
     /** One candle per trading day, from regular hours only and as far back as they go. It can leave out today. */

@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,12 +59,27 @@ public final class Candles implements DepthListener, TradeListener {
     private long lastVolume = -1;
     /** Whether the trades themselves come, too. */
     private boolean trades;
+    /**
+     * Today's minutes from only the trades that count as a last price, as far as all of a minute's trades came. Schwab's have
+     * other trades too, such as reports at an average price, and those can be far from the market.
+     */
+    private final TreeMap<Long, Bar> counted = new TreeMap<>();
+    /** The minutes of today that those trades have cut, as they came, in case not all of the trades did. */
+    private final Map<Long, Bar> uncut = new HashMap<>();
+    /** The minutes of today that the history has in their final form and checked. */
+    private final Set<Long> clean = new HashSet<>();
+    /** Since when all trades come. */
+    private long tradesSince;
     /** The newest minute that is known in its final form. */
     private long finished;
     /** Today's price limits, as far as the exchanges sent them. Oldest first. */
     private final List<Limits> limits = new ArrayList<>();
 
+    /** The timeframes whose earlier days could not be checked, and when to read them again. */
+    private final Map<Timeframe, Long> unchecked = new EnumMap<>(Timeframe.class);
     private final Set<Timeframe> reading = EnumSet.noneOf(Timeframe.class);
+    /** Those of them that are only read again to check them, so nobody waits for that. */
+    private final Set<Timeframe> checking = EnumSet.noneOf(Timeframe.class);
     private final Set<Timeframe> wantOlder = EnumSet.noneOf(Timeframe.class);
     private final Set<Timeframe> readingOlder = EnumSet.noneOf(Timeframe.class);
     /** Where nothing is left to read. */
@@ -111,9 +128,14 @@ public final class Candles implements DepthListener, TradeListener {
             past.clear();
             readFrom.clear();
             today.clear();
+            counted.clear();
+            uncut.clear();
+            clean.clear();
+            unchecked.clear();
             limits.clear();
             finished = 0;
             reading.clear();
+            checking.clear();
             wantOlder.clear();
             readingOlder.clear();
             complete.clear();
@@ -129,23 +151,28 @@ public final class Candles implements DepthListener, TradeListener {
         long midnight = Timeframe.midnight(day);
         if (now >= nextToday && !readingToday) {
             readingToday = true;
-            read(date, () -> history.minutes(symbol, 1, Instant.ofEpochSecond(midnight)), (bars, wrong) -> {
+            read(date, () -> history.read(symbol, 1, Instant.ofEpochSecond(midnight)), (result, wrong) -> {
                 readingToday = false;
                 triedToday = true;
-                nextToday = now + (bars == null ? RETRY_LATER : READ_EVERY);
-                if (bars == null) {
+                nextToday = now + (result == null || !result.checked() ? RETRY_LATER : READ_EVERY);
+                if (result == null) {
                     failure = wrong;
                 } else {
-                    bars.stream().filter(b -> b.time() >= midnight).forEach(b -> keep(b, now));
+                    result.bars().stream().filter(b -> b.time() >= midnight).forEach(b -> keep(b, now, result.checked()));
                 }
             });
         }
         Map<Timeframe, LocalDate> first = new EnumMap<>(Timeframe.class);
         wanted.forEach(w -> first.merge(w.getKey(), w.getValue().reading(date), (a, b) -> a.isBefore(b) ? a : b));
         first.forEach((t, from) -> {
-            if (!past.containsKey(t) || t.isIntraday() && from.isBefore(readFrom.get(t))) {
+            LocalDate known = readFrom.get(t);
+            boolean more = !past.containsKey(t) || t.isIntraday() && from.isBefore(known);
+            if (more || now >= unchecked.getOrDefault(t, Long.MAX_VALUE)) {
                 if (now >= nextPast && reading.add(t)) {
-                    readPast(t, from, date, now);
+                    if (!more) {
+                        checking.add(t);
+                    }
+                    readPast(t, more ? from : known, date, now);
                 }
             } else if (wantOlder.contains(t) && now >= nextOlder && readingOlder.add(t)) {
                 readOlder(t, date, now);
@@ -155,22 +182,36 @@ public final class Candles implements DepthListener, TradeListener {
 
     private void readPast(Timeframe t, LocalDate from, LocalDate date, long now) {
         long midnight = Timeframe.midnight(date);
-        read(date, () -> t.join(t.read(history, symbol, from).stream().filter(b -> b.time() < midnight).toList()), (bars, wrong) -> {
+        read(date, () -> {
+            PriceHistory.Read all = t.read(history, symbol, from);
+            return new PriceHistory.Read(t.join(all.bars().stream().filter(b -> b.time() < midnight).toList()), all.checked());
+        }, (result, wrong) -> {
             reading.remove(t);
+            checking.remove(t);
             if (past.containsKey(t)) {
                 olderFailure = wrong;
             } else {
                 failure = wrong;
             }
-            if (bars == null) {
+            if (result == null) {
                 nextPast = now + RETRY_SOON;
+                unchecked.computeIfPresent(t, (k, when) -> now + RETRY_LATER);
                 return;
             }
             readFrom.put(t, from);
             // A chart asks again if that was not enough.
             wantOlder.remove(t);
             List<Bar> known = past.getOrDefault(t, List.of());
-            past.put(t, bars.isEmpty() ? known : Stream.concat(known.subList(0, Timeline.find(known, bars.getFirst().time())).stream(), bars.stream()).toList());
+            List<Bar> bars = result.bars();
+            if (result.checked()) {
+                unchecked.remove(t);
+                past.put(t, bars.isEmpty() ? known : Stream.concat(known.subList(0, Timeline.find(known, bars.getFirst().time())).stream(), bars.stream()).toList());
+                return;
+            }
+            // What is known can be checked already, so only what comes before it is new.
+            unchecked.put(t, now + RETRY_LATER);
+            List<Bar> before = known.isEmpty() ? bars : bars.subList(0, Timeline.find(bars, known.getFirst().time()));
+            past.put(t, before.isEmpty() ? known : Stream.concat(before.stream(), known.stream()).toList());
         });
     }
 
@@ -195,18 +236,18 @@ public final class Candles implements DepthListener, TradeListener {
     }
 
     /** @param use runs with the result, or null and what went wrong, unless a new day has begun */
-    private void read(LocalDate date, Callable<List<Bar>> source, BiConsumer<List<Bar>, String> use) {
+    private <T> void read(LocalDate date, Callable<T> source, BiConsumer<T, String> use) {
         background.execute(() -> {
-            List<Bar> bars = null;
+            T result = null;
             String wrong = null;
             try {
-                bars = source.call();
+                result = source.call();
             } catch (Exception e) {
                 wrong = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             }
             synchronized (this) {
                 if (date.equals(day)) {
-                    use.accept(bars, wrong);
+                    use.accept(result, wrong);
                     version++;
                 }
             }
@@ -214,9 +255,40 @@ public final class Candles implements DepthListener, TradeListener {
     }
 
     /** Takes a minute from the history. The newest one was still going on, so then the one that saw more trades is better. */
-    private void keep(Bar bar, long asked) {
+    private void keep(Bar bar, long asked, boolean checked) {
         boolean complete = bar.time() + 120 <= asked;
-        today.merge(bar.time(), bar, (old, read) -> complete || read.volume() > old.volume() ? read : old);
+        Bar old = today.get(bar.time());
+        if (old == null || (complete ? checked || !clean.contains(bar.time()) : bar.volume() > old.volume())) {
+            put(bar);
+        }
+        if (complete && checked) {
+            clean.add(bar.time());
+        }
+    }
+
+    /** Takes a minute without the prices of trades that do not count, if the others are known. */
+    private void put(Bar minute) {
+        Bar trades = counted.get(minute.time());
+        Bar cut = trades == null ? minute : minute.within(trades);
+        today.put(minute.time(), cut);
+        if (cut == minute) {
+            uncut.remove(minute.time());
+        } else {
+            uncut.put(minute.time(), minute);
+        }
+    }
+
+    /** After a break in the trades: what came just before it was not all, and that takes some seconds to notice, or hours if the Mac slept. */
+    private void doubtNewestTrades(long now) {
+        long newest = counted.isEmpty() ? now : Math.min(now, counted.lastKey());
+        Map<Long, Bar> doubtful = counted.tailMap(Timeframe.M1.start(newest) - 60);
+        doubtful.keySet().forEach(minute -> {
+            Bar whole = uncut.remove(minute);
+            if (whole != null) {
+                today.put(minute, whole);
+            }
+        });
+        doubtful.clear();
     }
 
     /** The candles before today, or null while they are not known. It stays the same object until it is read again. */
@@ -269,7 +341,7 @@ public final class Candles implements DepthListener, TradeListener {
     public synchronized String olderMessage(Timeframe t) {
         boolean first = !past.containsKey(t);
         String wrong = first ? failure : olderFailure;
-        return !first && !reading.contains(t) && !wantOlder.contains(t) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
+        return !first && (!reading.contains(t) || checking.contains(t)) && !wantOlder.contains(t) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
     }
 
     /** The candles of today. */
@@ -317,7 +389,10 @@ public final class Candles implements DepthListener, TradeListener {
     public synchronized void onMinute(Bar minute) {
         // On connecting the feed can repeat the last minute of an earlier day.
         if (Timeframe.date(minute.time()).equals(day)) {
-            today.put(minute.time(), minute);
+            // It can also repeat one of today that the history has checked since then.
+            if (!clean.contains(minute.time())) {
+                put(minute);
+            }
             finished = Math.max(finished, minute.time());
             version++;
         }
@@ -327,10 +402,18 @@ public final class Candles implements DepthListener, TradeListener {
     @Override
     public synchronized void on(FeedEvent event) {
         if (event instanceof FeedEvent.State s) {
+            long now = clock.instant().getEpochSecond();
+            if (!trades) {
+                tradesSince = now;
+            }
+            boolean came = trades;
             trades = s.status() == FeedEvent.Status.LIVE;
+            if (came && !trades) {
+                doubtNewestTrades(now);
+            }
             if (!trades) {
                 // It does not tell what changes in the meantime.
-                endLimits(clock.instant().getEpochSecond());
+                endLimits(now);
                 version++;
             }
         } else if (event instanceof FeedEvent.Limits l && Timeframe.date(l.time().getEpochSecond()).equals(day)) {
@@ -342,8 +425,16 @@ public final class Candles implements DepthListener, TradeListener {
             version++;
         } else if (event instanceof FeedEvent.Trade t && t.setsLast()) {
             long minute = Timeframe.M1.start(t.time().getEpochSecond());
-            if (minute > finished && Timeframe.date(minute).equals(day)) {
-                today.merge(minute, Bar.first(minute, Px.of(t.price()), 0), Bar::then);
+            if (!Timeframe.date(minute).equals(day)) {
+                return;
+            }
+            Bar first = Bar.first(minute, Px.of(t.price()), 0);
+            // If they came within the first second of a minute, some of that one's trades are missing.
+            if (trades && minute > tradesSince) {
+                counted.merge(minute, first, Bar::then);
+            }
+            if (minute > finished) {
+                today.merge(minute, first, Bar::then);
                 version++;
             }
         }

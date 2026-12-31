@@ -56,6 +56,8 @@ let grip = null;
 let pointed = null;
 /** Where the crosshair is: a point, and its pane. Or null. */
 let cross = null;
+/** True while the app takes the crosshair away for a moment. For everything else it is still there. */
+let lifted = false;
 let marks = [];
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
@@ -234,9 +236,17 @@ function setup(chosen, newHeights) {
     [Math.max(0.1, lower.reduce((left, height) => left - height, 1)), ...lower].forEach((height, i) => chart.panes()[i].setStretchFactor(height));
 
     chart.subscribeCrosshairMove(e => {
+        if (lifted) {
+            return;
+        }
         const place = e.time === undefined ? undefined : places.get(e.time);
         pointed = place === undefined ? null : place;
-        cross = e.point ? {...e.point, pane: e.paneIndex ?? 0} : null;
+        if (!e.point) {
+            cross = null;
+        } else if (e.sourceEvent) {
+            // Otherwise it is not from the mouse, but the middle of the candle where the crosshair was put.
+            cross = {...e.point, pane: e.paneIndex ?? 0};
+        }
         // What the user draws comes first.
         hover(cross && !tool && !drag && !near ? curveAt(cross) : null);
         legend();
@@ -424,19 +434,15 @@ function show(all, isIntraday, decimals, jump, earlier, later) {
     back = null;
     remember();
     go(true);
-    if (held) {
-        const row = rows[chart.timeScale().coordinateToLogical(held.x)];
-        const series = held.pane === 0 ? candles : parts.find(p => p.pane === held.pane).live;
-        const price = series.coordinateToPrice(held.y);
-        if (row && price !== null) {
-            chart.setCrosshairPosition(price, row[TIME], series);
-        }
-    }
+    putBack(held);
     refresh();
     tell();
     legend();
-    // Once more when the panes have their heights.
-    requestAnimationFrame(legend);
+    // Once more when the panes have their heights and the view has moved.
+    requestAnimationFrame(() => {
+        putBack(cross);
+        legend();
+    });
 }
 
 /** How many rows the chart has in all, with those that only the app has. */
@@ -618,9 +624,33 @@ function leave(old) {
     requestAnimationFrame(() => requestAnimationFrame(() => old.remove()));
 }
 
+/** What the library needs to put the crosshair at a point: the price, the time and the series. Null beside the candles. */
+function aimAt(point) {
+    const row = rows[chart.timeScale().coordinateToLogical(point.x)];
+    const series = point.pane === 0 ? candles : parts.find(p => p.pane === point.pane).live;
+    const price = series.coordinateToPrice(point.y);
+    return row && price !== null ? [price, row[TIME], series] : null;
+}
+
+/** Puts the crosshair back to where the mouse is. The library only tells about moves of the mouse, so the rest must follow here. */
+function putBack(point) {
+    const aim = point && aimAt(point);
+    if (aim) {
+        chart.setCrosshairPosition(...aim);
+        cross = point;
+        pointed = places.get(aim[1]);
+    }
+}
+
 /** Changes the newest rows, or adds some. */
 function update(changed) {
     const count = rows.length, view = look();
+    // As in show: with the crosshair this takes ten times as long. Beside the candles it could not be put back, so there it stays.
+    const held = cross && aimAt(cross) ? cross : null;
+    if (held) {
+        lifted = true;
+        chart.clearCrosshairPosition();
+    }
     // While candles share a pixel, the library only takes changes to the newest one.
     const late = rows.length > 0 && changed[0][TIME] < rows[rows.length - 1][TIME];
     if (late) {
@@ -648,6 +678,17 @@ function update(changed) {
         bar();
     }
     current();
+    if (held) {
+        putBack(held);
+        lifted = false;
+        if (rows.length !== count) {
+            // The candles only move with the next frame, and then another one can be under the mouse.
+            requestAnimationFrame(() => {
+                putBack(cross);
+                legend();
+            });
+        }
+    }
     pointAt(near);
     legend();
 }

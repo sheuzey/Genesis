@@ -1,6 +1,7 @@
 package com.heuzey.genesis.chart;
 
 import com.heuzey.genesis.feed.Bar;
+import com.heuzey.genesis.feed.CheckedPrices;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedEvent.Status;
@@ -35,7 +36,7 @@ class CandlesTest {
     private final List<Bar> older = new ArrayList<>();
     private final List<String> reads = new ArrayList<>();
     private boolean broken;
-    private final Candles candles = new Candles("TEST", new PriceHistory() {
+    private final PriceHistory history = new PriceHistory() {
         @Override
         public List<Bar> minutes(String symbol, int size, Instant from) throws IOException {
             reads.add(size + " from " + from);
@@ -65,7 +66,11 @@ class CandlesTest {
                 throw new IOException("Schwab answered HTTP 500 for the price history");
             }
         }
-    }, clock, Runnable::run);
+    };
+    private Candles candles = new Candles("TEST", history, clock, Runnable::run);
+    /** The second source, for the tests that have one. */
+    private final List<Bar> others = new ArrayList<>();
+    private boolean othersBroken;
 
     @BeforeEach
     void start() {
@@ -447,6 +452,179 @@ class CandlesTest {
         assertEquals(done, newest(Timeframe.M1));
         trade(NOW.plusSeconds(60), "10.03", true);
         assertEquals(MINUTE + 60, newest(Timeframe.M1).time());
+    }
+
+    @Test
+    void aFinishedMinuteOnlyKeepsThePricesOfTradesThatCount() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        trade(NOW, "10.00", true);
+        Bar cut = bar(MINUTE, 100_000, 101_000, 99_000, 100_000, 900);
+        candles.onMinute(cut);
+        assertEquals(cut, newest(Timeframe.M1), "the first trades of this minute came before the connection");
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        trade(clock.now, "10.05", true);
+        trade(clock.now, "17.00", false);
+        trade(clock.now, "9.98", true);
+        candles.onMinute(bar(MINUTE + 60, 100_000, 170_000, 99_800, 99_800, 5_000));
+        Bar clean = bar(MINUTE + 60, 100_000, 100_500, 99_800, 99_800, 5_000);
+        assertEquals(clean, newest(Timeframe.M1));
+        // The same minute from the history.
+        minutes.add(bar(MINUTE + 60, 100_000, 170_000, 99_800, 99_800, 5_100));
+        clock.now = NOW.plusSeconds(301);
+        tick(Timeframe.M1);
+        assertEquals(bar(MINUTE + 60, 100_000, 100_500, 99_800, 99_800, 5_100), newest(Timeframe.M1));
+    }
+
+    @Test
+    void aMinuteWithABreakIsTakenAsItComes() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", clock.now));
+        candles.on(new FeedEvent.State(Status.LIVE, "", clock.now));
+        trade(clock.now, "10.01", true);
+        Bar whole = bar(MINUTE + 60, 100_000, 100_900, 99_800, 99_800, 5_000);
+        candles.onMinute(whole);
+        assertEquals(whole, newest(Timeframe.M1), "the high can be from the break");
+    }
+
+    @Test
+    void theMinuteBeforeTheMacSleptIsTakenAsItComes() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        trade(clock.now, "10.10", true);
+        clock.now = NOW.plusSeconds(5_400);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", clock.now));
+        candles.on(new FeedEvent.State(Status.LIVE, "", clock.now));
+        Bar whole = bar(MINUTE + 60, 100_000, 104_000, 100_000, 100_000, 5_000);
+        minutes.add(whole);
+        tick(Timeframe.M1);
+        assertEquals(List.of(whole), candles.today(Timeframe.M1), "the high can be from after it fell asleep");
+    }
+
+    @Test
+    void aMinuteThatBeganJustBeforeTheTradesCameIsTakenAsItComes() {
+        live(Timeframe.M1);
+        clock.now = Instant.ofEpochSecond(MINUTE + 60).plusMillis(800);
+        candles.on(new FeedEvent.State(Status.LIVE, "", clock.now));
+        trade(clock.now, "10.00", true);
+        Bar whole = bar(MINUTE + 60, 100_000, 103_000, 100_000, 100_000, 5_000);
+        candles.onMinute(whole);
+        assertEquals(whole, newest(Timeframe.M1), "the high can be from the first second");
+    }
+
+    @Test
+    void aMinuteThatWasCutIsWholeAgainIfTradesWereMissing() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        clock.now = NOW.plusSeconds(60);
+        trade(clock.now, "10.00", true);
+        trade(clock.now, "10.20", true);
+        Bar whole = bar(MINUTE + 60, 100_000, 103_000, 100_000, 100_000, 5_000);
+        candles.onMinute(whole);
+        assertEquals(102_000, newest(Timeframe.M1).high());
+        clock.now = Instant.ofEpochSecond(MINUTE + 125);
+        candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", clock.now));
+        assertEquals(whole, newest(Timeframe.M1), "the high can be from the seconds before anyone noticed");
+    }
+
+    @Test
+    void triesToConnectAgainDoNotCostMoreMinutes() {
+        live(Timeframe.M1);
+        candles.on(new FeedEvent.State(Status.LIVE, "", NOW));
+        for (int i = 1; i <= 4; i++) {
+            clock.now = NOW.plusSeconds(60 * i);
+            trade(clock.now, "10.00", true);
+        }
+        for (int i = 0; i < 5; i++) {
+            candles.on(new FeedEvent.State(Status.RECONNECTING, "gone", clock.now));
+        }
+        for (int i = 1; i <= 4; i++) {
+            candles.onMinute(bar(MINUTE + 60 * i, 100_000, 170_000, 100_000, 100_000, 5_000));
+        }
+        assertEquals(List.of(100_000L, 100_000L, 170_000L, 170_000L), candles.today(Timeframe.M1).stream().map(Bar::high).toList());
+    }
+
+    /** From here on the history has a second source. */
+    private void check() {
+        candles = new Candles("TEST", new CheckedPrices(history, (symbol, size, from) -> {
+            if (othersBroken) {
+                throw new IOException("Alpaca answered HTTP 500 for prices");
+            }
+            return others.stream().filter(b -> b.time() >= from.getEpochSecond()).toList();
+        }), clock, Runnable::run);
+    }
+
+    @Test
+    void aWickOfTodayDoesNotComeBackWhenTheCheckFails() {
+        check();
+        long time = MINUTE - 600;
+        Bar clean = bar(time, 100_000, 101_000, 99_000, 100_000, 500);
+        minutes.add(bar(time, 100_000, 170_000, 99_000, 100_000, 500));
+        others.add(clean);
+        live(Timeframe.M1);
+        assertEquals(List.of(clean), candles.today(Timeframe.M1));
+        othersBroken = true;
+        clock.now = NOW.plusSeconds(301);
+        reads.clear();
+        tick(Timeframe.M1);
+        assertEquals(1, reads.size());
+        assertEquals(List.of(clean), candles.today(Timeframe.M1));
+        // After a break Schwab's stream repeats its last minute.
+        candles.onMinute(minutes.getFirst());
+        assertEquals(List.of(clean), candles.today(Timeframe.M1));
+        // A minute that is new is better with a wick than not there.
+        Bar wick = bar(time + 60, 100_000, 170_000, 99_000, 100_000, 500);
+        minutes.add(wick);
+        others.add(bar(time + 60, 100_000, 101_000, 99_000, 100_000, 500));
+        clock.now = clock.now.plusSeconds(61);
+        tick(Timeframe.M1);
+        assertEquals(List.of(clean, wick), candles.today(Timeframe.M1));
+        othersBroken = false;
+        clock.now = clock.now.plusSeconds(61);
+        tick(Timeframe.M1);
+        assertEquals(List.of(clean, others.getLast()), candles.today(Timeframe.M1), "it does not take 5 minutes to try again");
+    }
+
+    @Test
+    void earlierDaysAreCheckedLaterIfThatFailed() {
+        check();
+        Bar wick = bar(FRIDAY, 100_000, 170_000, 99_000, 100_000, 500), clean = bar(FRIDAY, 100_000, 101_000, 99_000, 100_000, 500);
+        minutes.add(wick);
+        others.add(clean);
+        othersBroken = true;
+        live(Timeframe.M1);
+        List<Bar> unchecked = candles.past(Timeframe.M1);
+        assertEquals(List.of(wick), unchecked);
+        clock.now = NOW.plusSeconds(61);
+        tick(Timeframe.M1);
+        assertSame(unchecked, candles.past(Timeframe.M1), "the same candles are not drawn again");
+        othersBroken = false;
+        clock.now = NOW.plusSeconds(122);
+        tick(Timeframe.M1);
+        assertEquals(List.of(clean), candles.past(Timeframe.M1));
+        reads.clear();
+        clock.now = NOW.plusSeconds(200);
+        tick(Timeframe.M1);
+        assertEquals(List.of(), reads, "once is enough");
+        // The chart goes further back while the second source is gone again.
+        Bar before = bar(FRIDAY - 86_400, 100_000, 170_000, 99_000, 100_000, 500);
+        minutes.addFirst(before);
+        others.addFirst(clean.at(before.time()));
+        othersBroken = true;
+        candles.tick(List.of(Map.entry(Timeframe.M1, Span.DAYS_5)));
+        assertEquals(List.of(before, clean), candles.past(Timeframe.M1));
+        assertNull(candles.olderMessage(Timeframe.M1));
+        othersBroken = false;
+        clock.now = NOW.plusSeconds(262);
+        // It checks all of it, also if the chart does not go that far any more.
+        tick(Timeframe.M1);
+        assertEquals(others, candles.past(Timeframe.M1));
     }
 
     @Test
