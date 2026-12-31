@@ -13,8 +13,17 @@ public interface DepthListener {
     record Level(long price, long size) {
     }
 
-    /** A full snapshot of one book. Several books can cover the same symbol. */
-    record Book(String source, String symbol, List<Level> bids, List<Level> asks, Arrival arrival) {
+    /**
+     * A full snapshot of one book. Several books can cover the same symbol.
+     *
+     * @param time when the snapshot was taken, or null while unknown
+     */
+    record Book(String source, String symbol, List<Level> bids, List<Level> asks, Instant time, Arrival arrival) {
+
+        /** Without the time of the snapshot. */
+        public Book(String source, String symbol, List<Level> bids, List<Level> asks, Arrival arrival) {
+            this(source, symbol, bids, asks, null, arrival);
+        }
     }
 
     /**
