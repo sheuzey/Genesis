@@ -4,11 +4,10 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; -webkit-user-select: none; cursor: default; }
     #chart { position: absolute; inset: 0 0 13px; }
     .legend { position: absolute; left: 10px; right: 74px; z-index: 5; pointer-events: none; color: #8b949e; font: 11px/17px -apple-system, sans-serif;
-        font-variant-numeric: tabular-nums;
-        /* Candles can be behind it. */
-        text-shadow: 1px 1px #0d1117, -1px 1px #0d1117, 1px -1px #0d1117, -1px -1px #0d1117, 2px 0 #0d1117, -2px 0 #0d1117; }
+        font-variant-numeric: tabular-nums; }
     .legend b { color: #c9d1d9; font-weight: 500; }
-    .legend span { display: inline-block; margin-right: 10px; white-space: nowrap; }
+    /* Candles can be behind it. No shadows around the letters: JavaFX takes longer to draw those than all the candles. */
+    .legend span { display: inline-block; margin-right: 10px; white-space: nowrap; background: rgba(13, 17, 23, 0.75); }
     .legend i { display: inline-block; width: 10px; height: 2px; margin: 0 5px 3px 0; vertical-align: middle; }
     /* The strips above the volume and the MACD, with their numbers. One without numbers is only a thick line. */
     .strip { position: absolute; left: 0; z-index: 5; display: none; height: 20px; overflow: hidden; pointer-events: none; border: solid #57606a; border-width: 1px 0;

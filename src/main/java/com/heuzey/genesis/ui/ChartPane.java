@@ -57,7 +57,7 @@ final class ChartPane extends DockedPane {
     /** More changed candles than this are sent as a whole new chart. */
     private static final int FEW = 5;
     private static final URI TRADING_VIEW = URI.create("https://www.tradingview.com/");
-    private static final String PAGE = resource("chart.html").replace("/*LIBRARY*/", resource("lightweight-charts.js"))
+    static final String PAGE = resource("chart.html").replace("/*LIBRARY*/", resource("lightweight-charts.js"))
             .replace("/*CHART*/", resource("chart.js"));
 
     private final WebView web = new WebView();

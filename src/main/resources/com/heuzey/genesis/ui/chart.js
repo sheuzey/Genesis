@@ -56,6 +56,8 @@ let grip = null;
 let pointed = null;
 /** Where the crosshair is: a point, and its pane. Or null. */
 let cross = null;
+/** True while the app takes the crosshair away for a moment. For everything else it is still there. */
+let lifted = false;
 let marks = [];
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
@@ -234,6 +236,9 @@ function setup(chosen, newHeights) {
     [Math.max(0.1, lower.reduce((left, height) => left - height, 1)), ...lower].forEach((height, i) => chart.panes()[i].setStretchFactor(height));
 
     chart.subscribeCrosshairMove(e => {
+        if (lifted) {
+            return;
+        }
         const place = e.time === undefined ? undefined : places.get(e.time);
         pointed = place === undefined ? null : place;
         cross = e.point ? {...e.point, pane: e.paneIndex ?? 0} : null;
@@ -424,13 +429,11 @@ function show(all, isIntraday, decimals, jump, earlier, later) {
     back = null;
     remember();
     go(true);
-    if (held) {
-        const row = rows[chart.timeScale().coordinateToLogical(held.x)];
-        const series = held.pane === 0 ? candles : parts.find(p => p.pane === held.pane).live;
-        const price = series.coordinateToPrice(held.y);
-        if (row && price !== null) {
-            chart.setCrosshairPosition(price, row[TIME], series);
-        }
+    const aim = held && aimAt(held);
+    if (aim) {
+        chart.setCrosshairPosition(...aim);
+        // The library only tells about moves of the mouse.
+        cross = held;
     }
     refresh();
     tell();
@@ -618,9 +621,23 @@ function leave(old) {
     requestAnimationFrame(() => requestAnimationFrame(() => old.remove()));
 }
 
+/** What the library needs to put the crosshair at a point: the price, the time and the series. Null beside the candles. */
+function aimAt(point) {
+    const row = rows[chart.timeScale().coordinateToLogical(point.x)];
+    const series = point.pane === 0 ? candles : parts.find(p => p.pane === point.pane).live;
+    const price = series.coordinateToPrice(point.y);
+    return row && price !== null ? [price, row[TIME], series] : null;
+}
+
 /** Changes the newest rows, or adds some. */
 function update(changed) {
     const count = rows.length, view = look();
+    // As in show: with the crosshair this takes ten times as long. Beside the candles it could not be put back, so there it stays.
+    const held = cross && aimAt(cross) ? cross : null;
+    if (held) {
+        lifted = true;
+        chart.clearCrosshairPosition();
+    }
     // While candles share a pixel, the library only takes changes to the newest one.
     const late = rows.length > 0 && changed[0][TIME] < rows[rows.length - 1][TIME];
     if (late) {
@@ -648,6 +665,13 @@ function update(changed) {
         bar();
     }
     current();
+    if (held) {
+        const aim = aimAt(held);
+        if (aim) {
+            chart.setCrosshairPosition(...aim);
+        }
+        lifted = false;
+    }
     pointAt(near);
     legend();
 }
