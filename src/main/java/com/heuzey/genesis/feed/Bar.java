@@ -33,17 +33,14 @@ public record Bar(long time, long open, long high, long low, long close, long vo
     }
 
     /**
-     * The same shares, but only the prices that another source has for this time as well. If the two have none in common, the
-     * other one's.
+     * The same shares, but only the prices that another source has for this time as well. If the two have none in common, this
+     * stays as it is: it has every trade, so then the other one is odd, as Alpaca's candles sometimes are at night.
      */
     public Bar within(Bar other) {
         long top = Math.min(high, other.high);
         long bottom = Math.max(low, other.low);
-        if (top == high && bottom == low) {
+        if (top == high && bottom == low || top < bottom) {
             return this;
-        }
-        if (top < bottom) {
-            return of(time, other.open, other.high, other.low, other.close, volume);
         }
         return of(time, between(bottom, open, top, other.open), top, bottom, between(bottom, close, top, other.close), volume);
     }

@@ -84,8 +84,8 @@ public enum Timeframe {
     }
 
     /** Candles from this day up to now, or all of them if they are of a day. They can be smaller than wanted, so {@link #join} them. */
-    List<Bar> read(PriceHistory history, String symbol, LocalDate from) throws Exception {
-        return this == DAY ? history.days(symbol) : history.minutes(symbol, Math.min(minutes, 30), Instant.ofEpochSecond(midnight(from)));
+    PriceHistory.Read read(PriceHistory history, String symbol, LocalDate from) throws Exception {
+        return this == DAY ? new PriceHistory.Read(history.days(symbol), true) : history.read(symbol, Math.min(minutes, 30), Instant.ofEpochSecond(midnight(from)));
     }
 
     /** The next candles before this moment, or none at the beginning. Join them too. */

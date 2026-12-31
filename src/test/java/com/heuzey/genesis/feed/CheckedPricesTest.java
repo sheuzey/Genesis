@@ -47,6 +47,7 @@ class CheckedPricesTest {
         List<Bar> bars = prices.minutes("SPY", 1, FROM);
         assertEquals(List.of(Bar.of(FOUR, 7_231_400, 7_235_300, 7_226_400, 7_230_500, 13_867_778), normal, night), bars);
         assertSame(normal, bars.get(1));
+        assertEquals(new PriceHistory.Read(bars, true), prices.read("SPY", 1, FROM));
         assertEquals(List.of(WICK), prices.days("SPY"));
         assertEquals(List.of(WICK), prices.older().older("SPY", 1, FROM));
     }
@@ -59,24 +60,25 @@ class CheckedPricesTest {
         assertEquals(Bar.of(1, 6_669_500, 6_673_800, 6_669_500, 6_672_900, 6_722),
                 Bar.of(1, 6_696_300, 6_696_300, 6_669_500, 6_672_900, 6_722).within(Bar.of(1, 6_669_500, 6_673_800, 6_669_500, 6_672_900, 7_860)));
         assertEquals(Bar.of(1, 100, 110, 100, 105, 7), Bar.of(1, 100, 110, 90, 90, 7).within(Bar.of(1, 101, 120, 100, 105, 9)));
-        // Nothing in common.
-        assertEquals(Bar.of(1, 100, 101, 99, 100, 7), Bar.of(1, 200, 200, 200, 200, 7).within(Bar.of(1, 100, 101, 99, 100, 9)));
+        // SPY on 2026-12-20 at 21:05. With nothing in common it is Alpaca that is odd.
+        Bar night = Bar.of(1, 7_267_400, 7_268_000, 7_267_400, 7_268_000, 7);
+        assertSame(night, night.within(Bar.of(1, 7_261_600, 7_265_000, 7_261_600, 7_265_000, 9)));
     }
 
     @Test
     void withoutTheSecondSourceTheFirstIsShownAsItIs() throws Exception {
-        assertEquals(List.of(WICK), new CheckedPrices(schwab(WICK), (symbol, size, from) -> {
+        assertEquals(new PriceHistory.Read(List.of(WICK), false), new CheckedPrices(schwab(WICK), (symbol, size, from) -> {
             throw new IOException("Alpaca answered HTTP 500 for prices");
-        }).minutes("SPY", 1, FROM));
+        }).read("SPY", 1, FROM));
         CountDownLatch stopped = new CountDownLatch(1);
-        assertEquals(List.of(WICK), new CheckedPrices(schwab(WICK), (symbol, size, from) -> {
+        assertEquals(new PriceHistory.Read(List.of(WICK), false), new CheckedPrices(schwab(WICK), (symbol, size, from) -> {
             try {
                 Thread.sleep(60_000);
             } catch (InterruptedException e) {
                 stopped.countDown();
             }
             return List.of();
-        }, 20).minutes("SPY", 1, FROM));
+        }, 20).read("SPY", 1, FROM));
         stopped.await();
     }
 }

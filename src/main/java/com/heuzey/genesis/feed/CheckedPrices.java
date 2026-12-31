@@ -45,6 +45,11 @@ public final class CheckedPrices implements PriceHistory {
 
     @Override
     public List<Bar> minutes(String symbol, int size, Instant from) throws Exception {
+        return read(symbol, size, from).bars();
+    }
+
+    @Override
+    public Read read(String symbol, int size, Instant from) throws Exception {
         FutureTask<Map<Long, Bar>> second = new FutureTask<>(() -> check.since(symbol, size, from).stream()
                 .collect(Collectors.toMap(Bar::time, Function.identity(), (a, b) -> b)));
         Thread.ofVirtual().start(second);
@@ -52,9 +57,9 @@ public final class CheckedPrices implements PriceHistory {
             List<Bar> bars = prices.minutes(symbol, size, from);
             try {
                 Map<Long, Bar> others = second.get(patience, TimeUnit.MILLISECONDS);
-                return bars.stream().map(b -> others.containsKey(b.time()) ? b.within(others.get(b.time())) : b).toList();
+                return new Read(bars.stream().map(b -> others.containsKey(b.time()) ? b.within(others.get(b.time())) : b).toList(), true);
             } catch (ExecutionException | TimeoutException e) {
-                return bars;
+                return new Read(bars, false);
             }
         } finally {
             second.cancel(true);
