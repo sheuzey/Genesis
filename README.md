@@ -10,7 +10,7 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 
 | Milestone | State |
 |---|---|
-| 1. Schwab login and feed measurements | Built; live measurements still to be taken |
+| 1. Schwab login | Done |
 | 2. Time & Sales | Done |
 | 3. View-only ladder | Built; not yet compared with thinkorswim |
 | 4. Simulated trading | Done |
@@ -44,7 +44,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - After a volatility pause it counts down to the earliest reopening, and shows the range in which the stock can reopen: `REOPEN HIGH` and `REOPEN LOW` on the ladder, with a line beside the prices in between. An arrow points to the ones out of sight. `REFERENCE` is the price that the exchange works out the range from: the limit that caused the pause, which is usually close to the last trade. It is not where the stock is expected to open.
 - If the exchange finds no price in the range, the pause takes 5 minutes more and the range gets wider on one side. The bar says so, but the new price on that side is not known. After a second time the stock can reopen at any moment.
 - Other halts, such as for news, show the reason, without a countdown or a range. Nasdaq has a range for those too, but Alpaca does not send it.
-- The reason, the range and the reference price come from Alpaca, and Genesis works out the range by the exchanges' rules. Alpaca does not say which of its plans include these messages; `./measure halts` finds out. Without them the ladder only shows that the stock is halted, which comes from Schwab.
+- The reason, the range and the reference price come from Alpaca, and Genesis works out the range by the exchanges' rules. They come with its paid plan for all exchanges. Without them the ladder only shows that the stock is halted, which comes from Schwab.
 - Neither service has the expected opening price or the number of shares on each side (the imbalance). The exchanges sell those as separate feeds.
 - Genesis does not hold orders back during a halt: real ones go to Schwab as always. Simulated orders wait and fill after the reopening.
 
@@ -125,7 +125,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17+)
 ./gradlew run --args='--feed=replay'
 ```
 
-Type a symbol and press Return or Tab. Emptying the box clears the ladder and tape. Any symbol works on the simulated market. `HALT` acts out halts, faster than real ones, and three others act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
+Type a symbol and press Return or Tab. For a share class, `BRK.B` and `BRK/B` both work. Emptying the box clears the ladder and tape. Any symbol works on the simulated market. `HALT` acts out halts, faster than real ones, and three others act out the short selling rules: `HARD` (hard to borrow), `NOSHORT` (cannot be shorted) and `SSR` (short sale restriction).
 
 ### Install it as a Mac app
 
@@ -166,9 +166,6 @@ Pick a run configuration:
 | `Check 1: connections` | Tests the Schwab login, account access and market hours, and shows how far back prices go |
 | `Check 2: preview orders` | Asks for a symbol and price, and has Schwab check 1-share orders without placing them |
 | `Check 3: news` | Asks for a symbol and lists the news that each source has for it. Quit Genesis first. |
-| `Check 4: news speed` | Listens for 5 minutes to all new press releases from MarketNewsAPI and all new articles from Alpaca, and shows how long after publication they arrive and who is first. Quit Genesis first. |
-| `Check 5: halts` | Listens for 10 minutes to the halts of all stocks, and shows which of the messages about them your Alpaca plan has. Best on a trading day right after 9:30 AM ET, when most pauses happen. Quit Genesis first. |
-| `Measure feeds` | Asks for a symbol and measures each feed for 10 minutes. Quit Genesis first. |
 | `Package (DMG)` | Builds the DMG, in `build/packages` |
 
 ### Options
@@ -225,19 +222,15 @@ Open ladders then connect by themselves. A Schwab login lasts about 7 days. The 
 
 Keys, logins and the email address are kept only in the macOS Keychain, never in this repository. The paid feed runs from 4:00 AM to 8:00 PM ET. The free one, IEX, covers a small share of all trades and runs from 8:00 AM to 5:00 PM ET.
 
-The same from the terminal, plus five checks:
+The keys, the login and the checks from the terminal:
 
 ```bash
 ./measure keys     # store the keys
 ./measure login    # log in to Schwab
 ./measure check    # test the connections
 ./measure news SYMBOL    # list the news from each source
-./measure speed    # compare how fast new press releases and articles arrive
-./measure halts    # check which messages about halts Alpaca sends
 ./measure preview SYMBOL PRICE    # have Schwab check 1-share orders without placing them
 ```
-
-`./measure run SYMBOL` records how fast each feed delivers and adds the result to [docs/feed-measurements.md](docs/feed-measurements.md).
 
 ### Real orders
 

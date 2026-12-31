@@ -3,6 +3,7 @@ package com.heuzey.genesis.alpaca;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
@@ -18,7 +19,7 @@ final class AlpacaMessages {
 
     /** @return null for message types the tape does not use */
     static FeedEvent parse(String type, JsonNode m, Arrival at) {
-        String symbol = m.path("S").asString("");
+        String symbol = symbol(m);
         String exchange = m.path("x").asString("");
         return switch (type) {
             case "t" -> new FeedEvent.Trade(symbol, m.path("i").asLong(), exchange, number(m, "p"), number(m, "s"),
@@ -30,6 +31,11 @@ final class AlpacaMessages {
             case "l" -> new FeedEvent.Limits(symbol, Px.of(number(m, "u")), Px.of(number(m, "d")), time(m));
             default -> null;
         };
+    }
+
+    /** Whose message it is, written as everywhere in Genesis. */
+    static String symbol(JsonNode m) {
+        return ShareClass.withSlash(m.path("S").asString(""));
     }
 
     /** Conditions of trades that are reported late or out of order. They can come during a halt. */

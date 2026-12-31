@@ -503,7 +503,7 @@ public final class OrderManager implements AutoCloseable {
         BigDecimal was = s.position().shares();
         // Find out before cancelling, so a stop is not given up for nothing.
         if (was.signum() != 0 && rules.closing(v.symbol, was, clock.session(), v.market.top()) == null) {
-            return cannotClose(v);
+            return cannotClose();
         }
         if (reverse) {
             if (was.signum() == 0) {
@@ -547,7 +547,7 @@ public final class OrderManager implements AutoCloseable {
             Session session = clock.session();
             OrderRequest r = session != Session.REGULAR && v != view ? null : rules.closing(v.symbol, held, session, v.market.top());
             if (r == null) {
-                return "Orders are cancelled, but the position is still open. " + cannotClose(v);
+                return "Orders are cancelled, but the position is still open. " + cannotClose();
             }
             if (r.shares() == 0) {
                 return "Less than one share is left. Close it in thinkorswim";
@@ -598,7 +598,7 @@ public final class OrderManager implements AutoCloseable {
         return null;
     }
 
-    private String cannotClose(View v) {
+    private String cannotClose() {
         Session s = clock.session();
         return s.fills(Hours.EXT) ? "No quote to price the closing order with"
                 : "Nothing can fill now: " + s.label().toLowerCase(Locale.ROOT);

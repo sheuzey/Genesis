@@ -6,6 +6,7 @@ import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.marketnews.MarketNewsStream;
 import com.heuzey.genesis.orders.Hours;
@@ -19,6 +20,7 @@ import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.secrets.KeychainSecretStore;
 import com.heuzey.genesis.secrets.SecretStore;
+import tools.jackson.databind.JsonNode;
 
 import java.io.Console;
 import java.io.IOException;
@@ -30,6 +32,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -44,22 +47,13 @@ public final class MeasureCli {
               keys             Store the keys for Schwab, Alpaca and MarketNewsAPI in the macOS Keychain
               login            Log in to Schwab in the browser (needed about every 7 days)
               check            Test the login, account access, market hours and stream address
-              run SYMBOL       Measure every feed for one symbol
-                --minutes N    How long to measure (default 10)
-                --only NAME    Just one provider: schwab or alpaca
-                --alpaca FEED  sip (default), iex or test
               news SYMBOL      List what each source of news has for one symbol
-              speed            Compare how fast new press releases and articles arrive. Close Genesis first
-                --minutes N    How long to listen (default 5)
-              halts            Check whether Alpaca sends halts, for all stocks. Close Genesis first
-                --minutes N    How long to listen (default 10)
-                --alpaca FEED  sip (default) or iex
               preview SYMBOL PRICE
                                Ask Schwab to check 1-share orders at this price. Nothing is ordered
               logout           Delete the stored Schwab login
             """;
 
-    private static final String SYMBOL = "[A-Z][A-Z0-9./]{0,9}";
+    private static final String SYMBOL = "[A-Z][A-Z0-9/]{0,9}";
 
     private final Access to;
 
@@ -69,7 +63,7 @@ public final class MeasureCli {
 
     public static void main(String[] args) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-        MeasureCli cli = new MeasureCli(Access.of(http, new KeychainSecretStore(), SchwabAuth.API, AlpacaStream.BASE, AlpacaRest.BASE,
+        MeasureCli cli = new MeasureCli(Access.of(http, new KeychainSecretStore(), SchwabAuth.API, AlpacaRest.BASE,
                 MarketNewsRest.BASE, MarketNewsStream.ADDRESS, SecRest.DATA, SecRest.SITE, Path.of("")));
         int exit;
         try {
@@ -89,10 +83,7 @@ public final class MeasureCli {
             case "keys" -> keys();
             case "login" -> login();
             case "check" -> check();
-            case "run" -> run(args);
             case "news" -> news(args);
-            case "speed" -> speed(args);
-            case "halts" -> halts(args);
             case "preview" -> preview(args);
             case "logout" -> {
                 to.auth().logout();
@@ -157,7 +148,7 @@ public final class MeasureCli {
         System.out.println("Accounts visible: " + to.rest().accountNumbers().size());
         String stream = to.rest().userPreference().path("streamerInfo").path(0).path("streamerSocketUrl").asString("");
         System.out.println("Stream address: " + (stream.isEmpty() ? "MISSING" : "OK"));
-        List<String> hours = FeedRun.hours(to.rest().equityHours());
+        List<String> hours = hours(to.rest().equityHours());
         System.out.println("Session times: " + (hours.isEmpty() ? "none returned, market may be closed today" : String.join("; ", hours)));
         SchwabPrices prices = new SchwabPrices(to.rest(), new AlpacaPrices(to.archive()));
         List<Bar> days = prices.days("SPY");
@@ -165,8 +156,7 @@ public final class MeasureCli {
         List<Bar> minutes = prices.minutes("SPY", 1, Instant.now().minus(Duration.ofDays(5)));
         System.out.println("One-minute prices: " + (minutes.isEmpty() ? "MISSING"
                 : "OK, newest from " + local(Instant.ofEpochSecond(minutes.getLast().time())) + ", now " + local(Instant.now())));
-        System.out.println("Alpaca keys: " + (to.secrets().has(AlpacaStream.KEY_ID, AlpacaStream.SECRET)
-                ? "stored (tested when you run a measurement)" : "MISSING"));
+        System.out.println("Alpaca keys: " + (to.secrets().has(AlpacaStream.KEY_ID, AlpacaStream.SECRET) ? "stored" : "MISSING"));
         try {
             // Where it begins, and whether the candles before the ones from Schwab are there.
             for (Instant before : List.of(Instant.now().minus(Duration.ofDays(5)), Instant.parse("2016-02-01T00:00:00Z"))) {
@@ -186,7 +176,7 @@ public final class MeasureCli {
     /** Uses only Schwab's preview call, which checks an order without placing it. */
     private void preview(String[] args) throws Exception {
         check(args.length == 3 && args[2].matches("\\d+(\\.\\d{1,4})?"));
-        String symbol = args[1].toUpperCase(Locale.ROOT);
+        String symbol = symbol(args[1]);
         long price = Px.of(new BigDecimal(args[2]));
         SchwabGateway schwab = new SchwabGateway(to.http(), to.schwab(), to.auth(), to.rest(), new SchwabAccount(to.rest()));
         System.out.println("Preview only: nothing is ordered. Without a matching position, SELL and BUY_TO_COVER may be refused.");
@@ -206,29 +196,13 @@ public final class MeasureCli {
     }
 
     private void news(String[] args) throws Exception {
-        String symbol = args.length == 2 ? args[1].toUpperCase(Locale.ROOT) : "";
+        String symbol = args.length == 2 ? symbol(args[1]) : "";
         check(symbol.matches(SYMBOL));
         new NewsCheck(to).list(symbol, Duration.ofSeconds(15));
     }
 
-    private void speed(String[] args) throws Exception {
-        check(args.length == 1 || args.length == 3 && args[1].equals("--minutes") && args[2].matches("[0-9]{1,3}"));
-        new NewsCheck(to).speed(Duration.ofMinutes(args.length == 1 ? 5 : Integer.parseInt(args[2])));
-    }
-
-    private void halts(String[] args) throws Exception {
-        int minutes = 10;
-        String feed = AlpacaStream.ALL_EXCHANGES;
-        for (int i = 1; i < args.length; i += 2) {
-            String value = i + 1 < args.length ? args[i + 1] : "";
-            check(args[i].equals("--minutes") && value.matches("[1-9][0-9]{0,2}") || args[i].equals("--alpaca") && value.matches("iex|sip"));
-            if (args[i].equals("--minutes")) {
-                minutes = Integer.parseInt(value);
-            } else {
-                feed = value;
-            }
-        }
-        new HaltCheck(to).listen(feed, Duration.ofMinutes(minutes));
+    private static String symbol(String typed) {
+        return ShareClass.withSlash(typed.toUpperCase(Locale.ROOT));
     }
 
     private static void check(boolean options) {
@@ -237,25 +211,17 @@ public final class MeasureCli {
         }
     }
 
-    private void run(String[] args) throws Exception {
-        String symbol = null;
-        double minutes = 10;
-        String only = "";
-        String feed = AlpacaStream.ALL_EXCHANGES;
-        for (int i = 1; i < args.length; i++) {
-            if (args[i].startsWith("--") && i + 1 == args.length) {
-                throw new IllegalArgumentException(args[i] + " needs a value");
-            }
-            switch (args[i]) {
-                case "--minutes" -> minutes = Double.parseDouble(args[++i]);
-                case "--only" -> only = args[++i];
-                case "--alpaca" -> feed = args[++i];
-                default -> symbol = args[i].toUpperCase(Locale.ROOT);
-            }
+    /** Walks Schwab's market hours answer: product, then sessionHours, then a list of start and end times. */
+    private static List<String> hours(JsonNode answer) {
+        List<String> all = new ArrayList<>();
+        for (JsonNode product : answer.path("equity")) {
+            product.path("sessionHours").properties().forEach(session -> {
+                for (JsonNode span : session.getValue()) {
+                    all.add(session.getKey() + " " + span.path("start").asString("?") + " to " + span.path("end").asString("?"));
+                }
+            });
         }
-        check(symbol != null && symbol.matches(SYMBOL) && minutes > 0 && minutes <= 480
-                && only.matches("|schwab|alpaca") && feed.matches("iex|sip|test"));
-        new FeedRun(to, symbol, Duration.ofMillis((long) (minutes * 60_000))).measure(!only.equals("alpaca"), !only.equals("schwab"), feed);
+        return all;
     }
 
     private static Console console() throws IOException {

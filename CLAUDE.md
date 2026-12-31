@@ -9,7 +9,7 @@ JavaFX desktop app for trading US stocks through Schwab: charts, news, a price l
 - **Never send a live order.** All development and tests use the simulated gateway. Only Steve switches the app to LIVE, by hand, in the running app.
 - Never print, log or commit API keys, secrets, tokens or account numbers.
 - Work one milestone at a time. Stop at each "Done when" and wait for Steve.
-- Milestone 1's gate was lifted by Steve on 2026-12-22, so ladder work may go ahead. The live measurements are still to be taken.
+- Milestone 1's gate was lifted by Steve on 2026-12-22, so ladder work may go ahead.
 - Anything marked **VERIFY** comes from open-source clients, not Schwab's own docs. Check it against the developer portal or live data and update `PLAN.md`.
 - Use `BigDecimal` or integer ticks for prices. Never `double`.
 
@@ -36,8 +36,6 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./gradlew run --args='--feed=test'             # Alpaca's test stream, needs Alpaca keys
 ./gradlew test     # run the tests
 ./measure news SYMBOL                          # lists the news from each source; Steve runs this
-./measure speed                                # how late new press releases and articles arrive; Steve runs this
-./measure halts                                # which messages about halts the Alpaca plan has; Steve runs this
 ./measure preview SYMBOL PRICE                 # real Schwab checks orders without placing them; Steve runs this
 ./gradlew jpackageImage  # the Mac app, in build/jpackage
 ./gradlew dmg            # the same, and a DMG to install it from, in build/packages
@@ -46,17 +44,17 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 
 Packaging is in `build.gradle` and `packaging`. The DMG is made with `hdiutil`, because jpackage has Finder arrange the window, which took 2 minutes and left out the link to Applications. The `Package` workflow on GitHub builds it, installs it with `packaging/check` and starts it without any other Java. It only starts by hand: `gh workflow run package.yml --ref <branch>`. Raise `appVersion` in `build.gradle` for a new release.
 
-`./measure` is the console tool. Run it on its own to see its commands. `preview`, `news` and `run` ask for a missing symbol or price. The IntelliJ run configurations in `.run` start them. It needs a real terminal for `keys` and `login`.
+`./measure` is the console tool. Run it on its own to see its commands. `preview` and `news` ask for a missing symbol or price. The IntelliJ run configurations in `.run` start them. It needs a real terminal for `keys` and `login`.
 
 ## Code layout
 
 - `net`: JSON helpers, the files the app keeps its own data in (`JsonFile`), and a WebSocket that stamps arrival times. Each provider's stream is a `SocketStream`. What a service refuses is a `ServiceException`, which says whether trying again can help; the reconnecting and the news go by that.
 - `secrets`: `SecretStore` and `KeychainSecretStore`, for all providers. Each look in the Keychain starts a program, so what is needed often is a `KeptSecret`, and `retry` after a new key reads it again. The Keychain service and item names must stay as they are, or stored keys are lost.
-- `schwab`: login, GET-only REST client, stream, depth feed, news, account feed, and `SchwabGateway`, the only class that can send real orders
+- `schwab`: login, GET-only REST client, stream, depth feed, news, account feed, and `SchwabGateway`, the only class that can send real orders. `SchwabAuth` renews the access token in the background while the old one still works, so an order must never wait for that or fail with it
 - `alpaca`: `AlpacaStream` for trades and quotes or for news, and `AlpacaRest` for its archive of older minute candles (`AlpacaPrices`) and news (`AlpacaNews`)
 - `marketnews`: press releases and articles (`MarketNews`) from MarketNewsAPI's stream (`MarketNewsStream`) and archive (`MarketNewsRest`)
 - `sec`: company filings as news (`SecNews`), from the SEC's free service (`SecRest`)
-- `feed`: the `TradeFeed`, `DepthFeed`, `NewsFeed` and `AccountFeed` interfaces, the newest market and account state, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed with its news (`MadeUpNews`) and halts (`MadeUpHalt`), what is known about a halt (`Halt`, put together by `HaltTracker`), and who follows a symbol of a trade feed (`Followers`)
+- `feed`: the `TradeFeed`, `DepthFeed`, `NewsFeed` and `AccountFeed` interfaces, the newest market and account state, reconnecting, whole-number prices (`Px`), feed hours, the active symbol, the replay feed with its news (`MadeUpNews`) and halts (`MadeUpHalt`), what is known about a halt (`Halt`, put together by `HaltTracker`), and who follows a symbol of a trade feed (`Followers`). A share class is always BRK/B inside Genesis, as Schwab writes it. Only what goes to or comes from Alpaca and MarketNewsAPI is written another way, with `ShareClass`
 - `tape`: Time & Sales data with no UI code. `TapeModel` keeps the last 4 minutes of trades (`HISTORY` in `TapePane`).
 - `ladder`: ladder state with no UI code: which price each row shows, depth added up across books, profit
 - `chart`: the data of the charts, with no UI code. `Candles` (one per window, shared by its charts) joins the price history, live quotes and finished minutes from the feed. `Indicators` works out the studies (the halt bands in `HaltBands`), `Span` is how far back a chart goes, `Dock` is the layout, `Drawings` holds the user's price levels and lines by stock and saves each change to `drawings.json` (the ladder shows the levels too; all of it has one color, which is in that file as well), `Timeline` turns a time into a place among the candles and back. Averages may be `double` here, because they are only drawn. Where the history comes from is behind `PriceHistory` in `feed`.
@@ -65,7 +63,7 @@ Packaging is in `build.gradle` and `packaging`. The DMG is made with `hdiutil`, 
 - `ui`: views. `LadderWindows` holds every open `LadderWindow`, and its one `AnimationTimer` drives all drawing; feed threads never touch the UI. `SavedWindows` stores the set in `~/Library/Application Support/Genesis/windows.json`. `LadderPane` holds the ladder and its mouse handling; the parts around it are `TitleBar`, `OrderBar`, `QuickBar`, `MessageBar` and `PositionStrip`. `OrderTicket` (no drawing) decides whether a click asks first or sends, and is the only place in a window that knows which broker it trades with. `ChartArea` holds the charts and the news of a window and their docking (one can fill the window: it then lies over the other views, which keep running but do not draw). Every view in it is a `DockedPane`: `ChartPane` is one chart, `StudyMenu` its studies, `NewsPane` the news. What is saved of each is a `PaneSetup` in `chart`. Shared colors, badges and small buttons are in `Look`; the ladder and the tables share `RowCanvas`, and the tape and the blotter also `ColumnCanvas`, whose columns can be resized. Buys, sells, gains and losses have a colored background on the ladder and tape, and colored text in the blotter, as Steve wants it.
 - `launch`: the Java options that the user chose (`JavaSettings`), such as memory. They are in `java.options` in `~/Library/Application Support/Genesis`, which the `run` task reads. The Mac app's launcher reads `Genesis.cfg` there instead of its own, so `JavaSettings` writes that as a copy of the app's own with the options added, and again at every launch in case an update changed the app's own. The launcher only looks there because of `packaging/app/.package`. Nothing is saved before another Java has started with it (`JavaCheck`): with a wrong option Genesis would not open any more. The usual sizes are in `build.gradle` and `JavaOptions.USUAL`, and a test compares them. If the main class or module ever changes, an old `Genesis.cfg` keeps the new version from starting.
 - `connections`: `Connections`, one for all windows: which keys and login are there, how each connection is doing, and reconnecting after a change. No UI code. `ConnectionsButton` and `ConnectionsWindow` in `ui` show it. The login itself is `SchwabLogin`. Never show or log a key, a token, the authorize address or a pasted address.
-- `measure`: the console tool. `MeasureCli` has the commands, `NewsCheck` the news and its speed, `FeedRun` the measuring. Results go to `docs/feed-measurements.md`; raw messages go to `local/captures/`, which git ignores.
+- `measure`: the console tool. `MeasureCli` has the commands and `NewsCheck` the news. The raw news messages go to `local/captures/`, which git ignores.
 
 Schwab sends depth and quotes in one batch about once a second. `MarketState` therefore takes the bid, ask and last price from whichever feed is newer by the exchange's own time, and `Depth` leaves out the prices that the newer quote shows are gone. Orders use the same `MarketState.top()`. Only a feed of all exchanges counts (`FeedInfo.hasEveryExchange`), never IEX alone. Without Schwab there is no quote at all, so nothing can be ordered on Alpaca's prices only.
 

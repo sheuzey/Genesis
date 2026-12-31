@@ -12,6 +12,8 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,10 +45,7 @@ public final class AlpacaStream extends SocketStream {
     private static final Set<Integer> PERMANENT = Set.of(400, 402, 405, NOT_IN_PLAN, 410);
 
     /** What the exchanges say about halts, their reopening, and the price limits that cause some of them. */
-    public static final String STATUSES = "statuses";
-    public static final String IMBALANCES = "imbalances";
-    public static final String LIMITS = "lulds";
-    private static final List<String> HALTS = List.of(STATUSES, IMBALANCES, LIMITS);
+    private static final List<String> HALTS = List.of("statuses", "imbalances", "lulds");
     private static final String ALL = "*";
     /** In seconds. Alpaca answers at once, and while it waits no other stock can be loaded. So it is short for what can be left out. */
     private static final int WAIT = 15;
@@ -58,6 +57,15 @@ public final class AlpacaStream extends SocketStream {
         ErrorMessage(int code, String message) {
             super(message);
             this.code = code;
+        }
+    }
+
+    private record Request(String action, List<String> channels, String symbol, CompletableFuture<Void> answer) {
+
+        /** @param all what the account gets now, by channel */
+        boolean isDone(JsonNode all) {
+            boolean subscribe = action.equals("subscribe");
+            return channels.stream().allMatch(c -> subscribe == all.path(c).valueStream().anyMatch(s -> s.asString("").equals(symbol)));
         }
     }
 
@@ -74,7 +82,11 @@ public final class AlpacaStream extends SocketStream {
     private final List<String> channels;
     private final Listener listener;
     private final CompletableFuture<Void> authenticated = new CompletableFuture<>();
-    private volatile CompletableFuture<Void> subscription = new CompletableFuture<>();
+    /**
+     * What was asked and not answered yet, oldest first. An answer does not say what it is for, but they come in this order.
+     * There is more than one only if nobody waited for an answer any longer.
+     */
+    private final Deque<Request> open = new ArrayDeque<>();
     /** The symbols whose halts are followed, for as long as the account has that. */
     private final Set<String> halts = new HashSet<>();
     /** Whether halts come for all stocks, or null before that was asked. */
@@ -122,11 +134,6 @@ public final class AlpacaStream extends SocketStream {
         change("unsubscribe", channels, symbol, WAIT);
     }
 
-    /** One channel, for one symbol or for all with {@code *}. */
-    public void subscribe(String channel, String symbol) throws Exception {
-        change("subscribe", List.of(channel), symbol, WAIT);
-    }
-
     /**
      * Also asks for the halts of a stock, on a thread of its own. Whether an account has them is not documented, so a refusal
      * costs nothing else. Only changes are sent. So it asks for the halts and price limits of all stocks if it can, because
@@ -165,12 +172,14 @@ public final class AlpacaStream extends SocketStream {
     }
 
     private synchronized void change(String action, List<String> what, String symbol, int wait) throws Exception {
-        CompletableFuture<Void> answer = new CompletableFuture<>();
-        subscription = answer;
-        ObjectNode request = Json.MAPPER.createObjectNode().put("action", action);
-        what.forEach(c -> request.putArray(c).add(symbol));
-        send(request.toString());
-        await(answer, action, wait);
+        Request request = new Request(action, what, symbol, new CompletableFuture<>());
+        synchronized (open) {
+            open.add(request);
+        }
+        ObjectNode message = Json.MAPPER.createObjectNode().put("action", action);
+        what.forEach(c -> message.putArray(c).add(symbol));
+        send(message.toString());
+        await(request.answer, action, wait);
     }
 
     private static void await(CompletableFuture<Void> step, String name, int seconds) throws Exception {
@@ -199,8 +208,8 @@ public final class AlpacaStream extends SocketStream {
                             authenticated.complete(null);
                         }
                     }
-                    case "subscription" -> subscription.complete(null);
-                    case "error" -> fail(new ErrorMessage(message.path("code").asInt(0), message.path("msg").asString("")));
+                    case "subscription" -> accepted(message);
+                    case "error" -> refused(new ErrorMessage(message.path("code").asInt(0), message.path("msg").asString("")));
                     default -> listener.onData(type, message, at);
                 }
             }
@@ -208,13 +217,34 @@ public final class AlpacaStream extends SocketStream {
 
         @Override
         public void onLost(String reason, int code) {
-            fail(new IOException(reason));
+            IOException e = new IOException(reason);
+            authenticated.completeExceptionally(e);
+            synchronized (open) {
+                open.forEach(r -> r.answer.completeExceptionally(e));
+                open.clear();
+            }
             listener.onLost(reason);
         }
 
-        private void fail(IOException e) {
+        private void accepted(JsonNode all) {
+            synchronized (open) {
+                if (open.size() > 1 && !open.getLast().isDone(all)) {
+                    // A late answer to something before it.
+                    open.removeFirst();
+                } else if (!open.isEmpty()) {
+                    open.getLast().answer.complete(null);
+                    open.clear();
+                }
+            }
+        }
+
+        private void refused(IOException e) {
             authenticated.completeExceptionally(e);
-            subscription.completeExceptionally(e);
+            synchronized (open) {
+                if (!open.isEmpty()) {
+                    open.removeFirst().answer.completeExceptionally(e);
+                }
+            }
         }
     }
 }

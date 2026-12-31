@@ -29,11 +29,6 @@ public abstract class SocketStream implements AutoCloseable {
         return socket.silence();
     }
 
-    /** The longest time with no traffic at all, heartbeats included. */
-    public final Duration longestSilence() {
-        return socket.longestSilence();
-    }
-
     @Override
     public final void close() {
         socket.close();

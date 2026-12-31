@@ -21,9 +21,12 @@ public final class SymbolContext {
         listeners.add(listener);
     }
 
-    /** Loads a symbol, or reloads the current one. Blank text clears it. Returns false if the text cannot be a stock symbol. */
+    /**
+     * Loads a symbol, or reloads the current one. Blank text clears it. A share class can be typed as BRK.B or BRK/B.
+     * Returns false if the text cannot be a stock symbol.
+     */
     public boolean load(String text) {
-        String s = text == null ? "" : text.strip().toUpperCase(Locale.ROOT);
+        String s = text == null ? "" : ShareClass.withSlash(text.strip().toUpperCase(Locale.ROOT));
         if (s.isEmpty()) {
             if (symbol != null) {
                 symbol = null;
@@ -31,7 +34,7 @@ public final class SymbolContext {
             }
             return true;
         }
-        if (!s.matches("[A-Z]{1,8}([./][A-Z]{1,3})?")) {
+        if (!s.matches("[A-Z]{1,8}(/[A-Z]{1,3})?")) {
             return false;
         }
         symbol = s;

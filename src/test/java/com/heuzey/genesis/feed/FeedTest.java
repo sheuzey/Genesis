@@ -53,8 +53,9 @@ class FeedTest {
         assertFalse(c.load("AA PL"));
         assertFalse(c.load("123"));
         assertTrue(c.load("brk.b"));
-        assertEquals(List.of("AAPL", "AAPL", "BRK.B", "BRK.B"), seen);
-        assertEquals("BRK.B", c.symbol().orElseThrow());
+        assertEquals(List.of("AAPL", "AAPL", "BRK/B", "BRK/B"), seen);
+        assertTrue(c.load("BRK/B"));
+        assertEquals("BRK/B", c.symbol().orElseThrow());
     }
 
     @Test

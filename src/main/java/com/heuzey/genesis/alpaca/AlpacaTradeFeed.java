@@ -5,6 +5,7 @@ import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Followers;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.KeptConnection;
+import com.heuzey.genesis.feed.ShareClass;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
@@ -82,7 +83,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
                 deliver(halt(t.symbol()));
             }
         } else if (event == null || event instanceof FeedEvent.Limits) {
-            String symbol = message.path("S").asString("");
+            String symbol = AlpacaMessages.symbol(message);
             if (event != null) {
                 limits.put(symbol, event);
             }
@@ -145,14 +146,14 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
         @Override
         public void subscribe(AlpacaStream stream, String symbol) throws Exception {
-            stream.subscribe(symbol);
-            stream.followHalts(symbol);
+            stream.subscribe(ShareClass.withDot(symbol));
+            stream.followHalts(ShareClass.withDot(symbol));
         }
 
         @Override
         public void unsubscribe(AlpacaStream stream, String symbol) throws Exception {
-            stream.unsubscribe(symbol);
-            stream.unfollowHalts(symbol);
+            stream.unsubscribe(ShareClass.withDot(symbol));
+            stream.unfollowHalts(ShareClass.withDot(symbol));
         }
     }
 }
