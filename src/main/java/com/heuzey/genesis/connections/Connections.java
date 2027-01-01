@@ -77,6 +77,8 @@ public final class Connections implements AutoCloseable {
     private volatile Boolean massiveKey;
     private volatile Instant loggedInAt;
     private volatile Instant loginEnds;
+    /** False until somebody looked for a login. The keys are there earlier. */
+    private volatile boolean loginRead;
     private boolean lookedBefore;
 
     /**
@@ -116,6 +118,9 @@ public final class Connections implements AutoCloseable {
         }
         if (!schwabKeys) {
             return new Line(Light.ACTION, "add keys", "Add your app key and secret");
+        }
+        if (!loginRead) {
+            return new Line(Light.UNKNOWN, "", "Checking");
         }
         Instant ends = loginEnds;
         if (ends == null) {
@@ -328,6 +333,8 @@ public final class Connections implements AutoCloseable {
             loginEnds = null;
         } catch (IOException | RuntimeException e) {
             return;
+        } finally {
+            loginRead = true;
         }
         boolean isNew = at != null && !at.equals(loggedInAt);
         loggedInAt = at;
