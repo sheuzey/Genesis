@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 public final class ReplayFeed implements TradeFeed {
 
     public static final int BURST = 5_000;
+    private static final String HALTED = "HALT";
     private static final int TICK_MS = 2;
     private static final int CYCLE_TICKS = 10_000 / TICK_MS;
     private static final int BURST_TICKS = 1_000 / TICK_MS;
@@ -29,6 +31,8 @@ public final class ReplayFeed implements TradeFeed {
     private final Random random = new Random(7);
     // Used on the timer thread only. A market keeps its price while nobody looks.
     private final Map<String, Market> markets = new HashMap<>();
+    private volatile List<StockHalt> halted = List.of();
+    private TradeListener watching;
 
     public ReplayFeed() {
         timer.scheduleAtFixedRate(() -> markets.values().forEach(m -> {
@@ -49,12 +53,24 @@ public final class ReplayFeed implements TradeFeed {
             if (m.halt() != null) {
                 listener.on(new FeedEvent.HaltChange(symbol, m.halt()));
             }
+            if (m.halts != null) {
+                listener.on(m.halts.limits(symbol, Instant.now()));
+            }
         });
     }
 
     @Override
     public void unsubscribe(TradeListener listener) {
         timer.execute(() -> markets.values().forEach(m -> m.listeners.remove(listener)));
+    }
+
+    @Override
+    public synchronized void watch(Set<String> symbols, TradeListener listener) {
+        if (watching != null) {
+            unsubscribe(watching);
+        }
+        watching = symbols.isEmpty() ? null : listener;
+        symbols.forEach(s -> subscribe(s, listener));
     }
 
     @Override
@@ -65,6 +81,26 @@ public final class ReplayFeed implements TradeFeed {
     @Override
     public void close() {
         timer.shutdownNow();
+    }
+
+    /** The one stock that is ever halted acts from now on, also while no window shows it. */
+    @Override
+    public List<StockHalt> halts() {
+        timer.execute(() -> markets.computeIfAbsent(HALTED, Market::new));
+        return halted;
+    }
+
+    /** The first price of a stock, in {@link Px} units. */
+    public static long startsAt(String symbol) {
+        return 100 * switch (symbol) {
+            case HALTED -> MadeUpHalt.PRICE;
+            case "RUNR" -> 742;
+            case "SQZE" -> 1_315;
+            case "LOWF" -> 388;
+            case "NEWS" -> 560;
+            case "FADE" -> 215;
+            default -> 10_000;
+        };
     }
 
     /** Three symbols act differently, to try the short selling rules: HARD, NOSHORT and SSR. */
@@ -128,6 +164,11 @@ public final class ReplayFeed implements TradeFeed {
                 return days;
             }
 
+            @Override
+            public Trades trades(String symbol, Instant from, Instant to) throws Exception {
+                return new Trades(MadeUpHistory.trades(read(symbol), from.getEpochSecond(), to.getEpochSecond()), true);
+            }
+
             private List<Bar> read(String symbol) throws Exception {
                 return timer.submit(() -> markets.computeIfAbsent(symbol, Market::new).minutes()).get();
             }
@@ -157,8 +198,8 @@ public final class ReplayFeed implements TradeFeed {
 
         Market(String symbol) {
             this.symbol = symbol;
-            halts = symbol.equals("HALT") ? new MadeUpHalt() : null;
-            cents = halts == null ? 10_000 : MadeUpHalt.PRICE;
+            halts = symbol.equals(HALTED) ? new MadeUpHalt() : null;
+            cents = startsAt(symbol) / 100;
             lastCents = cents;
         }
 
@@ -181,7 +222,9 @@ public final class ReplayFeed implements TradeFeed {
                 }
                 if (halt() != null) {
                     send(new FeedEvent.HaltChange(symbol, halt()));
+                    halted = List.of(new StockHalt(symbol, halt()));
                 }
+                send(halts.limits(symbol, Instant.now()));
             }
         }
 
@@ -254,14 +297,11 @@ public final class ReplayFeed implements TradeFeed {
         }
 
         private void tick() {
-            if (listeners.isEmpty()) {
-                return;
-            }
             if (halts != null) {
                 actHalts();
-                if (isHalted()) {
-                    return;
-                }
+            }
+            if (listeners.isEmpty() || isHalted()) {
+                return;
             }
             long phase = tick++ % CYCLE_TICKS;
             // Two quiet seconds first, then the burst, then quiet again.

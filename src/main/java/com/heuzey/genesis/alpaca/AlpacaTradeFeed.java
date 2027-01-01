@@ -3,20 +3,38 @@ package com.heuzey.genesis.alpaca;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Followers;
+import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.KeptConnection;
 import com.heuzey.genesis.feed.ShareClass;
+import com.heuzey.genesis.feed.StockHalt;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /** Alpaca trades for any number of symbols over one connection. Reconnects by itself, and reports each break in the data. */
 public final class AlpacaTradeFeed implements TradeFeed {
+
+    /** For how long a halt that is over stays in the list. */
+    private static final Duration ENDED = Duration.ofMinutes(5);
+    /** The stocks of the windows go first. */
+    private static final Duration WINDOWS_FIRST = Duration.ofMillis(500);
+    /** If a connection breaks this soon after it began to watch many stocks, that may be why. So it waits this long before it does so again. */
+    private static final Duration REST = Duration.ofMinutes(5);
+
+    private record Watch(Set<String> symbols, TradeListener listener) {
+    }
 
     private final FeedInfo info;
     private final KeptConnection<AlpacaStream> connection;
@@ -25,13 +43,25 @@ public final class AlpacaTradeFeed implements TradeFeed {
     private final Map<String, HaltTracker> halts = new ConcurrentHashMap<>();
     /** The price limits that apply now, for the same reason. */
     private final Map<String, FeedEvent> limits = new ConcurrentHashMap<>();
+    private final Duration rest;
+    /** Of its own, because asking waits for an answer, and the windows must not. */
+    private final Object watchLock = new Object();
+    /** Trades that no window asked for, or null. */
+    private volatile Watch watch;
+    /** Null without a connection. */
+    private volatile AlpacaStream stream;
+    /** When the trades of the watch began on this connection, in nanoseconds, or null. */
+    private volatile Long watching;
+    /** Nothing is watched before this, in nanoseconds. Null if there is no reason to wait. */
+    private volatile Long restUntil;
 
     public AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector) {
-        this(info, connector, Duration.ofSeconds(1));
+        this(info, connector, Duration.ofSeconds(1), REST);
     }
 
-    AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector, Duration firstRetry) {
+    AlpacaTradeFeed(FeedInfo info, AlpacaStream.Connector connector, Duration firstRetry, Duration rest) {
         this.info = info;
+        this.rest = rest;
         this.connection = new KeptConnection<>("alpaca-control", new Link(connector), firstRetry);
     }
 
@@ -57,7 +87,80 @@ public final class AlpacaTradeFeed implements TradeFeed {
         return connection.isSilent();
     }
 
+    @Override
+    public void watch(Set<String> symbols, TradeListener listener) {
+        watch = symbols.isEmpty() ? null : new Watch(Set.copyOf(symbols), listener);
+        AlpacaStream now = stream;
+        if (now != null) {
+            Thread.ofVirtual().start(() -> watch(now));
+        }
+    }
+
+    /** Asks for what is to be watched now. */
+    private void watch(AlpacaStream on) {
+        synchronized (watchLock) {
+            Watch wanted = watch;
+            if (on != stream || rests() > 0) {
+                return;
+            }
+            restUntil = null;
+            if (wanted == null) {
+                on.watch(Set.of());
+                watching = null;
+                return;
+            }
+            boolean accepted = on.watch(wanted.symbols.stream().map(ShareClass::withDot).collect(Collectors.toSet()));
+            if (on != stream) {
+                return;
+            }
+            if (accepted && watching == null) {
+                watching = System.nanoTime();
+            }
+            wanted.listener.on(accepted ? new FeedEvent.State(FeedEvent.Status.LIVE, "") : new FeedEvent.State(FeedEvent.Status.FAILED, "Alpaca did not accept so many stocks"));
+        }
+    }
+
+    /** For how long nothing is watched yet, in nanoseconds. */
+    private long rests() {
+        Long until = restUntil;
+        return until == null ? 0 : Math.max(0, until - System.nanoTime());
+    }
+
+    private void connected(AlpacaStream now) {
+        stream = now;
+        long wait = rests();
+        Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(Math.max(WINDOWS_FIRST.toMillis(), TimeUnit.NANOSECONDS.toMillis(wait) + 1));
+                if (watch != null) {
+                    watch(now);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
+    private void disconnected() {
+        Long began = watching;
+        if (began != null && System.nanoTime() - began < rest.toNanos()) {
+            restUntil = System.nanoTime() + rest.toNanos();
+        }
+        stream = null;
+        watching = null;
+        Watch wanted = watch;
+        if (wanted != null) {
+            wanted.listener.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, rests() > 0
+                    ? "The connection broke, so the ladders have it to themselves for " + rest.toMinutes() + " minutes" : "Connecting"));
+        }
+    }
+
     public void connect(boolean evenIfConnected) {
+        if (evenIfConnected) {
+            // The user breaks it, and not the trades.
+            watching = null;
+            restUntil = null;
+        }
         connection.connect(evenIfConnected);
     }
 
@@ -74,6 +177,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
     @Override
     public void close() {
         routes.clear();
+        watch = null;
         connection.close();
     }
 
@@ -83,6 +187,10 @@ public final class AlpacaTradeFeed implements TradeFeed {
             deliver(event);
         }
         if (event instanceof FeedEvent.Trade t) {
+            Watch watched = watch;
+            if (watched != null && watched.symbols.contains(t.symbol())) {
+                watched.listener.on(t);
+            }
             HaltTracker tracker = halts.get(t.symbol());
             if (tracker != null && AlpacaMessages.isNew(message) && tracker.traded(t.time())) {
                 deliver(halt(t.symbol()));
@@ -103,6 +211,20 @@ public final class AlpacaTradeFeed implements TradeFeed {
         if (route != null) {
             route.on(event);
         }
+    }
+
+    /** Only changes are sent, so a stock that was halted before Genesis connected is missing. */
+    @Override
+    public List<StockHalt> halts() {
+        Instant recent = Instant.now().minus(ENDED);
+        List<StockHalt> all = new ArrayList<>();
+        halts.forEach((symbol, tracker) -> {
+            Halt h = tracker.halt();
+            if (h != null && (h.isOn() || h.since() != null && h.since().isAfter(recent))) {
+                all.add(new StockHalt(symbol, h));
+            }
+        });
+        return all;
     }
 
     /** What is known about it, or null. */
@@ -134,7 +256,8 @@ public final class AlpacaTradeFeed implements TradeFeed {
         public AlpacaStream connect(KeptConnection.Session session) throws Exception {
             // They may have changed without a connection, and only changes are sent.
             limits.clear();
-            return connector.connect(new AlpacaStream.Listener() {
+            disconnected();
+            AlpacaStream opened = connector.connect(new AlpacaStream.Listener() {
                 @Override
                 public void onData(String type, JsonNode message, Arrival at) {
                     if (session.isCurrent()) {
@@ -144,9 +267,14 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
                 @Override
                 public void onLost(String reason) {
+                    if (session.isCurrent()) {
+                        disconnected();
+                    }
                     session.lost(reason);
                 }
             });
+            connected(opened);
+            return opened;
         }
 
         @Override

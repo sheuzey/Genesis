@@ -13,6 +13,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +49,7 @@ public final class AlpacaStream extends SocketStream {
     /** What the exchanges say about halts, their reopening, and the price limits that cause some of them. */
     private static final List<String> HALTS = List.of("statuses", "imbalances", "lulds");
     private static final String ALL = "*";
+    private static final String TRADES = "trades";
     /** In seconds. Alpaca answers at once, and while it waits no other stock can be loaded. So it is short for what can be left out. */
     private static final int WAIT = 15;
     private static final int SHORT_WAIT = 2;
@@ -60,12 +63,12 @@ public final class AlpacaStream extends SocketStream {
         }
     }
 
-    private record Request(String action, List<String> channels, String symbol, CompletableFuture<Void> answer) {
+    private record Request(String action, List<String> channels, Collection<String> symbols, CompletableFuture<Void> answer) {
 
         /** @param all what the account gets now, by channel */
         boolean isDone(JsonNode all) {
             boolean subscribe = action.equals("subscribe");
-            return channels.stream().allMatch(c -> subscribe == all.path(c).valueStream().anyMatch(s -> s.asString("").equals(symbol)));
+            return channels.stream().map(c -> new HashSet<>(Json.texts(all.path(c)))).allMatch(now -> subscribe ? now.containsAll(symbols) : Collections.disjoint(now, symbols));
         }
     }
 
@@ -89,6 +92,9 @@ public final class AlpacaStream extends SocketStream {
     private final Deque<Request> open = new ArrayDeque<>();
     /** The symbols whose halts are followed, for as long as the account has that. */
     private final Set<String> halts = new HashSet<>();
+    /** The symbols of the windows, and those whose trades are followed without a window. */
+    private final Set<String> followed = new HashSet<>();
+    private final Set<String> watched = new HashSet<>();
     /** Whether halts come for all stocks, or null before that was asked. */
     private Boolean allHalts;
     private boolean noHalts;
@@ -101,7 +107,7 @@ public final class AlpacaStream extends SocketStream {
     /** @param feed {@code iex}, {@code sip} or {@code test} */
     public static AlpacaStream connect(HttpClient http, URI base, String feed, SecretStore secrets,
                                        Listener listener) throws Exception {
-        return connect(http, base.resolve(feed), List.of("trades", "quotes"), secrets, listener);
+        return connect(http, base.resolve(feed), List.of(TRADES, "quotes"), secrets, listener);
     }
 
     /** New articles as they are published. */
@@ -126,12 +132,30 @@ public final class AlpacaStream extends SocketStream {
     }
 
     /** Alpaca adds corrections and cancels for a symbol's trades by itself. */
-    public void subscribe(String symbol) throws Exception {
-        change("subscribe", channels, symbol, WAIT);
+    public synchronized void subscribe(String symbol) throws Exception {
+        change("subscribe", channels, List.of(symbol), WAIT);
+        followed.add(symbol);
     }
 
-    public void unsubscribe(String symbol) throws Exception {
-        change("unsubscribe", channels, symbol, WAIT);
+    public synchronized void unsubscribe(String symbol) throws Exception {
+        followed.remove(symbol);
+        change("unsubscribe", channels.stream().filter(c -> !c.equals(TRADES) || !watched.contains(symbol)).toList(), List.of(symbol), WAIT);
+    }
+
+    /**
+     * Also follows the trades of these stocks, and no longer those that it watched before. Like the halts, they are only an
+     * extra, so a refusal costs nothing else.
+     *
+     * @return whether the account gets them
+     */
+    public synchronized boolean watch(Set<String> symbols) {
+        List<String> more = symbols.stream().filter(s -> !watched.contains(s)).sorted().toList();
+        List<String> less = watched.stream().filter(s -> !symbols.contains(s) && !followed.contains(s)).sorted().toList();
+        watched.retainAll(symbols);
+        // Without an answer they may still come, so they have to be ended later in any case.
+        watched.addAll(more);
+        boolean ended = less.isEmpty() || accepts("unsubscribe", List.of(TRADES), less);
+        return ended & (more.isEmpty() || accepts("subscribe", List.of(TRADES), more));
     }
 
     /**
@@ -143,9 +167,9 @@ public final class AlpacaStream extends SocketStream {
         Thread.ofVirtual().start(() -> {
             synchronized (this) {
                 if (allHalts == null) {
-                    allHalts = accepts("subscribe", HALTS, ALL);
+                    allHalts = accepts("subscribe", HALTS, List.of(ALL));
                 }
-                if (!allHalts && !noHalts && halts.add(symbol) && !accepts("subscribe", HALTS, symbol)) {
+                if (!allHalts && !noHalts && halts.add(symbol) && !accepts("subscribe", HALTS, List.of(symbol))) {
                     noHalts = true;
                 }
             }
@@ -156,28 +180,28 @@ public final class AlpacaStream extends SocketStream {
         Thread.ofVirtual().start(() -> {
             synchronized (this) {
                 if (halts.remove(symbol) && !noHalts) {
-                    accepts("unsubscribe", HALTS, symbol);
+                    accepts("unsubscribe", HALTS, List.of(symbol));
                 }
             }
         });
     }
 
-    private boolean accepts(String action, List<String> what, String symbol) {
+    private boolean accepts(String action, List<String> what, Collection<String> symbols) {
         try {
-            change(action, what, symbol, SHORT_WAIT);
+            change(action, what, symbols, SHORT_WAIT);
             return true;
         } catch (Exception e) {
             return false;
         }
     }
 
-    private synchronized void change(String action, List<String> what, String symbol, int wait) throws Exception {
-        Request request = new Request(action, what, symbol, new CompletableFuture<>());
+    private synchronized void change(String action, List<String> what, Collection<String> symbols, int wait) throws Exception {
+        Request request = new Request(action, what, symbols, new CompletableFuture<>());
         synchronized (open) {
             open.add(request);
         }
         ObjectNode message = Json.MAPPER.createObjectNode().put("action", action);
-        what.forEach(c -> message.putArray(c).add(symbol));
+        what.forEach(c -> symbols.forEach(message.withArray(c)::add));
         send(message.toString());
         await(request.answer, action, wait);
     }

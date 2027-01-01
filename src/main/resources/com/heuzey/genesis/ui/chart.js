@@ -22,6 +22,8 @@ const MANY = 4000;
 const CLOSEST = 0.05, SPACING = 6;
 /** The part of a section's height that stays free above what it shows, and below it. */
 const ROOM = 0.04;
+/** Half the width of the arrow for a fill, and its colors, which are those of the ladder's orders. */
+const ARROW = 5, BOUGHT = '#176f2c', SOLD = '#a02020';
 /** Empty places after the newest candle. */
 const AFTER = 6;
 
@@ -59,6 +61,10 @@ let cross = null;
 /** True while the app takes the crosshair away for a moment. For everything else it is still there. */
 let lifted = false;
 let marks = [];
+/** What the user bought and sold: time, price, shares, and whether it was bought. Oldest first. */
+let fills = [];
+/** The same by the place of their row, added up for each side: {bought, sold}, each with shares and the average price, or null. */
+let filled = new Map();
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
 let lines = [];
@@ -279,6 +285,7 @@ function setup(chosen, newHeights) {
     });
     mark(marks);
     tags = [];
+    candles.attachPrimitive(arrows);
     candles.attachPrimitive(sketch);
     chart.panes().forEach((pane, i) => pane.attachPrimitive({paneViews: () => i === 0 ? [shade, bands] : [shade]}));
 }
@@ -361,7 +368,7 @@ const histogram = (row, macd) => row[macd.column + 1] === null ? null : row[macd
  * @param earlier how many more rows there are before these
  * @param later   how many there are after them
  */
-function show(all, isIntraday, decimals, jump, earlier, later) {
+function show(all, isIntraday, decimals, jump, earlier, later, seconds) {
     const view = back || look();
     const under = pointed === null ? null : rows[pointed][TIME];
     // The library moves the crosshair with each series that gets new rows, which takes more time than all the rest.
@@ -382,13 +389,14 @@ function show(all, isIntraday, decimals, jump, earlier, later) {
     places = new Map(rows.map((r, i) => [r[TIME], i]));
     pointed = under !== null && places.has(under) ? places.get(under) : null;
     findOutside();
+    findFilled();
     if (draft && draft.ends && view && places.has(view.time)) {
         draft.ends.forEach(end => end[0] += places.get(view.time) - view.middle);
     }
     digits = decimals;
     const format = precision => ({priceFormat: {type: 'price', precision, minMove: 1 / 10 ** precision}});
     parts.filter(p => !p.whole).forEach(p => [p.old, p.live].forEach(s => s.applyOptions(format(p.pane === 0 ? digits : digits + 1))));
-    chart.timeScale().applyOptions({timeVisible: isIntraday, secondsVisible: false});
+    chart.timeScale().applyOptions({timeVisible: isIntraday, secondsVisible: seconds === true});
     const split = Math.max(0, rows.length - LIVE);
     for (const p of parts) {
         const values = rows.map(p.value);
@@ -671,6 +679,7 @@ function update(changed) {
     }
     if (rows.length !== count) {
         findOutside();
+        findFilled();
         bounds();
         if (view && view.whole && !cut && grip === null) {
             stay(view);
@@ -817,9 +826,84 @@ const bands = {
 function mark(prices) {
     lines.forEach(l => candles.removePriceLine(l));
     marks = prices;
-    lines = prices.map(([price, color, title]) =>
-        candles.createPriceLine({price, color, title, lineWidth: 1, lineStyle: L.LineStyle.Dashed, axisLabelVisible: true}));
+    lines = prices.map(([price, color, title, faint]) =>
+        candles.createPriceLine({price, color, title, lineWidth: 1, lineStyle: faint ? L.LineStyle.SparseDotted : L.LineStyle.Dashed, axisLabelVisible: true}));
 }
+
+function fill(all) {
+    fills = all;
+    findFilled();
+    refresh();
+    legend();
+}
+
+/** Finds the candle of each fill. One from before the first row, or after a pause in the candles, has none. */
+function findFilled() {
+    filled = new Map();
+    if (fills.length === 0 || rows.length === 0) {
+        return;
+    }
+    // No two candles are closer than one is long.
+    const recent = rows.slice(-LIVE);
+    const long = recent.slice(1).reduce((least, r, i) => Math.min(least, r[TIME] - recent[i][TIME]), Infinity);
+    for (const [time, price, shares, isBought] of fills) {
+        let from = 0, to = rows.length;
+        while (from < to) {
+            const middle = (from + to) >> 1;
+            if (rows[middle][TIME] <= time) {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        const i = from - 1;
+        if (i < 0 || i === rows.length - 1 && (cut || time >= rows[i][TIME] + 2 * long)) {
+            continue;
+        }
+        const here = filled.get(i) || {bought: null, sold: null};
+        filled.set(i, here);
+        const side = isBought ? 'bought' : 'sold', old = here[side] || {shares: 0, price: 0};
+        const sum = old.shares + shares;
+        here[side] = {shares: sum, price: (old.price * old.shares + price * shares) / sum};
+    }
+}
+
+/** Arrows at the prices where the user bought, from below, and sold, from above. */
+const arrows = {
+    attached(to) {
+        this.redraw = to.requestUpdate;
+    },
+    paneViews: () => [{
+        zOrder: () => 'top',
+        renderer: () => ({
+            draw: target => target.useMediaCoordinateSpace(({context, mediaSize}) => {
+                for (const [place, here] of filled) {
+                    const x = across(place);
+                    if (x === null || x < -ARROW || x > mediaSize.width + ARROW) {
+                        continue;
+                    }
+                    for (const [side, down, color] of [['bought', 1, BOUGHT], ['sold', -1, SOLD]]) {
+                        const y = here[side] && candles.priceToCoordinate(here[side].price);
+                        if (!here[side] || y === null) {
+                            continue;
+                        }
+                        context.beginPath();
+                        context.moveTo(x, y);
+                        context.lineTo(x - ARROW, y + down * 2 * ARROW);
+                        context.lineTo(x + ARROW, y + down * 2 * ARROW);
+                        context.closePath();
+                        context.fillStyle = color;
+                        context.fill();
+                        // So that it stands out from a candle of the same color.
+                        context.strokeStyle = '#ffffff';
+                        context.lineWidth = 1;
+                        context.stroke();
+                    }
+                }
+            }),
+        }),
+    }],
+};
 
 // What the user drew. The app keeps it, so each change goes there, and comes back with all shapes.
 
@@ -1211,7 +1295,7 @@ const entry = (color, name, value) => `<span><i style="background:${color}"></i>
 
 function legend() {
     const last = cut ? Math.min(rows.length - 1, Math.max(0, Math.floor(chart.timeScale().getVisibleLogicalRange()?.to ?? 0))) : rows.length - 1;
-    const r = rows[pointed === null ? last : pointed];
+    const place = pointed === null ? last : pointed, r = rows[place];
     // In a small chart only the studies, or the text would cover the candles.
     const small = get('chart').clientWidth < 420 || get('chart').clientHeight < 240;
     get('prices').innerHTML = !r ? '' : (small ? '' : plain('O', text(r[OPEN], digits)) + plain('H', text(r[HIGH], digits)) + plain('L', text(r[LOW], digits))
@@ -1223,6 +1307,12 @@ function legend() {
         // Not from the exchanges, but worked out from the candles.
         const about = r[halt.column + 2] > 0 ? '≈ ' : '';
         get('prices').innerHTML += entry(halt.color, 'Halt up', about + text(r[halt.column], digits)) + plain('Halt down', about + text(r[halt.column + 1], digits));
+    }
+    const own = filled.get(place);
+    for (const [side, name, color] of [['bought', 'Bought', BOUGHT], ['sold', 'Sold', SOLD]]) {
+        if (own && own[side]) {
+            get('prices').innerHTML += entry(color, name, own[side].shares.toLocaleString('en-US') + ' at ' + text(own[side].price, digits));
+        }
     }
     const macd = studies.find(s => s.kind === 'MACD');
     strips({

@@ -107,6 +107,30 @@ class TableCanvasTest {
     }
 
     @Test
+    void aRowThatOpensGetsItsOwnClicks() {
+        List<String> opened = new ArrayList<>();
+        table.onOpen(opened::add);
+        table.show(List.of(stock("A", "1"), stock("B", "1")), null, "");
+        waitToReact();
+        click(200, 1);
+        click(200, 2);
+        assertEquals(List.of("B"), opened);
+        mouse(MouseEvent.MOUSE_PRESSED, 200, 0);
+        mouse(MouseEvent.MOUSE_RELEASED, 200, 1);
+        assertEquals(List.of("B"), opened);
+        table.show(List.of(stock("B", "2"), stock("A", "2")), null, "");
+        // Another text in the same rows is not another move.
+        table.show(List.of(stock("B", "3"), stock("A", "3")), null, "");
+        click(200, 0);
+        assertEquals(List.of("B", "A"), opened);
+        assertEquals(List.of(), cancelled);
+    }
+
+    private static Row stock(String symbol, String price) {
+        return new Cells(List.of(Cell.of(symbol + " " + price)), null, symbol);
+    }
+
+    @Test
     void rowsThatMoveWhileTheButtonIsDownChangeNothing() {
         mouse(MouseEvent.MOUSE_PRESSED, ON_BUTTON, 1);
         show("2", "3");

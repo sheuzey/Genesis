@@ -28,6 +28,11 @@ public record FeedInfo(String label, String closed, LocalTime opens, LocalTime c
         return equals(SIP);
     }
 
+    /** Whether each trade of a stock comes, wherever it took place. */
+    public boolean hasEveryTrade() {
+        return hasEveryExchange() || equals(REPLAY);
+    }
+
     /** False for test and made-up data, which must never look like the market. */
     public boolean isReal() {
         return opens != null;

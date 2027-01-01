@@ -301,4 +301,24 @@ class TapeModelTest {
         s.jumpToLive();
         assertEquals(99, s.first(100, 20));
     }
+
+    private void tradeAt(Instant received, String price, int size, boolean atMarket) {
+        model.apply(new FeedEvent.Trade("X", 1, "V", new BigDecimal(price), BigDecimal.valueOf(size), received, new Arrival(0, received), false, atMarket));
+    }
+
+    @Test
+    void theSpeedCountsWhatWasBoughtAndSoldLately() {
+        model.apply(new FeedEvent.Quote("X", new BigDecimal("10.00"), new BigDecimal("10.02"), 100, 100, NOON.minusSeconds(60), new Arrival(0, NOON.minusSeconds(60))));
+        tradeAt(NOON.minusSeconds(30), "10.02", 5_000, true);
+        tradeAt(NOON.minusSeconds(9), "10.02", 300, true);
+        tradeAt(NOON.minusSeconds(5), "10.00", 100, true);
+        tradeAt(NOON.minusSeconds(4), "10.01", 70, true);
+        // A report at an average price is no sign of anybody buying now.
+        tradeAt(NOON.minusSeconds(3), "10.50", 90_000, false);
+        model.setMinimumSize(BigDecimal.valueOf(1_000));
+        TapeModel.Flow flow = model.since(NOON.minusSeconds(10));
+        assertEquals(new TapeModel.Flow(3, BigDecimal.valueOf(300), BigDecimal.valueOf(100)), flow);
+        assertEquals(0.75, flow.boughtPart());
+        assertEquals(0.5, model.since(NOON).boughtPart());
+    }
 }

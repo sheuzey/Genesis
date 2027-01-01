@@ -29,12 +29,16 @@ public final class Drawings {
     public static final String FIRST_COLOR = "#bc8cff";
     /** Beside the sets in the file, because it is the same for all of them. */
     private static final String COLOR = "color";
+    private static final String KEY_LEVELS = "keyLevels";
+    private static final String TRADES = "trades";
 
     private final JsonFile file;
     private final String set;
     /** By their number, which they have for this run only. */
     private final Map<String, Map<Long, Drawing>> bySymbol = new TreeMap<>();
     private String color = FIRST_COLOR;
+    private boolean keyLevels;
+    private boolean trades;
     private long numbers;
     private long version;
     private String problem;
@@ -46,6 +50,8 @@ public final class Drawings {
         if (isColor(saved.path(COLOR).asString(""))) {
             color = saved.path(COLOR).asString();
         }
+        keyLevels = saved.path(KEY_LEVELS).asBoolean(true);
+        trades = saved.path(TRADES).asBoolean(true);
         saved.path(set).forEachEntry((symbol, list) -> {
             for (JsonNode n : list) {
                 Drawing d = read(n);
@@ -83,6 +89,30 @@ public final class Drawings {
         }
     }
 
+    /** Whether the charts and the ladder show the {@link KeyLevels}, too. */
+    public boolean showsKeyLevels() {
+        return keyLevels;
+    }
+
+    public void showKeyLevels(boolean on) {
+        if (on != keyLevels) {
+            keyLevels = on;
+            changed();
+        }
+    }
+
+    /** Whether the charts show where the user bought and sold. */
+    public boolean showsTrades() {
+        return trades;
+    }
+
+    public void showTrades(boolean on) {
+        if (on != trades) {
+            trades = on;
+            changed();
+        }
+    }
+
     private static boolean isColor(String text) {
         return text.matches("#[0-9a-f]{6}");
     }
@@ -116,6 +146,8 @@ public final class Drawings {
         version++;
         ObjectNode root = file.read();
         root.put(COLOR, color);
+        root.put(KEY_LEVELS, keyLevels);
+        root.put(TRADES, trades);
         ObjectNode symbols = root.putObject(set);
         bySymbol.forEach((symbol, drawings) -> {
             if (!drawings.isEmpty()) {

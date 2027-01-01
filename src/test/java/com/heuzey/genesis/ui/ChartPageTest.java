@@ -155,4 +155,19 @@ class ChartPageTest {
         open(60);
         addUnderARestingMouse(60, 20);
     }
+
+    @Test
+    void eachFillIsOnItsCandle() throws Exception {
+        open(200);
+        // The candles are a minute long. The second one is added to the first, the third is from before the chart, and the last from after it.
+        ask("fill([[1000605, 101, 100, true], [1000650, 102, 300, true], [999000, 101, 5, true], [1000640, 103, 50, false], [1020000, 101, 7, true]])");
+        assertEquals("10", ask("[...filled.keys()].join()"));
+        assertEquals("400 101.75 50 103", ask("[filled.get(10).bought.shares, filled.get(10).bought.price, filled.get(10).sold.shares, filled.get(10).sold.price].join(' ')"));
+        ask("show(all(210).slice(5), true, 2, false, 0, 0, true)");
+        assertEquals("5", ask("[...filled.keys()].join()"), "the rows began later");
+        ask("fill([[1000000 + 60 * 210 + 5, 101, 100, true]])");
+        ask("update([candle(210, 101)])");
+        assertEquals("205", ask("[...filled.keys()].join()"), "the candle came after the fill");
+        assertEquals(true, ask("chart.timeScale().options().secondsVisible"));
+    }
 }

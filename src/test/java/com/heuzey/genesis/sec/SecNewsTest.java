@@ -156,6 +156,8 @@ class SecNewsTest {
         for (int code : new int[]{403, 429}) {
             status = code;
             asked.clear();
+            // As when the user saves the address again. Until then a refusal counts for everyone who asks the SEC.
+            rest.forget();
             NewsList list = new NewsList();
             try (SecNews news = new SecNews(rest, Duration.ofMillis(20))) {
                 news.subscribe("TEST", list);

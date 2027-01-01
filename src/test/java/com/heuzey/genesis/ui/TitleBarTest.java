@@ -30,7 +30,7 @@ class TitleBarTest {
     private static List<String> badges(boolean loaded, Shorting s) {
         TitleBar bar = new TitleBar(by -> {
         }, () -> {
-        });
+        }, null);
         bar.shorting(loaded, s);
         return all(bar.view()).filter(n -> n instanceof Label && n.isVisible() && n.getStyle().contains("-fx-background-color")).map(n -> ((Label) n).getText()).toList();
     }

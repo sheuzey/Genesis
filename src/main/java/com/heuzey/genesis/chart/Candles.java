@@ -43,9 +43,13 @@ public final class Candles implements DepthListener, TradeListener {
     private static final long READ_EVERY = 300;
     private static final long RETRY_SOON = 10;
     private static final long RETRY_LATER = 60;
+    /** About a month. Relative volume compares with the average of these. */
+    public static final int USUAL_DAYS = 20;
 
     private final String symbol;
     private final PriceHistory history;
+    /** For the candles of ten seconds, or null if this feed has no trades for them. */
+    private final DayTrades dayTrades;
     private final Clock clock;
     private final Executor background;
 
@@ -94,11 +98,17 @@ public final class Candles implements DepthListener, TradeListener {
     private long nextPast;
     private volatile long version;
 
-    public Candles(String symbol, PriceHistory history) {
-        this(symbol, history, Clock.systemUTC(), task -> Thread.ofVirtual().start(task));
+    /** @param dayTrades for the candles of ten seconds, or null if this feed has no trades for them */
+    public Candles(String symbol, PriceHistory history, DayTrades dayTrades) {
+        this(symbol, history, dayTrades, Clock.systemUTC(), task -> Thread.ofVirtual().start(task));
     }
 
     Candles(String symbol, PriceHistory history, Clock clock, Executor background) {
+        this(symbol, history, null, clock, background);
+    }
+
+    Candles(String symbol, PriceHistory history, DayTrades dayTrades, Clock clock, Executor background) {
+        this.dayTrades = dayTrades;
         this.symbol = symbol;
         this.history = history;
         this.clock = clock;
@@ -112,7 +122,7 @@ public final class Candles implements DepthListener, TradeListener {
 
     /** Changes whenever anything here does. */
     public long version() {
-        return version;
+        return version + (dayTrades == null ? 0 : dayTrades.version());
     }
 
     /**
@@ -163,7 +173,7 @@ public final class Candles implements DepthListener, TradeListener {
             });
         }
         Map<Timeframe, LocalDate> first = new EnumMap<>(Timeframe.class);
-        wanted.forEach(w -> first.merge(w.getKey(), w.getValue().reading(date), (a, b) -> a.isBefore(b) ? a : b));
+        wanted.stream().filter(w -> w.getKey() != Timeframe.S10).forEach(w -> first.merge(w.getKey(), w.getValue().reading(date), (a, b) -> a.isBefore(b) ? a : b));
         first.forEach((t, from) -> {
             LocalDate known = readFrom.get(t);
             boolean more = !past.containsKey(t) || t.isIntraday() && from.isBefore(known);
@@ -293,6 +303,9 @@ public final class Candles implements DepthListener, TradeListener {
 
     /** The candles before today, or null while they are not known. It stays the same object until it is read again. */
     public synchronized List<Bar> past(Timeframe t) {
+        if (t == Timeframe.S10) {
+            return dayTrades == null ? List.of() : dayTrades.past();
+        }
         return triedToday ? past.get(t) : null;
     }
 
@@ -305,6 +318,10 @@ public final class Candles implements DepthListener, TradeListener {
         long midnight = Timeframe.midnight(day);
         if (before == null) {
             return midnight;
+        }
+        if (t == Timeframe.S10) {
+            Long first = dayTrades == null ? null : dayTrades.first();
+            return first == null ? midnight : first;
         }
         if (span.days() == 0) {
             LocalDate from = span.first(day);
@@ -339,6 +356,9 @@ public final class Candles implements DepthListener, TradeListener {
 
     /** Whether older candles are on their way, or why not. Null if nobody waits for any. */
     public synchronized String olderMessage(Timeframe t) {
+        if (t == Timeframe.S10) {
+            return dayTrades == null || dayTrades.isWhole() ? null : dayTrades.failure() == null ? "Loading older prices…" : "No older prices yet: " + dayTrades.failure();
+        }
         boolean first = !past.containsKey(t);
         String wrong = first ? failure : olderFailure;
         return !first && (!reading.contains(t) || checking.contains(t)) && !wantOlder.contains(t) ? null : wrong == null ? "Loading older prices…" : "No older prices yet: " + wrong;
@@ -346,7 +366,26 @@ public final class Candles implements DepthListener, TradeListener {
 
     /** The candles of today. */
     public synchronized List<Bar> today(Timeframe t) {
+        if (t == Timeframe.S10) {
+            return dayTrades == null ? List.of() : dayTrades.newest();
+        }
         return t.join(t.isIntraday() ? today.values() : today.values().stream().filter(b -> MarketHours.isRegular(b.time())).toList());
+    }
+
+    /** Whether the candles begin with the first trades of the day, so that an average since then is right. */
+    public boolean hasWholeDay(Timeframe t) {
+        return t != Timeframe.S10 || dayTrades != null && dayTrades.isWhole();
+    }
+
+    /** As far as they are known. The day before is there once the candles of a day were asked for. */
+    public synchronized KeyLevels levels() {
+        return KeyLevels.of(day, today.values(), past.get(Timeframe.DAY));
+    }
+
+    /** The average volume of the last days before today, or 0 while it is not known. */
+    public synchronized long usualVolume() {
+        List<Bar> days = past.getOrDefault(Timeframe.DAY, List.of());
+        return (long) days.subList(Math.max(0, days.size() - USUAL_DAYS), days.size()).stream().mapToLong(Bar::volume).average().orElse(0);
     }
 
     /** The price limits that the exchanges sent today while this was connected, oldest first. */
@@ -365,9 +404,14 @@ public final class Candles implements DepthListener, TradeListener {
         return switch (feed.status()) {
             case FAILED -> feed.detail();
             case RECONNECTING -> "Reconnecting: " + feed.detail();
-            case CONNECTING, LIVE -> past(t) == null ? failure != null ? failure : "Loading…"
+            case CONNECTING, LIVE -> t == Timeframe.S10 ? noSeconds() : past(t) == null ? failure != null ? failure : "Loading…"
                     : past(t).isEmpty() && today.isEmpty() ? "No price history for " + symbol : null;
         };
+    }
+
+    private String noSeconds() {
+        return dayTrades == null ? "Candles of ten seconds need the trades of all exchanges. Start Genesis with Alpaca's paid feed"
+                : dayTrades.first() != null ? null : dayTrades.failure() != null ? dayTrades.failure() : dayTrades.isWhole() ? "No trades yet today" : "Loading…";
     }
 
     @Override

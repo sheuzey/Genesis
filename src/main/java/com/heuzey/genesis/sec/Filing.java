@@ -53,7 +53,8 @@ record Filing(String number, Instant time, String form, String items, String doc
     private static final Set<String> MINOR = Set.of("3", "4", "5", "144", "S-8", "S-8 POS", "11-K", "SD", "ARS", "UPLOAD", "CORRESP", "NO ACT", "CERT",
             "CERTNYS", "PX14A6G", "PX14A6N", "IRANNOTICE", "13F-HR", "13F-NT", "10-D", "X-17A-5");
 
-    private String base() {
+    /** Without the mark of a correction. */
+    String base() {
         return form.endsWith("/A") ? form.substring(0, form.length() - 2) : form;
     }
 
@@ -62,11 +63,16 @@ record Filing(String number, Instant time, String form, String items, String doc
         return base().startsWith("424B") || base().equals("FWP");
     }
 
+    /** The document on the SEC's site. */
+    URI link(int company) {
+        String folder = SecRest.SITE + "/Archives/edgar/data/" + company + "/" + number.replace("-", "") + "/";
+        return URI.create(folder + (document.matches("[\\w./-]+") ? document : number + "-index.htm"));
+    }
+
     Headline headline(String symbol, int company) {
         boolean minor = MINOR.contains(base()) || base().startsWith("N-") || base().startsWith("497") || base().startsWith("ABS-");
-        String folder = SecRest.SITE + "/Archives/edgar/data/" + company + "/" + number.replace("-", "") + "/";
         return new Headline("sec-" + number, time, title(), "SEC", "", List.of(symbol),
-                URI.create(folder + (document.matches("[\\w./-]+") ? document : number + "-index.htm")), minor ? Kind.MINOR : Kind.FILING);
+                link(company), minor ? Kind.MINOR : Kind.FILING);
     }
 
     /** Such as "Results; Investor information (8-K)". */

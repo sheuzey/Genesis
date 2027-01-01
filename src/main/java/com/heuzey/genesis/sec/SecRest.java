@@ -31,6 +31,8 @@ public final class SecRest {
     /** The user's email address in the Keychain. */
     public static final String CONTACT = "sec-contact";
     private static final Duration COMPANIES_LAST = Duration.ofDays(1);
+    /** It blocks who asks too often, until they have been quiet for this long. */
+    static final Duration REST = Duration.ofMinutes(10);
 
     /** The SEC answered, but not with the data. */
     static final class Refused extends ServiceException {
@@ -41,7 +43,6 @@ public final class SecRest {
             this.status = status;
         }
 
-        /** It blocks who asks too often, until they have been quiet for ten minutes. */
         boolean needsRest() {
             return status == 403 || status == 429;
         }
@@ -58,6 +59,11 @@ public final class SecRest {
     /** The SEC's number of each company, by symbol. */
     private Map<String, Integer> companies = Map.of();
     private long companiesUntil = System.nanoTime();
+    /** Makes all requests go one after the other, whoever asks. */
+    private final Object turn = new Object();
+    /** Why the SEC wants no requests now, and until when, in nanoseconds. Null if it takes them. */
+    private Refused blocked;
+    private long blockedUntil;
 
     public SecRest(HttpClient http, URI data, URI site, SecretStore secrets) {
         this.http = http;
@@ -66,9 +72,12 @@ public final class SecRest {
         contact = new KeptSecret(secrets, CONTACT, "SEC filings need a contact email. Add it in Connections");
     }
 
-    /** Reads the address again before the next request. */
+    /** Reads the address again before the next request, and sends that even after a refusal. */
     public void forget() {
         contact.forget();
+        synchronized (turn) {
+            blocked = null;
+        }
     }
 
     /** Null if the SEC does not know the symbol. */
@@ -98,7 +107,42 @@ public final class SecRest {
         return "CIK%010d.json".formatted(company);
     }
 
+    /**
+     * All that a company has reported for one number, such as its cash.
+     *
+     * @param tag the name that it has in the reports by US rules
+     * @return null if the company never reported it
+     */
+    JsonNode reported(int company, String tag) throws IOException, InterruptedException {
+        try {
+            return get(data, "/api/xbrl/companyconcept/CIK%010d/us-gaap/%s.json".formatted(company, tag)).json;
+        } catch (Refused e) {
+            if (e.status == 404) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
     private Answer get(URI base, String path) throws IOException, InterruptedException {
+        synchronized (turn) {
+            if (blocked != null && blockedUntil - System.nanoTime() > 0) {
+                throw blocked;
+            }
+            blocked = null;
+            try {
+                return send(base, path);
+            } catch (Refused e) {
+                if (e.needsRest()) {
+                    blocked = e;
+                    blockedUntil = System.nanoTime() + REST.toNanos();
+                }
+                throw e;
+            }
+        }
+    }
+
+    private Answer send(URI base, String path) throws IOException, InterruptedException {
         HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(30))
                 .header("User-Agent", "Genesis " + contact.get()).header("Accept-Encoding", "gzip").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         if (r.statusCode() != 200) {

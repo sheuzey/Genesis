@@ -51,6 +51,11 @@ final class HaltBands implements Indicators.Calculator {
         this.size = size;
     }
 
+    /** Before the first candle, if that is one of today. */
+    void closeBefore(long price) {
+        last = price;
+    }
+
     /** Goes on with the limits that the exchanges sent for the next candles. */
     void sent(List<Limits> limits) {
         sent = limits;

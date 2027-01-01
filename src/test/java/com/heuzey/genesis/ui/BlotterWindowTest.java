@@ -46,7 +46,7 @@ class BlotterWindowTest {
     }
 
     private BlotterWindow window(Book... books) {
-        LadderWindows.Services services = new LadderWindows.Services(null, DepthFeed.none(""), null, null, null, null, null, List.of(books), null, null, null, null, false);
+        LadderWindows.Services services = new LadderWindows.Services(null, DepthFeed.none(""), null, null, null, null, null, List.of(books), null, null, null, null, false, null);
         return new BlotterWindow(SavedBlotter.first(0, 0), new LadderWindows(services, new SavedWindows(folder.resolve("windows.json"), "real")), services);
     }
 

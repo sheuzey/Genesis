@@ -25,6 +25,7 @@ public enum Span {
     /** Those that the user can pick for candles of this size. The smallest ones only go back some weeks. */
     public static List<Span> choices(Timeframe t) {
         return List.of(values()).subList(t.isIntraday() ? 0 : MONTHS_3.ordinal(), 1 + (switch (t) {
+            case S10 -> DAYS_1;
             case M1 -> DAYS_30;
             case M5 -> DAYS_90;
             case M15, M30 -> DAYS_180;
@@ -36,6 +37,7 @@ public enum Span {
     /** What a chart has until the user picks another one. */
     public static Span usual(Timeframe t) {
         return switch (t) {
+            case S10 -> DAYS_1;
             case M1 -> DAYS_5;
             case M5 -> DAYS_10;
             case M15 -> DAYS_20;

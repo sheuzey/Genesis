@@ -30,6 +30,12 @@ final class MadeUpHalt {
         return tracker.halt();
     }
 
+    /** They do not apply while the stock is halted. */
+    FeedEvent.Limits limits(String symbol, Instant now) {
+        boolean on = halt() == null || !halt().isOn();
+        return new FeedEvent.Limits(symbol, on ? price(PRICE * 11 / 10) : 0, on ? price(PRICE * 9 / 10) : 0, now);
+    }
+
     private static long price(long cents) {
         return cents * 100;
     }

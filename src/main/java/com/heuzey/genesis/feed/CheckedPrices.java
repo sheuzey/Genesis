@@ -24,6 +24,11 @@ public final class CheckedPrices implements PriceHistory {
     public interface Check {
         /** All candles that begin from this moment until now. */
         List<Bar> since(String symbol, int size, Instant from) throws Exception;
+
+        /** As in {@link PriceHistory#trades}. */
+        default Trades trades(String symbol, Instant from, Instant to) throws Exception {
+            return null;
+        }
     }
 
     /** How much longer than the first source the second may take. A chart with a wrong wick is better than none. */
@@ -69,6 +74,12 @@ public final class CheckedPrices implements PriceHistory {
     @Override
     public Older older() {
         return prices.older();
+    }
+
+    /** Only the second source has them. */
+    @Override
+    public Trades trades(String symbol, Instant from, Instant to) throws Exception {
+        return check.trades(symbol, from, to);
     }
 
     @Override

@@ -18,6 +18,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -37,6 +38,7 @@ public final class TapePane extends BorderPane {
     private final TradeFeed feed;
     private final TapeCanvas canvas = new TapeCanvas();
     private final TapeScroll scroll = new TapeScroll();
+    private final SpeedBar speed = new SpeedBar();
     private final Label badge = Look.badge();
     private final Label status = new Label();
     private final Label count = new Label();
@@ -81,7 +83,7 @@ public final class TapePane extends BorderPane {
         status.managedProperty().bind(status.textProperty().isNotEmpty());
         FlowBar bar = new FlowBar(10, new Insets(8, 14, 8, 14)).left(title, badge, status).right(count, filter);
         count.getStyleClass().add(Styles.TEXT_MUTED);
-        setTop(bar);
+        setTop(new VBox(bar, speed));
 
         live.getStyleClass().addAll(Styles.ACCENT, Styles.SMALL);
         live.setOnAction(e -> {
@@ -250,6 +252,9 @@ public final class TapePane extends BorderPane {
             case FAILED -> "Not connected";
         });
         count.setText(symbol == null ? "" : String.format(Locale.US, "%,d trades in %d min", model.kept(), HISTORY.toMinutes()));
+
+        Instant now = Instant.now();
+        speed.show(isLive ? model.since(now.minusSeconds(SpeedBar.SPEED)) : null, isLive ? model.since(now.minusSeconds(SpeedBar.SHARES)) : null);
 
         String next = symbol == null ? Look.NO_SYMBOL
                 : state.status() == FeedEvent.Status.FAILED ? state.detail()

@@ -1,6 +1,8 @@
 package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.chart.StockDay;
+import com.heuzey.genesis.facts.MadeUpFacts;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.DepthListener.Book;
@@ -96,7 +98,9 @@ class LadderPaneTest {
         });
         SymbolContext context = new SymbolContext();
         Fx.run(() -> {
-            ladder = new LadderPane(context, depth, noTrades(), null, new Drawings(folder.resolve("drawings.json"), "test"), orders);
+            ladder = new LadderPane(context, depth, noTrades(), null, new Drawings(folder.resolve("drawings.json"), "test"), orders, new StockDay(noTrades(), DepthFeed.none(""), null), MadeUpFacts.facts(),
+                    page -> {
+                    });
             new Scene(ladder, 740, 800);
             context.load("TEST");
         });

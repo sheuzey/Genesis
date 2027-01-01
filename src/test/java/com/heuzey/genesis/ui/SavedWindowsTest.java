@@ -11,6 +11,7 @@ import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import com.heuzey.genesis.ui.SavedWindows.Settings;
+import com.heuzey.genesis.scanner.ScanFilter;
 import javafx.geometry.Rectangle2D;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,6 +69,18 @@ class SavedWindowsTest {
     }
 
     @Test
+    void theScannerIsKeptBesideTheWindows() {
+        SavedWindows store = new SavedWindows(file(), "real");
+        assertNull(store.scanner());
+        SavedScanner s = new SavedScanner(-900, 50, 900, 640, List.of(0.3, 0.7), List.of(0.5, 0.5), List.of(0.25, 0.75), List.of(1.0), new ScanFilter(5_000, 0, 12.5, 2, 0, true, 7.5, 3), false, false, true);
+        store.save(s);
+        assertEquals(s, new SavedWindows(file(), "real").scanner());
+        assertNull(store.blotter());
+        assertNull(new SavedWindows(file(), "replay").scanner());
+        assertEquals(SavedScanner.MIN_WIDTH, new SavedScanner(-1500, 50, 100, 640, List.of(0.3, 0.7), List.of(), List.of(), List.of(), ScanFilter.USUAL, true, true, true).onScreen(List.of(MAIN)).width());
+    }
+
+    @Test
     void theBlotterIsKeptBesideTheWindows() {
         SavedWindows store = new SavedWindows(file(), "real");
         assertNull(store.blotter());
@@ -103,7 +116,7 @@ class SavedWindowsTest {
     @Test
     void everythingTheUserSetComesBack() {
         Dock<PaneSetup> charts = new Dock.Leaf<>(new ChartSetup(Timeframe.H1, Map.of(Timeframe.H1, Span.DAYS_180, Timeframe.DAY, Span.ALL), List.of(Study.VOLUME, Study.MACD), 5, 0.3, 0.4));
-        Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 7, 200, List.of(0.5, 0.3, 0.2)));
+        Saved s = new Saved(10, 30, 1200, 700, 0.55, 0.4, charts, "AAPL", new Settings(0, 25, 1_500, 7, true, 200, List.of(0.5, 0.3, 0.2)));
         new SavedWindows(file(), "real").save(List.of(s));
         assertEquals(List.of(s), new SavedWindows(file(), "real").load(SCREENS));
     }

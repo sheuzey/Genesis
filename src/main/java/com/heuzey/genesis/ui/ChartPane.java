@@ -81,7 +81,7 @@ final class ChartPane extends DockedPane {
     private Candles candles;
 
     /** All known candles before today with their studies. They only change when more are read, so this is worked out once. */
-    private record Past(Timeframe timeframe, List<Bar> bars, List<ChartRow> rows, Indicators after) {
+    private record Past(Timeframe timeframe, List<Bar> bars, long closeBefore, List<ChartRow> rows, Indicators after) {
     }
 
     /**
@@ -126,6 +126,7 @@ final class ChartPane extends DockedPane {
     private Part drawnPart;
     private List<ChartRow> drawnToday = List.of();
     private String drawnMarks = "[]";
+    private String drawnFills = "[]";
     /** How many candles of this chart are before and after those that the page has. */
     private String drawnRest = "";
     private long drawnDrawings = -1;
@@ -189,7 +190,7 @@ final class ChartPane extends DockedPane {
             controls.add(b);
         }
         controls.add(spans);
-        controls.add(new StudyMenu(setup, s -> choose(this.setup.with(s)), this::vwapWidth));
+        controls.add(new StudyMenu(setup, drawings, s -> choose(this.setup.with(s)), this::vwapWidth));
         controls.add(tool("level", "M1 6 H5 M9 6 H13 M5 6 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0", """
                 Draw a price level: click its price on the chart.
                 It snaps to the open, high, low or close of a candle. Hold Option to place it freely.
@@ -333,17 +334,19 @@ final class ChartPane extends DockedPane {
      * Draws what is new, a few times a second at most.
      *
      * @param marks the lines to draw at a price, as JSON
+     * @param fills what the user bought and sold, as JSON
      * @return false if it had nothing to do
      */
-    boolean frame(long now, String marks) {
+    boolean frame(long now, String marks, String fills) {
         if (!ready || now < nextDraw) {
             return false;
         }
         // Read the version first: a change that lands during this frame is then drawn in the next one.
         long version = candles == null ? 0 : candles.version();
         boolean marksChanged = !marks.equals(drawnMarks);
+        boolean fillsChanged = !fills.equals(drawnFills);
         boolean shapesChanged = drawings.version() != drawnDrawings;
-        if (version == drawnVersion && !viewChanged && !marksChanged && !shapesChanged) {
+        if (version == drawnVersion && !viewChanged && !marksChanged && !fillsChanged && !shapesChanged) {
             return false;
         }
         nextDraw = now + DRAW_EVERY;
@@ -354,6 +357,10 @@ final class ChartPane extends DockedPane {
         if (marksChanged && drawnStudies != null) {
             drawnMarks = marks;
             call("mark", marks);
+        }
+        if (fillsChanged && drawnStudies != null) {
+            drawnFills = fills;
+            call("fill", fills);
         }
         if (shapesChanged) {
             // It can come from another chart.
@@ -463,9 +470,11 @@ final class ChartPane extends DockedPane {
         double from = view == null ? to - Math.max(LEAST, web.getWidth()) : all.place(view.from);
         int count = (int) Math.ceil(to - from);
         int middle = (int) Math.clamp(to - count / 2.0, first, before.size());
-        boolean enough = part != null && part.past.bars == before && part.slice.covers(middle, count, first, before.size());
+        // Without candles from the day before, the halt bands have to be told where that ended.
+        long closeBefore = timeframe == Timeframe.S10 ? candles.levels().closeBefore() : 0;
+        boolean enough = part != null && part.past.bars == before && part.past.closeBefore == closeBefore && part.slice.covers(middle, count, first, before.size());
         if (!enough && !held && (part == null || part == drawnPart)) {
-            prepare(before, first, middle, count);
+            prepare(before, closeBefore, first, middle, count);
             return false;
         }
         Part shown = held ? drawnPart : part;
@@ -493,23 +502,26 @@ final class ChartPane extends DockedPane {
     /**
      * Works out thousands of candles on another thread, because the ladder cannot draw while this one is busy.
      *
-     * @param first  the place of the first candle that the chart has
-     * @param middle the candle in the middle of the view
-     * @param count  how many fit into it
+     * @param closeBefore the price at the end of the day before these candles, or 0 if they say so themselves
+     * @param first       the place of the first candle that the chart has
+     * @param middle      the candle in the middle of the view
+     * @param count       how many fit into it
      */
-    private void prepare(List<Bar> before, int first, int middle, int count) {
+    private void prepare(List<Bar> before, long closeBefore, int first, int middle, int count) {
         if (preparing != null) {
             return;
         }
         Object job = new Object();
         preparing = job;
         ChartSetup asked = setup;
-        Past known = part != null && part.past.bars == before ? part.past : null;
+        Past known = part != null && part.past.bars == before && part.past.closeBefore == closeBefore ? part.past : null;
+        boolean wholeDay = candles.hasWholeDay(setup.timeframe());
         Thread.ofVirtual().start(() -> {
             Past past = known;
             if (past == null) {
-                Indicators after = new Indicators(asked);
-                past = new Past(asked.timeframe(), before, after.add(before), after);
+                Indicators after = new Indicators(asked, wholeDay);
+                after.closeBefore(closeBefore);
+                past = new Past(asked.timeframe(), before, closeBefore, after.add(before), after);
             }
             Slice slice = Slice.around(middle, count, first, before.size());
             Part done = new Part(past, first, slice, text(past.timeframe, past.rows.subList(slice.from(), slice.to())));
@@ -549,7 +561,7 @@ final class ChartPane extends DockedPane {
             long price = empty ? Px.DOLLAR : (today.isEmpty() ? shown.past.rows.get(shown.slice.to() - 1) : today.getLast()).bar().close();
             Timeframe these = shown == null ? setup.timeframe() : shown.past.timeframe;
             drawnRest = shown == null ? "0,0" : rest(shown);
-            call("show", "[" + (shown == null ? "" : shown.text) + text(these, today) + "]," + these.isIntraday() + "," + (Px.tick(price) == 1 ? 4 : 2) + "," + jump + "," + drawnRest);
+            call("show", "[" + (shown == null ? "" : shown.text) + text(these, today) + "]," + these.isIntraday() + "," + (Px.tick(price) == 1 ? 4 : 2) + "," + jump + "," + drawnRest + "," + (these == Timeframe.S10));
             // An empty chart is only a pause on the way to the next one.
             jump &= empty;
         }
@@ -581,9 +593,14 @@ final class ChartPane extends DockedPane {
         return all.toString();
     }
 
+    /** New York time as if it were UTC, because the library only shows that. */
+    static long shownTime(long time) {
+        return time + FeedInfo.MARKET.getRules().getOffset(Instant.ofEpochSecond(time)).getTotalSeconds();
+    }
+
     private static void write(Timeframe timeframe, ChartRow r, StringBuilder to) {
         Bar b = r.bar();
-        to.append('[').append(b.time() + FeedInfo.MARKET.getRules().getOffset(Instant.ofEpochSecond(b.time())).getTotalSeconds());
+        to.append('[').append(shownTime(b.time()));
         for (long price : new long[]{b.open(), b.high(), b.low(), b.close()}) {
             to.append(',').append((double) price / Px.DOLLAR);
         }

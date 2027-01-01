@@ -3,6 +3,7 @@ package com.heuzey.genesis.ui;
 import atlantafx.base.theme.Styles;
 import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.PaneSetup;
+import com.heuzey.genesis.chart.StockDay;
 import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.orders.OrderManager;
@@ -38,9 +39,11 @@ final class LadderWindow {
     private static final int SETTLING = 30;
     /** From this width on, the bar at the top has the name of the app and buttons with whole words. */
     private static final double ROOMY = 780;
+    private static final long TICK_EVERY = 250_000_000L;
 
     private final Stage stage;
     private final SymbolContext context = new SymbolContext();
+    private final StockDay stock;
     private final LadderPane ladder;
     private final TapePane tape;
     private final ModeSwitch mode;
@@ -62,12 +65,18 @@ final class LadderWindow {
     private double divider;
     private double share;
     private int settling = SETTLING;
+    private long nextTick;
 
     LadderWindow(Stage stage, Saved place, LadderWindows windows, LadderWindows.Services services) {
         this.stage = stage;
         bounds = place;
         OrderManager simulated = services.orders().manager();
-        ladder = new LadderPane(context, services.depth(), services.trades(), services.history(), services.drawings(), simulated);
+        stock = new StockDay(services.trades(), services.depth(), services.history());
+        // First, because the views show what is in it.
+        context.onChange(stock::load);
+        ladder = new LadderPane(context, services.depth(), services.trades(), services.history(), services.drawings(), simulated, stock,
+                services.tools().facts(), services.browser());
+        ladder.onNearHalt(windows::nearHalt);
         tape = new TapePane(context, services.trades());
         tape.alsoShow(ladder::timings);
         SymbolBox symbol = new SymbolBox(context);
@@ -82,15 +91,15 @@ final class LadderWindow {
         views.setMinWidth(SavedWindows.MIN_WIDTH - 20);
         divider = place.divider();
         all.getItems().add(views);
-        charts = new ChartArea(services, ladder::orders, this::cover, this::withoutCharts);
+        charts = new ChartArea(services, stock, ladder::orders, ladder::accountDay, this::cover, this::withoutCharts);
         ladder.onHint(() -> charts.expand(-1));
-        ladder.restore(place.settings().step(), place.settings().quantity(), place.settings().offset());
+        ladder.restore(place.settings().step(), place.settings().quantity(), place.settings().offset(), place.settings().volume());
         tape.restore(place.settings().minimumSize(), place.settings().columns());
         BorderPane root = new BorderPane(content);
         resources = new ResourceBadge(() -> windows.openJavaSettings(stage));
         mode = services.connect() == null ? null : new ModeSwitch(ladder, simulated, () -> services.connect().get().manager(), root);
         connections = services.connections() == null ? null : new ConnectionsButton(() -> windows.openConnections(stage));
-        root.setTop(topBar(symbol, () -> windows.openBeside(this), () -> windows.openBlotter(stage)));
+        root.setTop(topBar(symbol, () -> windows.openBeside(this), () -> windows.openBlotter(stage), () -> windows.openScanner(stage)));
         Scene scene = new Scene(root);
         shortcut(scene, KeyCode.D, tape::toggleDebug);
         shortcut(scene, KeyCode.N, () -> windows.openBeside(this));
@@ -136,7 +145,7 @@ final class LadderWindow {
         }
     }
 
-    private HBox topBar(SymbolBox symbol, Runnable openAnother, Runnable openBlotter) {
+    private HBox topBar(SymbolBox symbol, Runnable openAnother, Runnable openBlotter, Runnable openScanner) {
         Label name = new Label("Genesis");
         name.getStyleClass().add(Styles.TITLE_4);
         name.setMinWidth(Region.USE_PREF_SIZE);
@@ -147,10 +156,12 @@ final class LadderWindow {
         button(news, "Show or hide the news of this stock", () -> addView(charts::toggleNews));
         Button blotter = new Button("Blotter");
         button(blotter, "The day's orders, trades, and profit or loss", openBlotter);
+        Button scanner = new Button();
+        button(scanner, "Stocks that move a lot on much volume, and all halts", openScanner);
         Region gap = new Region();
         HBox.setHgrow(gap, Priority.ALWAYS);
 
-        HBox top = new HBox(name, symbol, another, chart, news, blotter, gap);
+        HBox top = new HBox(name, symbol, another, chart, news, blotter, scanner, gap);
         if (connections != null) {
             top.getChildren().add(connections);
         }
@@ -166,6 +177,7 @@ final class LadderWindow {
         BooleanBinding roomy = top.widthProperty().greaterThan(ROOMY);
         another.textProperty().bind(Bindings.when(roomy).then("New window").otherwise("+"));
         chart.textProperty().bind(Bindings.when(roomy).then("Add chart").otherwise("+ Chart"));
+        scanner.textProperty().bind(Bindings.when(roomy).then("Scanner").otherwise("Scan"));
         top.spacingProperty().bind(Bindings.when(roomy).then(14).otherwise(7));
         name.visibleProperty().bind(roomy);
         name.managedProperty().bind(name.visibleProperty());
@@ -255,6 +267,10 @@ final class LadderWindow {
                 all.setDividerPositions(share);
             }
         }
+        if (now >= nextTick) {
+            nextTick = now + TICK_EVERY;
+            stock.tick(charts.wanted(), ladder.showsVolume());
+        }
         ladder.frame(now);
         tape.frame(now);
         charts.frame(now);
@@ -288,7 +304,7 @@ final class LadderWindow {
         double part = charts.isEmpty() ? 0 : settling > 0 ? share : all.getDividerPositions()[0];
         Dock<PaneSetup> layout = charts.setups();
         String symbol = context.symbol().orElse(null);
-        Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), ladder.offset(), tape.minimumSize(), tape.columns());
+        Settings settings = new Settings(charts.expanded(), ladder.step(), ladder.quantity(), ladder.offset(), ladder.showsVolume(), tape.minimumSize(), tape.columns());
         if (!stage.isIconified() && !stage.isFullScreen()) {
             bounds = new Saved(stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(), split, part, layout, symbol, settings);
         }
@@ -302,5 +318,6 @@ final class LadderWindow {
         ladder.close();
         tape.close();
         charts.close();
+        stock.close();
     }
 }

@@ -12,10 +12,12 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /** The top line of the ladder: which orders it sends, the session, short selling, and the zoom. */
@@ -29,10 +31,14 @@ final class TitleBar {
     private final Label step = new Label();
     private final Button zoomIn = new Button("+");
     private final Button zoomOut = new Button("−");
+    private final ToggleButton shares = new ToggleButton("Volume");
     private final FlowBar bar;
 
-    /** @param zoom gets 1 for larger price steps and -1 for smaller ones */
-    TitleBar(IntConsumer zoom, Runnable center) {
+    /**
+     * @param zoom   gets 1 for larger price steps and -1 for smaller ones
+     * @param volume shows or hides that column, or null on a feed that cannot fill it
+     */
+    TitleBar(IntConsumer zoom, Runnable center, Consumer<Boolean> volume) {
         Label title = new Label("Ladder");
         title.getStyleClass().add(Styles.TEXT_BOLD);
         title.setMinWidth(Region.USE_PREF_SIZE);
@@ -52,6 +58,12 @@ final class TitleBar {
         zoomOut.setOnAction(e -> zoom.accept(1));
         middle.setOnAction(e -> center.run());
         HBox view = new HBox(8, step, zoomOut, zoomIn, middle);
+        if (volume != null) {
+            Look.small(shares);
+            shares.setTooltip(new Tooltip("Show or hide the shares that traded today at each price"));
+            shares.setOnAction(e -> volume.accept(shares.isSelected()));
+            view.getChildren().addFirst(shares);
+        }
         view.setAlignment(Pos.CENTER_LEFT);
         bar = new FlowBar(7, new Insets(8, 14, 8, 14)).left(title, mode, session, borrow, restricted, status).right(view);
     }
@@ -68,6 +80,10 @@ final class TitleBar {
         } else {
             Look.paint(mode, "VIEW ONLY", Look.LINE, Look.MUTED);
         }
+    }
+
+    void volume(boolean shown) {
+        shares.setSelected(shown);
     }
 
     void zoom(LadderGrid grid) {

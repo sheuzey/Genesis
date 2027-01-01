@@ -19,8 +19,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * A table for the blotter: rows that can be in groups, which open and close with a click, and a last row that is always
- * there. A row can have a Cancel button at its end.
+ * A table for the blotter and the scanner: rows that can be in groups, which open and close with a click, and a last row that
+ * is always there. A row can have a Cancel button at its end, or do something when it is clicked.
  */
 final class TableCanvas extends ColumnCanvas {
 
@@ -53,10 +53,17 @@ final class TableCanvas extends ColumnCanvas {
     sealed interface Row {
     }
 
-    /** @param cancels what the Cancel button at the end of the row is for, or null if it has none */
-    record Cells(List<Cell> cells, String cancels) implements Row {
+    /**
+     * @param cancels what the Cancel button at the end of the row is for, or null if it has none
+     * @param opens   what a click on the row is for, or null if that does nothing
+     */
+    record Cells(List<Cell> cells, String cancels, String opens) implements Row {
         Cells(List<Cell> cells) {
-            this(cells, null);
+            this(cells, null, null);
+        }
+
+        Cells(List<Cell> cells, String cancels) {
+            this(cells, cancels, null);
         }
     }
 
@@ -80,6 +87,8 @@ final class TableCanvas extends ColumnCanvas {
     private final List<Column> titles;
     private final Consumer<Object> onHeading;
     private final Consumer<String> onCancel;
+    private Consumer<String> onOpen = row -> {
+    };
     private final Tooltip whole = new Tooltip();
     private List<Row> rows = List.of();
     /** Null for none. */
@@ -91,6 +100,8 @@ final class TableCanvas extends ColumnCanvas {
     private double mouseY = -1;
     /** What the button is for on which the mouse went down, or null. */
     private String pressed;
+    /** The same for a row that a click opens. */
+    private String pressedRow;
     private int pressedSlot;
     /** What was on screen until the rows moved. */
     private List<Row> earlier = List.of();
@@ -122,21 +133,28 @@ final class TableCanvas extends ColumnCanvas {
         });
         addEventHandler(MouseEvent.MOUSE_PRESSED, e -> {
             boolean justMoved = System.nanoTime() - movedAt < REACTION;
-            pressed = e.getButton() != MouseButton.PRIMARY ? null
-                    : cancels(justMoved ? earlier : rows, justMoved ? earlierFirst : first, e.getX(), e.getY());
+            List<Row> meant = justMoved ? earlier : rows;
+            int top = justMoved ? earlierFirst : first;
+            boolean isPrimary = e.getButton() == MouseButton.PRIMARY;
+            pressed = isPrimary ? cancels(meant, top, e.getX(), e.getY()) : null;
+            pressedRow = isPrimary ? opens(meant, top, e.getY()) : null;
             pressedSlot = slot(e.getY());
         });
         addEventHandler(MouseEvent.MOUSE_RELEASED, e -> {
             if (pressed != null && isOnButton(e.getX()) && slot(e.getY()) == pressedSlot) {
                 onCancel.accept(pressed);
             }
+            if (pressedRow != null && slot(e.getY()) == pressedSlot) {
+                onOpen.accept(pressedRow);
+            }
             pressed = null;
+            pressedRow = null;
         });
         addEventHandler(MouseEvent.MOUSE_EXITED, e -> point(-1, -1));
         addEventHandler(MouseEvent.MOUSE_MOVED, e -> {
             point(e.getX(), e.getY());
             boolean isOnButton = pointed() != null;
-            if (isOnButton || rowAt(e) instanceof Heading) {
+            if (isOnButton || rowAt(e) instanceof Heading || pointedRow() != null) {
                 setCursor(Cursor.HAND);
             }
             String cut = isOnButton ? "" : cut(e);
@@ -149,13 +167,31 @@ final class TableCanvas extends ColumnCanvas {
         });
     }
 
+    /** @param open gets what a row that was clicked is for */
+    TableCanvas onOpen(Consumer<String> open) {
+        onOpen = open;
+        return this;
+    }
+
+    /** What a row is about. As long as that stays the same, the row has not moved. */
+    private static Object subject(Row row) {
+        return switch (row) {
+            case Heading h -> h.key;
+            case Cells c -> c.opens != null ? c.opens : c.cancels != null ? c.cancels : c;
+        };
+    }
+
+    private static boolean haveMoved(List<Row> before, List<Row> now) {
+        return !before.stream().map(TableCanvas::subject).toList().equals(now.stream().map(TableCanvas::subject).toList());
+    }
+
     /**
      * @param newLast stays at the bottom, or null for none
      * @param text    in the middle if there are no rows
      */
     void show(List<Row> newRows, Cells newLast, String text) {
         if (!newRows.equals(rows) || !Objects.equals(newLast, last) || !text.equals(message)) {
-            if (!newRows.equals(rows)) {
+            if (haveMoved(rows, newRows)) {
                 earlier = rows;
                 earlierFirst = first;
                 movedAt = System.nanoTime();
@@ -228,6 +264,15 @@ final class TableCanvas extends ColumnCanvas {
         return isOnButton(x) && row(all, top, y) instanceof Cells c ? c.cancels : null;
     }
 
+    /** What a click on the row at this height is for, or null. */
+    private String opens(List<Row> all, int top, double y) {
+        return row(all, top, y) instanceof Cells c ? c.opens : null;
+    }
+
+    private String pointedRow() {
+        return mouseX < 0 ? null : opens(rows, first, mouseY);
+    }
+
     /** What the button under the mouse is for, or null. */
     private String pointed() {
         return cancels(rows, first, mouseX, mouseY);
@@ -235,9 +280,10 @@ final class TableCanvas extends ColumnCanvas {
 
     private void point(double x, double y) {
         String before = pointed();
+        String rowBefore = pointedRow();
         mouseX = x;
         mouseY = y;
-        if (!Objects.equals(before, pointed())) {
+        if (!Objects.equals(before, pointed()) || !Objects.equals(rowBefore, pointedRow())) {
             redraw();
         }
     }
@@ -286,7 +332,13 @@ final class TableCanvas extends ColumnCanvas {
                     arrow(h.open, y + ROW / 2);
                     text(g, LABELS, TEXT, TextAlignment.LEFT, h.text, PAD + 16, y + ROW / 2, w - 2 * PAD - 16);
                 }
-                case Cells row -> cells(row, y, NUMBERS);
+                case Cells row -> {
+                    if (row.opens != null && row.opens.equals(pointedRow())) {
+                        g.setFill(HEADING);
+                        g.fillRect(0, y, w, ROW);
+                    }
+                    cells(row, y, NUMBERS);
+                }
             }
         }
         if (rows.isEmpty()) {

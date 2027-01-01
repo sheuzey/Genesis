@@ -47,6 +47,7 @@ public final class MarketState implements DepthListener, TradeListener {
     private volatile FeedEvent.Quote live;
     private volatile Shorting shorting;
     private volatile Halt halt;
+    private volatile FeedEvent.Limits limits;
     private volatile FeedEvent.State state = new FeedEvent.State(FeedEvent.Status.CONNECTING, "", Instant.EPOCH);
 
     /** With the broker's quotes only. */
@@ -140,6 +141,10 @@ public final class MarketState implements DepthListener, TradeListener {
                 halt = h.halt();
                 version.incrementAndGet();
             }
+            case FeedEvent.Limits l -> {
+                limits = l.up() > 0 && l.down() > 0 ? l : null;
+                version.incrementAndGet();
+            }
             case FeedEvent.Quote q when everyExchange -> {
                 boolean same = live != null && Objects.equals(q.bid(), live.bid()) && Objects.equals(q.ask(), live.ask())
                         && q.bidSize() == live.bidSize() && q.askSize() == live.askSize();
@@ -157,6 +162,8 @@ public final class MarketState implements DepthListener, TradeListener {
             case FeedEvent.State s when s.status() != FeedEvent.Status.LIVE -> {
                 quote = null;
                 trade = null;
+                // It does not tell what changes in the meantime.
+                limits = null;
                 bidTrail.clear();
                 askTrail.clear();
                 changed(false);
@@ -289,6 +296,11 @@ public final class MarketState implements DepthListener, TradeListener {
     /** Null while unknown. It stays when the connection breaks, because a halt does not end with that. */
     public Halt halt() {
         return halt;
+    }
+
+    /** The prices at which the stock halts, or null if the exchanges did not send them or they do not apply now. */
+    public FeedEvent.Limits limits() {
+        return limits;
     }
 
     public FeedEvent.State state() {

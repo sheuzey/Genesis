@@ -30,6 +30,11 @@ public final class SessionClock {
         return clock.instant();
     }
 
+    /** How far this is ahead of the real time, in whole seconds. Only the made-up market has a clock that can start at another time. */
+    public long ahead() {
+        return Math.round(Duration.between(Instant.now(), now()).toMillis() / 1_000.0);
+    }
+
     public Session session() {
         TradingDay day = today();
         return day == null ? Session.UNKNOWN : day.at(now());

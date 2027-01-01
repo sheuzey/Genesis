@@ -202,6 +202,11 @@ public final class OrderManager implements AutoCloseable {
         return clock.session();
     }
 
+    /** As {@link SessionClock#ahead}. */
+    public long ahead() {
+        return clock.ahead();
+    }
+
     public Snapshot account() {
         View v = view;
         return v == null ? null : v.account.snapshot();

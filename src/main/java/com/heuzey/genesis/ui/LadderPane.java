@@ -2,7 +2,12 @@ package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.blotter.DayResult;
 import com.heuzey.genesis.blotter.DayResults;
+import com.heuzey.genesis.chart.DayTrades;
 import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.chart.KeyLevels;
+import com.heuzey.genesis.chart.StockDay;
+import com.heuzey.genesis.facts.StockFacts;
+import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -16,6 +21,7 @@ import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.SymbolContext;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.ladder.Depth;
+import com.heuzey.genesis.ladder.HaltWatch;
 import com.heuzey.genesis.ladder.LadderGrid;
 import com.heuzey.genesis.orders.Decision;
 import com.heuzey.genesis.orders.Hours;
@@ -33,14 +39,19 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
+import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
 
 /** The price ladder for the active symbol, and the controls that go with it. */
 public final class LadderPane extends BorderPane {
 
     private static final long FLASH = 450_000_000L;
+    /** How often the volume at each price is added up again. */
+    private static final long VOLUME_EVERY = 250_000_000L;
 
     /** What the mouse button went down on. */
     private sealed interface Press {
@@ -63,12 +74,17 @@ public final class LadderPane extends BorderPane {
     private final PriceHistory history;
     /** Of the account that this ladder trades. */
     private DayResults day;
-    private final TitleBar titleBar = new TitleBar(this::zoom, this::center);
+    /** The prices and the trades of the day. */
+    private final StockDay stock;
+    private final TitleBar titleBar;
     private final OrderBar orderBar = new OrderBar(() -> dirty = true, this::offsetChosen, this::hoursChosen);
     private final QuickBar quickBar = new QuickBar(this::trade, () -> dirty = true);
     private final OrderTicket ticket;
     private final MessageBar messageBar;
     private final HaltBar haltBar = new HaltBar();
+    /** Null without any facts. */
+    private final FactsBar factsBar;
+    private final HaltWatch haltWatch = new HaltWatch();
     private final PositionStrip positionStrip = new PositionStrip();
     private final LadderCanvas canvas = new LadderCanvas();
     private final LadderGrid grid = new LadderGrid();
@@ -76,6 +92,8 @@ public final class LadderPane extends BorderPane {
     private final LatencyWindow drawTimes = new LatencyWindow(1_000);
 
     private Runnable onHint = () -> {
+    };
+    private Runnable onNearHalt = () -> {
     };
     private String symbol;
     private MarketState market;
@@ -87,6 +105,9 @@ public final class LadderPane extends BorderPane {
     /** Whether Schwab's depth has stopped. Old depth looks just like live depth, so it is not shown then. */
     private boolean silent;
     private LadderCanvas.Levels levels;
+    private KeyLevels drawnLevels;
+    private long drawnVolume = -1;
+    private long nextVolume;
     private Session session;
     /** When the parts around the ladder are due again. */
     private long nextRefresh;
@@ -101,8 +122,16 @@ public final class LadderPane extends BorderPane {
     private long flashUntil;
     private long glowUntil;
 
-    /** @param history for what shares from the day before made today, or null if there is none */
-    public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, PriceHistory history, Drawings drawings, OrderManager orders) {
+    /**
+     * @param history for what shares from the day before made today, or null if there is none
+     * @param stock   of the same symbol. Its owner loads it
+     * @param facts   null for none
+     * @param browser opens a filing
+     */
+    public LadderPane(SymbolContext context, DepthFeed feed, TradeFeed trades, PriceHistory history, Drawings drawings, OrderManager orders, StockDay stock,
+                      StockFacts facts, Consumer<URI> browser) {
+        this.stock = stock;
+        titleBar = new TitleBar(this::zoom, this::center, trades.info().hasEveryTrade() ? this::showVolume : null);
         this.feed = feed;
         this.trades = trades;
         market = new MarketState(trades.info().hasEveryExchange());
@@ -112,6 +141,10 @@ public final class LadderPane extends BorderPane {
         ticket = new OrderTicket(orders, orderBar::autoSend, this::refresh);
         messageBar = new MessageBar(ticket);
         VBox top = new VBox(titleBar.view());
+        factsBar = facts == null ? null : new FactsBar(facts, browser);
+        if (factsBar != null) {
+            top.getChildren().add(factsBar.view());
+        }
         if (orders.canTrade()) {
             top.getChildren().addAll(orderBar.view(), quickBar.view(), actionBar(), messageBar.view());
         }
@@ -182,6 +215,11 @@ public final class LadderPane extends BorderPane {
         onHint = show;
     }
 
+    /** @param alarm runs when the stock gets close to a price at which it halts */
+    void onNearHalt(Runnable alarm) {
+        onNearHalt = alarm;
+    }
+
     int step() {
         return grid.step();
     }
@@ -195,8 +233,27 @@ public final class LadderPane extends BorderPane {
         return orderBar.offset();
     }
 
+    boolean showsVolume() {
+        return canvas.showsVolume();
+    }
+
+    /** Needs a feed with every trade. */
+    private void showVolume(boolean on) {
+        canvas.showVolume(on && trades.info().hasEveryTrade());
+        titleBar.volume(canvas.showsVolume());
+        // The columns under the mouse are others now.
+        press = null;
+        dirty = true;
+    }
+
+    /** What this ladder's account did today, or null before the first answer. */
+    AccountDay accountDay() {
+        return day.day();
+    }
+
     /** Puts back what the user had set. */
-    void restore(int step, long quantity, long offset) {
+    void restore(int step, long quantity, long offset, boolean volume) {
+        showVolume(volume);
         grid.step(step);
         titleBar.zoom(grid);
         orderBar.quantity(quantity);
@@ -209,6 +266,7 @@ public final class LadderPane extends BorderPane {
     private void load(String newSymbol) {
         symbol = newSymbol;
         drawnDrawings = -1;
+        haltWatch.reset();
         // A fresh mailbox: anything still arriving for the old symbol lands in the old one and is ignored.
         MarketState old = market;
         market = new MarketState(trades.info().hasEveryExchange());
@@ -482,10 +540,18 @@ public final class LadderPane extends BorderPane {
             flashRow = -1;
             dirty = true;
         }
-        if (drawings.version() != drawnDrawings) {
+        if (drawings.version() != drawnDrawings || !stock.levels().equals(drawnLevels)) {
             drawnDrawings = drawings.version();
-            levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()));
+            drawnLevels = stock.levels();
+            levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()),
+                    drawings.showsKeyLevels() ? drawnLevels.all() : List.of());
             dirty = true;
+        }
+        if (canvas.showsVolume() && now >= nextVolume) {
+            nextVolume = now + VOLUME_EVERY;
+            long version = stock.trades() == null ? 0 : stock.trades().version();
+            dirty |= version != drawnVolume;
+            drawnVolume = version;
         }
         boolean nowSilent = feed.isSilent() || market.isDepthLate();
         if (nowSilent != silent || market.settledSince(drawnDepth)) {
@@ -496,7 +562,7 @@ public final class LadderPane extends BorderPane {
             drawnDepth = System.nanoTime();
             depth.rebuild(silent ? List.of() : market.books(), grid, market.live());
             AccountFeed.Snapshot account = orders().account();
-            canvas.draw(grid, depth, top, levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
+            canvas.draw(grid, depth, top, volume(), levels, haltLevels(), orders().working(), account == null ? null : account.position(), session, hoverRow, flashRow,
                     ghost(), press instanceof DragPress d ? d.order.id() : null, silent, message());
             if (ordersVersion != drawnOrders) {
                 nextRefresh = 0;
@@ -510,6 +576,12 @@ public final class LadderPane extends BorderPane {
         }
         if (now >= nextRefresh) {
             nextRefresh = now + 100_000_000L;
+            if (haltWatch.look(top, market.limits())) {
+                onNearHalt.run();
+            }
+            if (factsBar != null) {
+                factsBar.show(symbol, top, stock.levels(), stock.usualVolume(), market.limits(), haltWatch.isNear());
+            }
             surroundings(top);
         }
     }
@@ -533,6 +605,16 @@ public final class LadderPane extends BorderPane {
             hoverRow = hoverRow < 0 ? -1 : Math.max(-1, hoverRow + (is ? -HaltBar.ROWS : HaltBar.ROWS));
             dirty = true;
         }
+    }
+
+    /** What traded at the prices in view. */
+    private LadderCanvas.Volume volume() {
+        DayTrades all = stock.trades();
+        if (!canvas.showsVolume() || all == null || !grid.placed()) {
+            return new LadderCanvas.Volume(Map.of(), symbol == null);
+        }
+        long half = grid.increment() / 2;
+        return new LadderCanvas.Volume(all.shares(grid.priceAt(grid.rows() - 1) - half, grid.priceAt(0) + half), all.isWhole());
     }
 
     private List<Halt.Level> haltLevels() {

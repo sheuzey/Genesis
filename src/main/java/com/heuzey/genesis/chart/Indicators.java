@@ -110,13 +110,18 @@ public final class Indicators {
     private final List<Calculator> calculators;
 
     public Indicators(ChartSetup setup) {
+        this(setup, true);
+    }
+
+    /** @param wholeDay whether the candles begin with the first trades of a day. If not, there is no VWAP, because it would be wrong */
+    public Indicators(ChartSetup setup, boolean wholeDay) {
         studies = setup.studies();
         calculators = studies.stream().map(s -> switch (s.kind()) {
             case VOLUME -> NOTHING;
             case EMA -> new Ema(s.length());
             case MACD -> new Macd(new Ema(12), new Ema(26), new Ema(9));
             // An average that starts over each day means nothing for candles of a day or more.
-            case VWAP -> setup.timeframe().isIntraday() ? new Vwap() : NOTHING;
+            case VWAP -> setup.timeframe().isIntraday() && wholeDay ? new Vwap() : NOTHING;
             // They change every few minutes.
             case HALT_BANDS -> setup.timeframe().seconds() <= Timeframe.H1.seconds() ? new HaltBands(setup.timeframe()) : NOTHING;
         }).toList();
@@ -130,6 +135,15 @@ public final class Indicators {
     /** A second one that goes on from here, while this one stays as it is. */
     public Indicators copy() {
         return new Indicators(this);
+    }
+
+    /** For candles that begin today: the closing price of the day before, which the halt bands need, or 0. */
+    public void closeBefore(long price) {
+        calculators.forEach(c -> {
+            if (c instanceof HaltBands bands) {
+                bands.closeBefore(price);
+            }
+        });
     }
 
     public List<ChartRow> add(List<Bar> bars) {

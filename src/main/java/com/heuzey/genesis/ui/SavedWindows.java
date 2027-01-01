@@ -44,16 +44,17 @@ public final class SavedWindows {
      * @param step        how many price steps one ladder row covers
      * @param quantity    shares per order
      * @param offset      how many cents beyond the quote the order buttons go
+     * @param volume      whether the ladder has a column with the volume at each price
      * @param minimumSize the smallest trade on the tape
      * @param columns     each tape column's part of the width, or empty for the usual ones
      */
-    public record Settings(int expanded, int step, long quantity, long offset, long minimumSize, List<Double> columns) {
+    public record Settings(int expanded, int step, long quantity, long offset, boolean volume, long minimumSize, List<Double> columns) {
 
-        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, 0, List.of());
+        public static final Settings DEFAULT = new Settings(-1, 1, 100, 0, false, 0, List.of());
 
         /** For another window that opens beside this one, with another symbol. */
         Settings another() {
-            return new Settings(-1, 1, DEFAULT.quantity, DEFAULT.offset, minimumSize, columns);
+            return new Settings(-1, 1, DEFAULT.quantity, DEFAULT.offset, volume, minimumSize, columns);
         }
     }
 
@@ -79,6 +80,7 @@ public final class SavedWindows {
     }
 
     private static final String BLOTTER = "-blotter";
+    private static final String SCANNER = "-scanner";
 
     private final JsonFile file;
     private final String set;
@@ -121,7 +123,7 @@ public final class SavedWindows {
                 w.put("symbol", s.symbol);
             }
             Settings t = s.settings;
-            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity).put("offset", t.offset)
+            ArrayNode columns = w.put("expanded", t.expanded).put("step", t.step).put("quantity", t.quantity).put("offset", t.offset).put("volume", t.volume)
                     .put("minimumSize", t.minimumSize).putArray("columns");
             t.columns.forEach(columns::add);
         }
@@ -136,6 +138,17 @@ public final class SavedWindows {
     void save(SavedBlotter blotter) {
         ObjectNode root = file.read();
         blotter.write(root.putObject(set + BLOTTER));
+        write(root);
+    }
+
+    /** Null if it was never open, or cannot be read. */
+    SavedScanner scanner() {
+        return SavedScanner.read(file.read().path(set + SCANNER));
+    }
+
+    void save(SavedScanner scanner) {
+        ObjectNode root = file.read();
+        scanner.write(root.putObject(set + SCANNER));
         write(root);
     }
 
@@ -154,7 +167,7 @@ public final class SavedWindows {
         w.path("columns").forEach(c -> columns.add(c.asDouble(0)));
         return new Settings(w.path("expanded").asInt(usual.expanded), w.path("step").asInt(usual.step),
                 Math.clamp(w.path("quantity").asLong(usual.quantity), 0, OrderBar.MOST_SHARES),
-                Math.clamp(w.path("offset").asLong(usual.offset), 0, OrderBar.MOST_CENTS),
+                Math.clamp(w.path("offset").asLong(usual.offset), 0, OrderBar.MOST_CENTS), w.path("volume").asBoolean(usual.volume),
                 Math.clamp(w.path("minimumSize").asLong(usual.minimumSize), 0, TapePane.MOST_MINIMUM), List.copyOf(columns));
     }
 

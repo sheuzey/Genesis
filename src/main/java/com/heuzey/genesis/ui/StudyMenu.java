@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.ChartSetup;
+import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.chart.Study;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -10,9 +11,11 @@ import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Polygon;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -37,17 +40,36 @@ final class StudyMenu extends MenuButton {
     private final StepBox thickness = new StepBox("Thickness", 1, 1, "pixel", this::thicker).least(1)
             .help("How thick the line of the VWAP is on this chart, in pixels");
     private final IntConsumer onVwapWidth;
+    private final CheckBox keyLevels = new CheckBox("Key levels");
+    private final CheckBox trades = new CheckBox("Your trades");
     private int width;
 
-    StudyMenu(ChartSetup setup, Consumer<List<Study>> change, IntConsumer onVwapWidth) {
+    private final Drawings drawings;
+
+    StudyMenu(ChartSetup setup, Drawings drawings, Consumer<List<Study>> change, IntConsumer onVwapWidth) {
         super("Studies");
         this.chosen = new ArrayList<>(setup.studies());
         this.change = change;
+        this.drawings = drawings;
         Look.menu(this);
         width = setup.vwapWidth();
         this.onVwapWidth = onVwapWidth;
         // An empty box means nothing, so it does not stay.
-        setOnShowing(e -> thickness.value(width));
+        setOnShowing(e -> {
+            thickness.value(width);
+            // It can have been switched on another chart.
+            keyLevels.setSelected(drawings.showsKeyLevels());
+            trades.setSelected(drawings.showsTrades());
+        });
+        keyLevels.setGraphic(new Rectangle(12, 3, Color.web(Look.KEY_LEVEL)));
+        keyLevels.setTooltip(new Tooltip("""
+                The high and low of pre-market, the high of today, and the high, low and close of the day before.
+                On all charts and ladders."""));
+        keyLevels.setOnAction(e -> drawings.showKeyLevels(keyLevels.isSelected()));
+        trades.setGraphic(new Polygon(1, 9, 6, 0, 11, 9));
+        trades.getGraphic().setStyle("-fx-fill: " + Look.GOOD + ";");
+        trades.setTooltip(new Tooltip("An arrow where you bought or sold today. On all charts."));
+        trades.setOnAction(e -> drawings.showTrades(trades.isSelected()));
         chosen.stream().filter(s -> s.kind() == Study.Kind.EMA).forEach(s -> lengths.add(s.length()));
         fill();
     }
@@ -72,6 +94,8 @@ final class StudyMenu extends MenuButton {
         for (Study s : Study.SINGLE) {
             getItems().add(s.kind() == Study.Kind.VWAP ? vwap(s) : new CustomMenuItem(check(s), false));
         }
+        getItems().add(new CustomMenuItem(keyLevels, false));
+        getItems().add(new CustomMenuItem(trades, false));
         getItems().add(new SeparatorMenuItem());
         lengths.forEach(length -> getItems().add(new CustomMenuItem(check(Study.ema(length)), false)));
         getItems().add(adder());

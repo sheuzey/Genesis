@@ -5,6 +5,7 @@ import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Halt;
 import com.heuzey.genesis.feed.MarketState;
+import com.heuzey.genesis.feed.StockHalt;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.tape.TapeInbox;
 import com.heuzey.genesis.tape.TapeModel;
@@ -48,6 +49,10 @@ class AlpacaTradeFeedTest {
     private final List<String> haltRequests = new CopyOnWriteArrayList<>();
     private volatile String refuseHalts = "none";
     private volatile boolean silentAboutHalts;
+    /** What was asked about stocks without a window, and whether the account does not get them. */
+    private final List<String> watches = new CopyOnWriteArrayList<>();
+    private volatile boolean refuseMany;
+    private final List<FeedEvent> watched = new CopyOnWriteArrayList<>();
     /** What the account gets, by channel. The answers list all of it, like Alpaca's. */
     private final Map<String, Set<String>> subscriptions = new ConcurrentSkipListMap<>();
     private FakeWebSocketServer server;
@@ -79,6 +84,13 @@ class AlpacaTradeFeedTest {
                     return;
                 }
                 requests.add(r.path("action").asString() + " " + r.path("trades").path(0).asString());
+                if (!r.has("quotes")) {
+                    watches.add(r.path("action").asString() + " " + String.join(",", Json.texts(r.path("trades"))));
+                    if (refuseMany) {
+                        c.send("[{\"T\":\"error\",\"code\":405,\"msg\":\"symbol limit exceeded\"}]");
+                        return;
+                    }
+                }
                 if (lateAnswer != null) {
                     c.send(lateAnswer.equals(NO_HALTS) ? NO_HALTS : change(Json.MAPPER.readTree(lateAnswer)));
                     lateAnswer = null;
@@ -92,7 +104,7 @@ class AlpacaTradeFeedTest {
         secrets.write(AlpacaStream.KEY_ID, "ID");
         secrets.write(AlpacaStream.SECRET, "SECRET");
         feed = new AlpacaTradeFeed(FeedInfo.IEX,
-                l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", secrets, l), Duration.ofMillis(50));
+                l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", secrets, l), Duration.ofMillis(50), Duration.ofSeconds(2));
     }
 
     @AfterEach
@@ -305,6 +317,7 @@ class AlpacaTradeFeedTest {
         MarketState m = new MarketState();
         feed.subscribe("NEWS", m);
         assertEquals("News released", m.halt().reason());
+        assertEquals(List.of(new StockHalt("NEWS", m.halt())), feed.halts(), "also without a window that shows it");
         // The message about its end was missed, but it trades.
         until("the second symbol", () -> requests.size() == 2);
         connection.send("[" + trade("NEWS", 2, "20.00").replace("\" \"", "\"Z\"") + "," + trade("TEST", 3, "10.00") + "]");
@@ -312,6 +325,7 @@ class AlpacaTradeFeedTest {
         assertTrue(m.halt().isOn());
         connection.send("[" + trade("NEWS", 4, "20.00") + "]");
         until("the end", () -> !m.halt().isOn());
+        assertFalse(feed.halts().getFirst().halt().isOn(), "listed for a few more minutes");
     }
 
     @Test
@@ -429,5 +443,72 @@ class AlpacaTradeFeedTest {
         List<FeedEvent> after = new CopyOnWriteArrayList<>();
         feed.subscribe("LATER", after::add);
         assertTrue(after.stream().noneMatch(e -> e instanceof FeedEvent.Limits), after.toString());
+    }
+
+    private long watchedTrades(String symbol) {
+        return watched.stream().filter(e -> e instanceof FeedEvent.Trade t && t.symbol().equals(symbol)).count();
+    }
+
+    private boolean watches(FeedEvent.Status status) {
+        return !watched.isEmpty() && watched.reversed().stream().filter(FeedEvent.State.class::isInstance).map(e -> ((FeedEvent.State) e).status()).findFirst().orElse(null) == status;
+    }
+
+    @Test
+    void hearsTheTradesOfManyStocksWithoutAWindow() throws Exception {
+        feed.watch(Set.of("AAA", "BRK/B", "CCC"), watched::add);
+        feed.subscribe("AAA", inbox);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+        assertEquals(List.of("subscribe AAA,BRK.B,CCC"), watches);
+        assertEquals("subscribe AAA", requests.getFirst(), "the window goes first");
+        connection.send("[" + trade("AAA", 1, "10.00") + "," + trade("BRK.B", 2, "20.00") + "," + trade("DDD", 3, "30.00") + "]");
+        until("the trades", () -> watchedTrades("AAA") == 1 && watchedTrades("BRK/B") == 1 && model.size() == 1);
+        assertEquals(0, watchedTrades("DDD"));
+
+        // The window closes, and the trades of its stock go on.
+        feed.unsubscribe(inbox);
+        until("no quotes", () -> subscriptions.get("quotes").isEmpty());
+        assertEquals(Set.of("AAA", "BRK.B", "CCC"), subscriptions.get("trades"));
+
+        feed.watch(Set.of("CCC", "EEE"), watched::add);
+        until("the new ones", () -> subscriptions.get("trades").equals(Set.of("CCC", "EEE")));
+        feed.watch(Set.of(), watched::add);
+        until("none", () -> subscriptions.get("trades").isEmpty());
+        assertEquals(1, connections.get());
+    }
+
+    @Test
+    void endingTheWatchKeepsTheStockOfAWindow() throws Exception {
+        feed.subscribe("AAA", inbox);
+        feed.watch(Set.of("AAA", "BBB"), watched::add);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+        feed.watch(Set.of(), watched::add);
+        until("the other one ends", () -> subscriptions.get("trades").equals(Set.of("AAA")));
+        assertEquals(Set.of("AAA"), subscriptions.get("quotes"));
+    }
+
+    @Test
+    void aRefusalToHearManyStocksCostsTheWindowsNothing() throws Exception {
+        refuseMany = true;
+        feed.subscribe("AAA", inbox);
+        feed.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the refusal", () -> watches(FeedEvent.Status.FAILED));
+        connection.send("[" + trade("AAA", 1, "10.00") + "]");
+        until("the window's trade", () -> model.size() == 1);
+        assertEquals(1, connections.get());
+    }
+
+    @Test
+    void aConnectionThatBreaksSoonFirstServesTheWindowsAlone() throws Exception {
+        feed.subscribe("AAA", inbox);
+        feed.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+        long broke = System.nanoTime();
+        connection.drop();
+        until("the next connection", () -> connections.get() == 2 && subscriptions.getOrDefault("quotes", Set.of()).contains("AAA"));
+        assertTrue(watches(FeedEvent.Status.RECONNECTING));
+        assertEquals(Set.of("AAA"), subscriptions.get("trades"));
+        until("the watch again", () -> watches(FeedEvent.Status.LIVE));
+        assertTrue(System.nanoTime() - broke > 1_900_000_000L);
+        assertEquals(Set.of("AAA", "BBB", "CCC"), subscriptions.get("trades"));
     }
 }

@@ -114,7 +114,10 @@ final class ConnectionsWindow {
     private final Card marketNews = new Card("MarketNewsAPI", "Optional. Press releases from Business Wire, PR Newswire, GlobeNewswire and others, and articles from "
             + "many publishers, as they come out. It costs $15 a month after a trial of 7 days. Get the key at marketnewsapi.com.",
             "Save key", List.of("Key"), List.of(new PasswordField()));
-    private final Card sec = new Card("SEC", "Optional. Company filings in the news. The service is free, but the SEC asks every program for an email address "
+    private final Card massive = new Card("Massive", "Optional. The float and the short interest of each stock, above the ladder and in the scanner. "
+            + "The free plan is enough. Get the key at massive.com (formerly Polygon).",
+            "Save key", List.of("Key"), List.of(new PasswordField()));
+    private final Card sec = new Card("SEC", "Optional. Company filings in the news, and signs of dilution above the ladder. The service is free, but the SEC asks every program for an email address "
             + "to write to if it causes trouble. Genesis sends yours to the SEC with each request, and to nobody else.",
             "Save email", List.of("Email"), List.of(new TextField()));
     private final Button logIn = new Button("Log in to Schwab");
@@ -128,6 +131,7 @@ final class ConnectionsWindow {
         alpaca.save.setOnAction(e -> save(alpaca, () -> connections.saveAlpacaKeys(alpaca.typed(0), alpaca.typed(1))));
         marketNews.save.setOnAction(e -> save(marketNews, () -> connections.saveMarketNewsKey(marketNews.typed(0))));
         sec.save.setOnAction(e -> save(sec, () -> connections.saveContact(sec.typed(0))));
+        massive.save.setOnAction(e -> save(massive, () -> connections.saveMassiveKey(massive.typed(0))));
         VBox cards = new VBox(14);
         if (connections.usesSchwab()) {
             schwab();
@@ -137,8 +141,8 @@ final class ConnectionsWindow {
         cards.setPrefWidth(WIDTH);
         // Side by side, because all of them in one column are too tall for a small screen.
         HBox columns = new HBox(14, cards);
-        if (connections.usesNews()) {
-            VBox extras = new VBox(14, marketNews, sec);
+        if (connections.usesExtras()) {
+            VBox extras = new VBox(14, marketNews, massive, sec);
             extras.setPrefWidth(WIDTH);
             columns.getChildren().add(extras);
         }
@@ -151,7 +155,7 @@ final class ConnectionsWindow {
         stage.setScene(scene);
         stage.setOnHidden(e -> {
             // Nothing typed stays behind.
-            List.of(schwab, alpaca, marketNews, sec).forEach(Card::clear);
+            List.of(schwab, alpaca, marketNews, massive, sec).forEach(Card::clear);
             address.clear();
             connections.cancelLogin();
         });
@@ -268,7 +272,7 @@ final class ConnectionsWindow {
         update();
         if (!stage.isShowing()) {
             show(loginResult, "", Look.MUTED);
-            List.of(schwab, alpaca, marketNews, sec).forEach(c -> show(c.result, "", Look.MUTED));
+            List.of(schwab, alpaca, marketNews, massive, sec).forEach(c -> show(c.result, "", Look.MUTED));
             stage.show();
             // A key field in focus hides that its key is stored.
             if (connections.usesSchwab() && connections.hasSchwabKeys()) {
@@ -289,7 +293,8 @@ final class ConnectionsWindow {
     /** Called often, to keep up with the connections. */
     void update() {
         alpaca.show(connections.alpaca(), connections.hasAlpacaKeys());
-        if (connections.usesNews()) {
+        if (connections.usesExtras()) {
+            massive.show(connections.massive(), connections.hasMassiveKey());
             marketNews.show(connections.marketNews(), connections.hasMarketNewsKey());
             sec.show(connections.sec(), connections.hasContact());
         }

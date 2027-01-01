@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.ChartSetup;
+import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.testing.Fx;
@@ -12,7 +13,9 @@ import javafx.scene.control.CustomMenuItem;
 import javafx.scene.control.TextField;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -24,6 +27,9 @@ class StudyMenuTest {
     private final List<Integer> widths = new ArrayList<>();
     private final List<List<Study>> studies = new ArrayList<>();
     private StudyMenu menu;
+    @TempDir
+    private Path folder;
+    private Drawings drawings;
     private List<Node> vwap;
 
     @BeforeAll
@@ -32,7 +38,8 @@ class StudyMenuTest {
     }
 
     private void open(int width) {
-        menu = new StudyMenu(ChartSetup.DEFAULT.withVwapWidth(width), studies::add, widths::add);
+        drawings = new Drawings(folder.resolve("drawings.json"), "test");
+        menu = new StudyMenu(ChartSetup.DEFAULT.withVwapWidth(width), drawings, studies::add, widths::add);
         menu.getOnShowing().handle(null);
         vwap = menu.getItems().stream().filter(CustomMenuItem.class::isInstance).map(i -> all(((CustomMenuItem) i).getContent()).toList())
                 .filter(row -> row.stream().anyMatch(n -> n instanceof CheckBox c && c.getText().equals("VWAP"))).findFirst().orElseThrow();
@@ -82,5 +89,41 @@ class StudyMenuTest {
         ChartSetup thick = ChartSetup.DEFAULT.withVwapWidth(6);
         assertEquals(6, thick.with(List.of(Study.MACD)).with(Study.DEFAULT).vwapWidth());
         assertEquals(6, thick.with(Timeframe.DAY).vwapWidth());
+    }
+
+    @Test
+    void theKeyLevelsAreSwitchedForAllChartsAtOnce() throws Exception {
+        Fx.run(() -> {
+            open(2);
+            CheckBox box = box("Key levels");
+            assertTrue(box.isSelected());
+            box.fire();
+            assertFalse(drawings.showsKeyLevels());
+            assertFalse(new Drawings(folder.resolve("drawings.json"), "replay").showsKeyLevels(), "also at the next launch");
+            drawings.showKeyLevels(true);
+            menu.getOnShowing().handle(null);
+            assertTrue(box.isSelected(), "another chart switched it");
+        });
+    }
+
+    @Test
+    void theTradesOfTheUserCanBeSwitchedOff() throws Exception {
+        Fx.run(() -> {
+            open(2);
+            CheckBox box = box("Your trades");
+            assertTrue(box.isSelected());
+            box.fire();
+            assertFalse(drawings.showsTrades());
+            assertTrue(drawings.showsKeyLevels());
+            assertFalse(new Drawings(folder.resolve("drawings.json"), "replay").showsTrades(), "also at the next launch");
+            drawings.showTrades(true);
+            menu.getOnShowing().handle(null);
+            assertTrue(box.isSelected(), "another chart switched it");
+        });
+    }
+
+    private CheckBox box(String name) {
+        return menu.getItems().stream().filter(CustomMenuItem.class::isInstance).flatMap(i -> all(((CustomMenuItem) i).getContent()))
+                .filter(n -> n instanceof CheckBox c && c.getText().equals(name)).map(CheckBox.class::cast).findFirst().orElseThrow();
     }
 }

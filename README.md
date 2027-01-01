@@ -20,7 +20,8 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | Halts on the ladder | Done on the simulated market; not yet seen with a real halt |
 | News | In use with live Schwab data. Alpaca's archive and live stream, MarketNewsAPI and the SEC filings are not yet tried with real accounts |
 | Blotter | Done on the simulated market; not yet compared with a real day at Schwab |
-| Later | Hotkeys |
+| Scanner, halt list and stock facts | Movers, halts and splits checked with real data on one evening, not yet in pre-market. Running stocks tried on the real trades of two days, not yet live in an open market. The float, the short interest and the signs of dilution are not yet tried with real accounts |
+| Later | Hotkeys, selling a part of the position, position sizes |
 
 ## What it does
 
@@ -36,6 +37,25 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 - A preview of each order before you send it, with the profit or loss if it fills
 - Your position with its open profit, and what the stock made today, also when you are flat again. That is worked out like in the blotter, before fees.
 - [Halts](#halts), with the reason and the prices at which the stock can reopen
+- [Facts about the stock](#facts-about-the-stock) above the order buttons, such as its float
+- **Volume** at the top adds a column with the shares that traded today at each price, pre-market included. It is off at first, and needs Alpaca's feed of all exchanges. For a busy stock it can take some seconds to fill.
+- **Key levels**: the high and low of pre-market, the high of today, and the high, low and close of the day before, each with its name on its row. They are on the charts too. **Key levels** in the Studies menu of any chart switches them off or on everywhere.
+
+#### Facts about the stock
+
+| | |
+|---|---|
+| FLOAT | The shares that anyone can trade, from Massive. The number can be weeks old, so after an offering there can be many more. A `?` means that it is from before a split. |
+| CHANGE | Since the closing price of the day before |
+| REL VOL | Today's shares so far, compared with a whole usual day: the average of the last 20 |
+| SHORT | The shares sold short as a part of the float, from Massive. Exchanges publish it twice a month, about ten days late. |
+| REV SPLIT | The last reverse split, or one that is announced |
+| HALTS AT | The two prices at which the stock pauses, from the exchanges. Highlighted when it is within 1% of one. |
+| DILUTION | Signs in the company's SEC filings that it sells new shares or soon will. Click it for the list, with a link to each filing. |
+
+Dilution in red is an offering of the last 30 days (`OFFERING`) or one that is registered (`SALE PLANNED`). The others are weaker: shares it can sell at any time (`OPEN SHELF`), holders who may sell (`RESALE`), a private sale, a notice from the exchange, and cash for less than 6 months (`LOW CASH`). Genesis goes by the kind of filing and does not read its text. **No sign does not mean that there is no dilution.**
+
+The float and the short interest need a free key from Massive, and dilution needs an email address for the SEC: see [Live data](#live-data). Without them those fields say what is missing.
 
 #### Halts
 
@@ -60,6 +80,23 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - Simulated orders fill at the prices on the ladder: at Alpaca's live quotes with its feed of all exchanges, otherwise at Schwab's. Each quote fills at most 300 shares of an order, so larger orders fill in parts.
 - Pre-market, regular and after-hours sessions
 
+**Scanner**
+
+![The scanner: stocks that run right now, the movers of the day and the halted stocks](docs/scanner.png)
+
+- **Scanner** in the top bar opens it in a window of its own. Click a stock to load it in the ladder you used last.
+- It works by itself while its window is open, also behind other windows. There is nothing to refresh.
+- **Running now** lists a stock the moment it starts to run: up at least 5% from its lowest price within the last 2 minutes, and trading at least 5 times as fast as usual. You set the percentage and the minutes. Genesis listens to every single trade of all stocks at your prices for that, so there is no delay beyond Alpaca's own. A sound goes with it if the stock did not run in the last 10 minutes, and **Sound** switches it off.
+- On the trades of two days in December 2026 that gave about 250 sounds a day with the numbers it starts with, a third of them before 10 AM. **A run is no advice to buy**: 10 minutes later half of those stocks were lower than when they were listed.
+- **Movers of the day** are the stocks that are up a lot since yesterday's close on unusual volume, pre-market included. It looks at all US stocks every 3 seconds. You set the change, the volume, and whether there must be news since the last close.
+- The price and the largest float at the top count for both lists. An empty box means that it does not matter. A stock that has just come into a list has its symbol in another color for a minute.
+- The movers start with $1 to $20, up at least 10%, at least 5 times the usual volume and a float of up to 20 million. **Usual** returns to that. Those are common numbers to begin with. Nothing shows that they work better than others.
+- The volume is compared with a whole usual day, so early in the morning only few stocks reach 5 times. Lower the number for pre-market.
+- A stock whose float is not known stays in the list. That is the case without a Massive key, and on the day of a split.
+- **Halts** lists every stock that is halted in the US, with the reason and when it can reopen. It comes from Alpaca and from Nasdaq's public list, which also has the halts from before Genesis was started. Stocks that trade again stay for 5 minutes.
+- **Halt alarm** plays a sound when the stock of one of your ladders gets within 1% of the price at which it pauses, also while the scanner is closed.
+- It only looks for stocks while it is open. Both lists of moving stocks need Alpaca's feed of all exchanges.
+
 **Blotter**
 
 ![The blotter, with the day's orders above and the profit or loss of each stock below](docs/blotter.png)
@@ -78,7 +115,7 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - As many as you like to the left of the ladder, always on the window's symbol. **Add chart** adds one, × closes it.
 - Drag a chart by its top bar to dock it: at any side of another chart, along a whole edge, or on the middle of another chart to swap the two. Drag the lines between them to resize.
 - The arrows at the top right of a chart make it fill the window, and put it back. The ladder and tape keep running behind it.
-- 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own
+- 10 seconds, 1, 5, 15 and 30 minutes, 1 hour and 1 day, for each chart on its own. Candles of 10 seconds are made from the trades of today, so they only go back to the start of the day and need Alpaca's feed of all exchanges.
 - The menu next to them sets **how far back the chart goes**: 1 to 30 days with 1-minute candles, up to 90 days with 5 minutes, 180 days with 15 and 30 minutes, 360 days with 1 hour, and 3 months to all of the history with daily ones. Each timeframe keeps its own choice. A chart begins with 5 days for 1 minute, 10 for 5 minutes, 20 for 15 minutes, 30 for 30 minutes, 90 for 1 hour and 1 year for daily candles. These are trading days, and today is one of them once the stock has traded.
 - The **scroll bar** below the chart shows which part of that time you see. Drag it, or click anywhere on it. The chart ends at the first candle of that time: it neither scrolls nor zooms out any further. With everything in view there is nothing to scroll, and the bar is empty. **Latest** returns to the newest candle.
 - **Studies** adds and removes volume, VWAP, MACD (12, 26, 9), EMAs of any length from 2 to 500 and halt bands, also for each chart on its own. The box beside VWAP sets how thick its line is, from 1 to 9 pixels. A new chart has volume, VWAP, MACD and the 9 and 20 EMA. The line of a study gets thicker while the mouse is on it.
@@ -86,7 +123,8 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 - The top left of a chart shows the open, high, low, close and range (high minus low) of the candle under the mouse, or of the newest one. The volume and the MACD show theirs in the strips above their sections.
 - The scale on the right shows where each study is now, in the color of its line. That stays the newest number while you look at older candles.
 - **Halt bands** are the highest and the lowest price at which the stock can trade at the moment, as two gray lines around the candles from 9:30 AM to 4 PM. A stock that gets stuck at one of them pauses. They come from the exchanges, through Alpaca's feed of all exchanges, for any stock as soon as Genesis runs. Alpaca only sends changes, and nothing from before Genesis was started. Candles without them get an estimate by the exchanges' rules, with ≈ in front of the numbers at the top left. It was within about 1% of the real bands for 9 out of 10 stocks. For large companies above $3 and for funds with leverage it takes the wrong percentage until the first real band comes, which then corrects the whole day. The scale makes room for the bands when they are close. Otherwise only the numbers at the top left tell where they are.
-- Your average price and open orders as lines
+- Your average price and open orders as lines, and the [key levels](#what-it-does)
+- **Your trades of today as arrows**: green and up where you bought, red and down where you sold. They come from the ladder's account, so orders from thinkorswim count too. Point at a candle to see the shares and prices at the top left. **Your trades** in the Studies menu switches them off or on, on all charts.
 - Pre-market and after hours have a light gray background, so regular hours stand out. That also goes for nights, weekends and holidays, and for the afternoon of days when the market closes at 1 PM. It fades away as you zoom out so far that days are only a few pixels wide.
 - **Price levels and lines** of your own: click the level or the line button next to **Studies**, then the chart. A level takes one click, a line two, and both go on across the whole chart. Close to the open, high, low or close of a candle they snap to it, also when you move a whole line; hold Option to place them freely. Drag them to move them, and point at one for the × that removes it. They belong to the stock: every chart of it shows them, in every timeframe and window, and the ladder shows the levels, and they are there again at the next launch. The color box beside the two buttons sets one color for all of them, on every chart and the ladder.
 - Scroll the mouse wheel on the chart to **zoom**, all the way out to the first candle of its time. While the newest candle is in view it stays at the right; further back the chart zooms around the mouse. The candles keep the size you picked. Prices rescale to what is in view, with the VWAP and the EMAs, so one that is far away makes the candles smaller. Drag the scale on the right to stretch or squeeze them yourself.
@@ -107,13 +145,14 @@ A bar above the ladder says that the stock is halted, why and since when. The pr
 
 **Time & Sales**
 - Trades at or above the ask in green, at or below the bid in red. Both come from Alpaca, and each trade counts against the bid and ask at the moment it happened, also if newer ones are here already or the trade is reported some seconds late. Alpaca does not send the side of a trade itself. A trade stays white if it is between the two, or if it is reported so late that its quote is not known any more (over about 15 seconds).
+- A bar on top with the **speed of the tape**: trades per second over the last 10 seconds, and the shares bought and sold in the last 30. The size filter does not change it.
 - Minimum size filter
 - Keeps the last 4 minutes. Scroll down to pause, press Home to return to the newest trade.
 - Says "No answer, trades may be missing" when Alpaca's server does not answer for 5 seconds. After 10 seconds Genesis connects again.
 
 **Windows**
 - **New window** (Cmd+N) opens another ladder, with its own symbol and its own choice between simulated and real orders
-- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one. The blotter also returns if it was open.
+- The windows that were open when you quit (Cmd+Q) come back at the next launch, with their positions, sizes, symbols, charts and news, and also the order quantity, price step, tape columns and minimum trade size. They always start with simulated orders and Auto Send off, and not in full screen. A window you close on its own (Cmd+W) does not come back, unless it was the last one. The blotter and the scanner also return if they were open.
 - Two windows on the same stock show the same orders, if both are simulated or both real. Flatten in one also cancels orders sent from the other.
 - The top bar shows whether Schwab and Alpaca are connected. Click it to log in or change keys.
 - The chip icon at the top right shows how much processor time and memory Genesis uses, all windows together. 100% is one full core, as in Activity Monitor. Click it to [choose how much memory](#memory-and-other-java-options) Genesis may take.
@@ -220,7 +259,8 @@ You need a Schwab developer app with Trader API access (callback `https://127.0.
 2. Paste the keys from Schwab and Alpaca and save them.
 3. Click **Log in to Schwab**. Your browser opens Schwab's own page, so Genesis never sees your password. After you approve, the browser warns about the certificate of 127.0.0.1. That is Genesis on your own Mac: continue anyway. If that page does not load, copy its address and paste it in Genesis.
 4. For press releases, start the trial at [marketnewsapi.com](https://marketnewsapi.com), create a key and save it under **MarketNewsAPI**. This is optional.
-5. For SEC filings, enter an email address under **SEC**. The service has no keys, but the SEC asks every program for an address to write to if it causes trouble. Genesis sends it to the SEC with each request, and to nobody else. Without it, there are no filings and the rest works as usual.
+5. For the float and the short interest, create a free account at [massive.com](https://massive.com) (formerly Polygon), copy its key and save it under **Massive**. This is optional.
+6. For SEC filings and signs of dilution, enter an email address under **SEC**. The service has no keys, but the SEC asks every program for an address to write to if it causes trouble. Genesis sends it to the SEC with each request, and to nobody else. Without it, there are no filings and no signs of dilution, and the rest works as usual.
 
 Open ladders then connect by themselves. A Schwab login lasts about 7 days. The top bar turns orange a day before it ends, and logging in again at any time renews it.
 
@@ -262,7 +302,9 @@ Built with Java 25, JavaFX 27 and AtlantaFX. It runs on the ZGC garbage collecto
 | `orders` | Order rules, sessions, the simulated broker |
 | `blotter` | The day's orders and the profit or loss of each stock, without UI code |
 | `feed` | Feed interfaces, the newest market and account state, news, reconnecting, the simulated market |
-| `schwab`, `alpaca`, `marketnews`, `sec` | Connections to the four services. Only `SchwabGateway` can send real orders. |
+| `scanner` | The movers and the halted stocks, without UI code |
+| `facts` | Float, short interest, splits and signs of dilution, without UI code |
+| `schwab`, `alpaca`, `marketnews`, `sec`, `massive` | Connections to the five services. Only `SchwabGateway` can send real orders. |
 | `net` | JSON, file and WebSocket helpers |
 | `connections` | What is connected, and what is missing. No UI code |
 | `secrets` | Keys and logins in the macOS Keychain |

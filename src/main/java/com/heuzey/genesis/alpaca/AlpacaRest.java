@@ -8,6 +8,7 @@ import com.heuzey.genesis.secrets.SecretStore;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -16,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.zip.GZIPInputStream;
 
 /** Alpaca's web requests, for data from the past. Its free plan allows 200 a minute. */
 public final class AlpacaRest {
@@ -42,22 +44,28 @@ public final class AlpacaRest {
 
     /** @param name what to call this in an error */
     JsonNode get(String path, String name) throws IOException, InterruptedException {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20))
+        HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20))
                 .header("APCA-API-KEY-ID", id.get()).header("APCA-API-SECRET-KEY", secret.get()).header("Accept", "application/json")
-                .GET().build(), HttpResponse.BodyHandlers.ofString());
+                .header("Accept-Encoding", "gzip").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        byte[] body = r.body();
+        if (r.headers().firstValue("Content-Encoding").orElse("").equals("gzip")) {
+            try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(body))) {
+                body = in.readAllBytes();
+            }
+        }
         if (r.statusCode() == 200) {
-            return Json.MAPPER.readTree(r.body());
+            return Json.MAPPER.readTree(body);
         }
         // Wrong keys, or data that this account does not have.
         boolean permanent = r.statusCode() == 401 || r.statusCode() == 403;
         if (permanent) {
             forget();
         }
-        String why = message(r.body());
+        String why = message(body);
         throw new ServiceException("Alpaca answered HTTP " + r.statusCode() + " for " + name + (why.isEmpty() ? "" : ": " + why), permanent);
     }
 
-    private static String message(String body) {
+    private static String message(byte[] body) {
         try {
             return Json.MAPPER.readTree(body).path("message").asString("");
         } catch (JacksonException e) {

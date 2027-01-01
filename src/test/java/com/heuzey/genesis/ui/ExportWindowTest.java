@@ -88,7 +88,7 @@ class ExportWindowTest {
     @Test
     void theBlotterExportsOnlyRealTrades() throws Exception {
         LadderWindows.Services services = new LadderWindows.Services(null, DepthFeed.none(""), null, null, null, null, null,
-                List.of(book("Simulated", false), book("Schwab", true)), null, null, null, null, false);
+                List.of(book("Simulated", false), book("Schwab", true)), null, null, null, null, false, null);
         Fx.run(() -> {
             BlotterWindow w = new BlotterWindow(SavedBlotter.first(0, 0), new LadderWindows(services, new SavedWindows(folder.resolve("windows.json"), "real")), services);
             w.open();
