@@ -17,7 +17,7 @@ public final class MadeUpFacts {
     public static StockFacts facts() {
         return new StockFacts(s -> new Shares(shares(s), LocalDate.now().minusDays(20)),
                 s -> new Shorts(shares(s) * (2 + random(s).nextInt(25)) / 100, LocalDate.now().minusDays(16), BigDecimal.valueOf(1 + random(s).nextInt(60), 1)),
-                s -> random(s).nextBoolean() ? new Split(LocalDate.now().minusDays(random(s).nextInt(300)), BigDecimal.ONE, BigDecimal.valueOf(20)) : null,
+                s -> random(s).nextBoolean() ? new Splits(List.of(new Split(LocalDate.now().minusDays(random(s).nextInt(300)), BigDecimal.ONE, BigDecimal.valueOf(20)))) : null,
                 MadeUpFacts::dilution);
     }
 

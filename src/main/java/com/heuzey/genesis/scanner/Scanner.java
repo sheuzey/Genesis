@@ -56,6 +56,8 @@ public final class Scanner {
     private static final long EVERY = 3;
     private static final Duration NEWS_EVERY = Duration.ofSeconds(30);
     private static final Duration RETRY = Duration.ofSeconds(30);
+    /** Longer, because the site with the list of all stocks also has the halts, and only takes one request a minute for those. */
+    private static final Duration LISTINGS_RETRY = Duration.ofMinutes(1);
     private static final int MOST = 200;
     private static final LocalTime BEGINS = LocalTime.of(4, 0);
     /**
@@ -80,6 +82,8 @@ public final class Scanner {
     };
     /** Whether the live trades come, or null before they were asked for. */
     private volatile FeedEvent.State live;
+    /** Trades may be missing since the newest prices that {@link #runs} knows, so none counts before it has others. Guarded by {@link #runs} where it changes. */
+    private volatile boolean hasGap;
     private volatile Set<String> watched = Set.of();
     private boolean isClosed;
     /** Null while it is closed. */
@@ -92,6 +96,9 @@ public final class Scanner {
     // Used by one scan at a time.
     private LocalDate day;
     private volatile Map<String, Listing> listings = Map.of();
+    /** Why there are no listings of this day, or null, and when to ask for them again. */
+    private Exception withoutListings;
+    private Instant listingsAgain = Instant.MIN;
     private volatile Map<String, Long> free;
     private String withoutFloats = "";
     private Instant floatsAgain = Instant.MIN;
@@ -152,10 +159,13 @@ public final class Scanner {
         }
     }
 
-    /** Asks for the floats again, for when the user has added a key. */
+    /** Asks again for what was missing, for when the user has added a key. */
     public synchronized void retry() {
         if (timer != null) {
-            timer.execute(() -> floatsAgain = Instant.MIN);
+            timer.execute(() -> {
+                floatsAgain = Instant.MIN;
+                listingsAgain = Instant.MIN;
+            });
         }
     }
 
@@ -210,8 +220,9 @@ public final class Scanner {
         LocalDate today = day(now);
         ScanFilter wanted = filter;
         if (!today.equals(day)) {
-            listings = source.listings(today);
+            listings = listings(today, now);
             day = today;
+            lastTrades = Map.of();
             free = null;
             floatsAgain = Instant.MIN;
             news = Map.of();
@@ -221,10 +232,16 @@ public final class Scanner {
             runs.clear();
             rule = null;
         }
+        FeedEvent.State before = live;
         Map<String, Traded> traded = new HashMap<>(source.traded(listings.keySet(), today));
-        Map<String, Instant> last = new HashMap<>();
-        traded.forEach((symbol, t) -> last.put(symbol, t.at()));
+        Map<String, Instant> last = new HashMap<>(lastTrades);
+        traded.forEach((symbol, t) -> {
+            if (t.at() != null) {
+                last.put(symbol, t.at());
+            }
+        });
         lastTrades = last;
+        closeGap(traded, before);
 
         List<Listing> moved = listings.values().stream().filter(l -> traded.containsKey(l.symbol()) && l.closeBefore() > 0
                 && wanted.takesPrice(traded.get(l.symbol()).price()) && change(l, traded.get(l.symbol())) >= wanted.change()).toList();
@@ -253,6 +270,23 @@ public final class Scanner {
             }
         }
         return new Result(today, List.copyOf(movers), traded.size(), now, "", String.join(". ", List.of(withoutFloats, withoutNews).stream().filter(s -> !s.isEmpty()).toList()));
+    }
+
+    /** Each try is a large download and many requests, so after a failure it waits. */
+    private Map<String, Listing> listings(LocalDate today, Instant now) throws Exception {
+        if (withoutListings != null && now.isBefore(listingsAgain)) {
+            throw withoutListings;
+        }
+        try {
+            withoutListings = null;
+            return source.listings(today);
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            withoutListings = e;
+            listingsAgain = now.plus(LISTINGS_RETRY);
+            throw e;
+        }
     }
 
     private static double change(Listing l, Traded t) {
@@ -305,11 +339,29 @@ public final class Scanner {
 
     private void onLive(FeedEvent event) {
         if (event instanceof FeedEvent.Trade t) {
-            if (t.atMarket()) {
+            if (t.atMarket() && !hasGap) {
                 runs.trade(t.symbol(), Px.of(t.price()), t.size().longValue(), t.setsLast(), t.time());
             }
         } else if (event instanceof FeedEvent.State s) {
-            live = s;
+            synchronized (runs) {
+                hasGap |= s.status() != FeedEvent.Status.LIVE || live != null && live.status() != FeedEvent.Status.LIVE;
+                live = s;
+            }
+        }
+    }
+
+    /**
+     * After a break in the trades the runs go on from the prices of now. Otherwise a stock that rose slowly meanwhile would look like one that jumped.
+     *
+     * @param before whether the trades came when these prices were asked for. If not, others may be missing since then
+     */
+    private void closeGap(Map<String, Traded> traded, FeedEvent.State before) {
+        synchronized (runs) {
+            // Also if the trades failed: Alpaca may only not have answered, and then they come anyway.
+            if (hasGap && before != null && before == live && before.status() != FeedEvent.Status.RECONNECTING) {
+                runs.restart(traded.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().price())));
+                hasGap = false;
+            }
         }
     }
 

@@ -43,12 +43,19 @@ class ScannerTest {
     private final List<Set<String>> watches = new ArrayList<>();
     private TradeListener live;
     private IOException failure;
+    private IOException noListings;
+    /** What happens while the prices are being read. */
+    private Runnable meanwhile = () -> {
+    };
     private IOException noFloats;
     private IOException noNews;
     private final Scanner scanner = new Scanner(new ScanSource() {
         @Override
-        public Map<String, Listing> listings(LocalDate day) {
+        public Map<String, Listing> listings(LocalDate day) throws IOException {
             asked.add("listings " + day);
+            if (noListings != null) {
+                throw noListings;
+            }
             return Map.copyOf(listings);
         }
 
@@ -58,6 +65,7 @@ class ScannerTest {
                 throw failure;
             }
             asked.add("traded " + new TreeSet<>(symbols));
+            meanwhile.run();
             Map<String, Traded> some = new HashMap<>(traded);
             some.keySet().retainAll(symbols);
             return some;
@@ -304,6 +312,70 @@ class ScannerTest {
         scanner.scan();
         assertEquals("Results", scanner.runners().getFirst().news().title());
         assertEquals(List.of("MORE", "UP"), symbols(), "it is no mover of the day yet");
+    }
+
+    @Test
+    void afterABreakItGoesOnFromThePricesOfNow() {
+        int[] rang = {0};
+        scanner.onRun(() -> rang[0]++);
+        scanner.scan();
+        live.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
+        rises("FLAT", 2.02, 2.03);
+        live.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "Connecting"));
+        clock.now = clock.now.plusSeconds(600);
+        // These prices are from before the trades come again, so more can happen until then.
+        meanwhile = () -> live.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
+        scanner.scan();
+        meanwhile = () -> {
+        };
+        rises("FLAT", 2.30, 2.31);
+        assertEquals(List.of(), scanner.runners());
+        stock("FLAT", 2, 2.31, 9_000_000);
+        scanner.scan();
+        rises("FLAT", 2.31, 2.32);
+        assertEquals(List.of(), scanner.runners(), "it rose slowly while nobody looked");
+        assertEquals(0, rang[0]);
+        rises("FLAT", 2.32, 2.60);
+        assertEquals(1, rang[0]);
+        assertEquals("FLAT", scanner.runners().getFirst().symbol());
+        live.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, "Connecting"));
+        live.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
+        scanner.scan();
+        assertEquals(1, scanner.runners().size(), "those from before the break stay in the list");
+    }
+
+    @Test
+    void withoutTheStocksItDoesNotAskAgainAtOnce() throws Exception {
+        noListings = new IOException("no answer");
+        scanner.scan();
+        scanner.scan();
+        assertEquals("no answer", scanner.result().problem(), "it still says why");
+        assertEquals(List.of("listings 2026-01-05"), asked);
+        clock.now = clock.now.plusSeconds(61);
+        scanner.scan();
+        assertEquals(2, asked.size());
+        noListings = null;
+        scanner.scan();
+        assertEquals(2, asked.size());
+        // The user has added a key.
+        scanner.open();
+        scanner.retry();
+        until("the list", () -> scanner.result().at() != null);
+        scanner.close();
+        assertEquals("", scanner.result().problem());
+    }
+
+    @Test
+    void aLateReportIsNoTradeOfNow() {
+        scanner.scan();
+        Instant before = clock.now;
+        assertTrue(scanner.hasTradedSince("UP", before.minusSeconds(1)));
+        clock.now = clock.now.plusSeconds(60);
+        traded.put("UP", new Traded(3 * Px.DOLLAR, 6_000_000, null));
+        scanner.scan();
+        assertEquals("", scanner.result().problem());
+        assertFalse(scanner.hasTradedSince("UP", before));
+        assertTrue(scanner.hasTradedSince("UP", before.minusSeconds(1)), "the trade before it still counts");
     }
 
     @Test

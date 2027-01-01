@@ -136,6 +136,41 @@ class RunsTest {
     }
 
     @Test
+    void aRunThatIsOverKeepsTheTimeWhenItBegan() {
+        trades(20, 2.00, 2_000);
+        trades(5, 2.20, 2_000);
+        trades(5, 2.00, 2_000);
+        Run over = newest();
+        assertFalse(over.isOn());
+        now = now.plusSeconds(700);
+        trades(30, 2.00, 2_000);
+        assertEquals(over.since(), newest().since());
+        assertEquals(over.lastOn(), newest().lastOn());
+        assertFalse(newest().isOn());
+    }
+
+    @Test
+    void whatAStockDidDuringABreakIsNoJump() {
+        trades(20, 2.00, 2_000);
+        now = now.plusSeconds(600);
+        runs.restart(Map.of("UP", 23_000L, "OTHER", 1L));
+        trades(20, 2.30, 2_000);
+        assertEquals(List.of(), begun);
+        trades(5, 2.45, 2_000);
+        assertEquals(1, begun.size());
+        assertEquals(6.5, begun.getFirst().rise(), 0.1);
+    }
+
+    @Test
+    void aShortBreakDoesNotHideARun() {
+        trades(20, 2.00, 2_000);
+        now = now.plusSeconds(10);
+        runs.restart(Map.of("UP", 22_000L));
+        trades(3, 2.20, 2_000);
+        assertEquals(1, begun.size(), "it rose that much within two minutes");
+    }
+
+    @Test
     void beginsOnceThePriceIsOneThatTheUserWants() {
         runs.follow(Map.of(LISTING, 9_000L), new Rule(5, 2, Px.DOLLAR, 2 * Px.DOLLAR));
         trades(20, 0.90, 5_000);

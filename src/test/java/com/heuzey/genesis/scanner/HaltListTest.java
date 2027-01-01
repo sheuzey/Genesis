@@ -68,6 +68,10 @@ class HaltListTest {
         assertEquals("The exchange asked the company for information", all.get(1).halt().reason());
         assertNull(all.get(1).halt().earliest());
         assertEquals("Code ZZ", all.get(2).halt().reason());
+        // The tapes have the same letter for something else.
+        List<Halted> letters = ListedHalts.parse(new ByteArrayInputStream(list(item("GONE", "D", "12/31/2026", "10:00:00", ""), item("ODD", "P", "12/31/2026", "10:00:00", ""),
+                item("BARE", "", "12/31/2026", "10:00:00", ""), item("PAUSE", "M", "12/31/2026", "10:00:00", ""))));
+        assertEquals(List.of("Removed from its exchange", "Code P", "", "Volatility pause"), letters.stream().map(h -> h.halt().reason()).toList());
         assertEquals(Instant.parse("2026-07-01T14:00:00Z"), all.get(2).halt().since(), "summer time");
         assertThrows(IOException.class, () -> ListedHalts.parse(new ByteArrayInputStream("<html><p>Busy".getBytes(StandardCharsets.UTF_8))));
     }
@@ -101,6 +105,32 @@ class HaltListTest {
         live.add(new StockHalt("BOTH", on("2026-01-05T13:59:30Z")));
         listed.add(new Halted("BOTH", "Both Co", until("2026-01-05T13:40:00Z", "2026-01-05T13:45:00Z")));
         assertEquals(List.of(new Halted("BOTH", "Both Co", on("2026-01-05T13:59:30Z"))), halts(null).now());
+    }
+
+    @Test
+    void theListEndsAHaltWhoseEndTheFeedMissed() {
+        live.add(new StockHalt("PAUSE", until("2026-01-05T13:50:00.4Z", "2026-01-05T13:55:00.4Z")));
+        live.add(new StockHalt("NEWS", on("2026-01-05T13:00:00Z")));
+        live.add(new StockHalt("AGAIN", until("2026-01-05T13:56:30Z", "2026-01-05T14:01:30Z")));
+        listed.add(new Halted("PAUSE", "", until("2026-01-05T13:50:00Z", "2026-01-05T13:55:00Z")));
+        listed.add(new Halted("NEWS", "", until("2026-01-05T13:00:00Z", "2026-01-05T13:57:00Z")));
+        listed.add(new Halted("AGAIN", "", until("2026-01-05T13:51:00Z", "2026-01-05T13:56:00Z")));
+        assertEquals(List.of("AGAIN", "NEWS over"), symbols(halts(null)), "the other one ended five minutes ago");
+        assertEquals(Instant.parse("2026-01-05T13:57:00Z"), halts(null).now().getLast().halt().since());
+        clock.now = Instant.parse("2026-01-05T13:57:30Z");
+        assertEquals(List.of("AGAIN", "NEWS", "PAUSE over"), symbols(halts(null)), "the feed may just be a moment later");
+    }
+
+    @Test
+    void aPauseThatTakesLongerIsNotOver() {
+        Halt first = until("2026-01-05T13:50:00Z", "2026-01-05T14:00:00Z");
+        live.add(new StockHalt("ONCE", new Halt(first.phase(), first.reason(), true, first.since(), first.earliest(), 1, List.of())));
+        live.add(new StockHalt("TWICE", new Halt(first.phase(), first.reason(), true, first.since().minusSeconds(300), Instant.parse("2026-01-05T13:55:00.5Z"), 2, List.of())));
+        listed.add(new Halted("ONCE", "", until("2026-01-05T13:50:00Z", "2026-01-05T13:55:00Z")));
+        listed.add(new Halted("TWICE", "", until("2026-01-05T13:45:00Z", "2026-01-05T13:55:00Z")));
+        assertEquals(List.of("ONCE", "TWICE"), symbols(halts(null)));
+        listed.set(1, new Halted("TWICE", "", until("2026-01-05T13:45:00Z", "2026-01-05T13:57:00Z")));
+        assertEquals(List.of("ONCE", "TWICE over"), symbols(halts(null)));
     }
 
     @Test

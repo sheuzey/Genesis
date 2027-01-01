@@ -103,19 +103,19 @@ public final class StockFacts {
     private final Executor background;
     private final Kind<Shares> shares;
     private final Kind<Shorts> shorts;
-    private final Kind<Split> split;
+    private final Kind<Splits> splits;
     private final Kind<Dilution> dilution;
 
     /** Each source can be null, if there is none. */
-    public StockFacts(Source<Shares> shares, Source<Shorts> shorts, Source<Split> split, Source<Dilution> dilution) {
-        this(shares, shorts, split, dilution, task -> Thread.ofVirtual().name("facts").start(task));
+    public StockFacts(Source<Shares> shares, Source<Shorts> shorts, Source<Splits> splits, Source<Dilution> dilution) {
+        this(shares, shorts, splits, dilution, task -> Thread.ofVirtual().name("facts").start(task));
     }
 
-    StockFacts(Source<Shares> shares, Source<Shorts> shorts, Source<Split> split, Source<Dilution> dilution, Executor background) {
+    StockFacts(Source<Shares> shares, Source<Shorts> shorts, Source<Splits> splits, Source<Dilution> dilution, Executor background) {
         this.background = background;
         this.shares = new Kind<>(shares, Duration.ofHours(6));
         this.shorts = new Kind<>(shorts, Duration.ofHours(6));
-        this.split = new Kind<>(split, Duration.ofHours(1));
+        this.splits = new Kind<>(splits, Duration.ofHours(1));
         // An offering is often filed while the stock runs.
         this.dilution = new Kind<>(dilution, Duration.ofMinutes(5));
     }
@@ -128,9 +128,8 @@ public final class StockFacts {
         return shorts.of(symbol);
     }
 
-    /** The next reverse split if one is announced, or else the last one. */
-    public Fact<Split> split(String symbol) {
-        return split.of(symbol);
+    public Fact<Splits> splits(String symbol) {
+        return splits.of(symbol);
     }
 
     public Fact<Dilution> dilution(String symbol) {
@@ -141,7 +140,7 @@ public final class StockFacts {
     public void retry() {
         shares.forget();
         shorts.forget();
-        split.forget();
+        splits.forget();
         dilution.forget();
     }
 }

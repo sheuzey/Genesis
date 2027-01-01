@@ -52,11 +52,16 @@ class AlpacaTradeFeedTest {
     /** What was asked about stocks without a window, and whether the account does not get them. */
     private final List<String> watches = new CopyOnWriteArrayList<>();
     private volatile boolean refuseMany;
+    private volatile boolean silentAboutMany;
+    /** Breaks the connection in place of an answer about them, once. */
+    private volatile boolean breakOnMany;
     private final List<FeedEvent> watched = new CopyOnWriteArrayList<>();
     /** What the account gets, by channel. The answers list all of it, like Alpaca's. */
     private final Map<String, Set<String>> subscriptions = new ConcurrentSkipListMap<>();
     private FakeWebSocketServer server;
     private AlpacaTradeFeed feed;
+    /** The same, but after a break the windows have the connection to themselves for as long as in the app. */
+    private AlpacaTradeFeed patient;
     private final TapeInbox inbox = new TapeInbox();
     private final TapeModel model = new TapeModel();
 
@@ -86,6 +91,14 @@ class AlpacaTradeFeedTest {
                 requests.add(r.path("action").asString() + " " + r.path("trades").path(0).asString());
                 if (!r.has("quotes")) {
                     watches.add(r.path("action").asString() + " " + String.join(",", Json.texts(r.path("trades"))));
+                    if (breakOnMany) {
+                        breakOnMany = false;
+                        c.drop();
+                        return;
+                    }
+                    if (silentAboutMany) {
+                        return;
+                    }
                     if (refuseMany) {
                         c.send("[{\"T\":\"error\",\"code\":405,\"msg\":\"symbol limit exceeded\"}]");
                         return;
@@ -103,13 +116,18 @@ class AlpacaTradeFeedTest {
         MemorySecretStore secrets = new MemorySecretStore();
         secrets.write(AlpacaStream.KEY_ID, "ID");
         secrets.write(AlpacaStream.SECRET, "SECRET");
-        feed = new AlpacaTradeFeed(FeedInfo.IEX,
-                l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", secrets, l), Duration.ofMillis(50), Duration.ofSeconds(2));
+        feed = feed(http, secrets, Duration.ofSeconds(2));
+        patient = feed(http, secrets, Duration.ofMinutes(5));
+    }
+
+    private AlpacaTradeFeed feed(HttpClient http, MemorySecretStore secrets, Duration rest) {
+        return new AlpacaTradeFeed(FeedInfo.IEX, l -> AlpacaStream.connect(http, server.uri("/v2/"), "iex", secrets, l), Duration.ofMillis(50), rest);
     }
 
     @AfterEach
     void stop() throws Exception {
         feed.close();
+        patient.close();
         server.close();
     }
 
@@ -495,6 +513,80 @@ class AlpacaTradeFeedTest {
         connection.send("[" + trade("AAA", 1, "10.00") + "]");
         until("the window's trade", () -> model.size() == 1);
         assertEquals(1, connections.get());
+    }
+
+    private String whyNothingIsHeard() {
+        return ((FeedEvent.State) watched.reversed().stream().filter(FeedEvent.State.class::isInstance).findFirst().orElseThrow()).detail();
+    }
+
+    @Test
+    void afterARefusalItAsksForAllOfThemAgain() throws Exception {
+        refuseMany = true;
+        feed.subscribe("AAA", inbox);
+        feed.watch(Set.of("BBB"), watched::add);
+        until("the refusal", () -> watches(FeedEvent.Status.FAILED));
+        assertEquals("Alpaca did not accept so many stocks", whyNothingIsHeard());
+        refuseMany = false;
+        feed.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+        assertEquals(Set.of("AAA", "BBB", "CCC"), subscriptions.get("trades"));
+    }
+
+    @Test
+    void hearsTheTradesOfManyStocksBeforeAnyWindowHasOne() throws Exception {
+        feed.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+        assertEquals(Set.of("BBB", "CCC"), subscriptions.get("trades"));
+        until("the halts of all stocks", () -> subscriptions.getOrDefault("statuses", Set.of()).equals(Set.of("*")));
+        connection.send("[" + trade("BBB", 1, "10.00") + "," + status("DDD", "2", "T1", "2026-12-23T15:01:00Z") + "]");
+        until("the trade and the halt", () -> watchedTrades("BBB") == 1 && feed.halts().size() == 1);
+        feed.subscribe("AAA", inbox);
+        until("the first window", () -> model.state().status() == Status.LIVE);
+        assertEquals(1, connections.get());
+    }
+
+    @Test
+    void saysWhyNoTradesOfManyStocksCome() throws Exception {
+        refusal = WRONG_KEYS;
+        feed.watch(Set.of("BBB"), watched::add);
+        until("the refusal", () -> watches(FeedEvent.Status.FAILED));
+        assertEquals("Alpaca login failed: code 402, auth failed", whyNothingIsHeard());
+        watched.clear();
+        feed.watch(Set.of("BBB", "CCC"), watched::add);
+        assertEquals("Alpaca login failed: code 402, auth failed", whyNothingIsHeard());
+        Thread.sleep(300);
+        assertEquals(1, connections.get(), "asking for others does not try the wrong keys again");
+        refusal = null;
+        feed.connect(true);
+        until("the watch", () -> watches(FeedEvent.Status.LIVE));
+    }
+
+    @Test
+    void aConnectionThatBreaksBeforeTheAnswerFirstServesTheWindowsAlone() throws Exception {
+        breakOnMany = true;
+        patient.subscribe("AAA", inbox);
+        patient.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the next connection", () -> connections.get() == 2 && subscriptions.getOrDefault("quotes", Set.of()).contains("AAA"));
+        Thread.sleep(1_000);
+        assertEquals(1, watches.size(), "it does not ask for so many again at once");
+        assertEquals("The connection broke, so the ladders have it to themselves for 5 minutes", whyNothingIsHeard());
+        assertEquals(2, connections.get());
+    }
+
+    @Test
+    void aConnectionThatBreaksWithoutAnAnswerFirstServesTheWindowsAlone() throws Exception {
+        silentAboutMany = true;
+        patient.subscribe("AAA", inbox);
+        patient.watch(Set.of("BBB", "CCC"), watched::add);
+        until("the end of the wait", () -> watches(FeedEvent.Status.FAILED));
+        assertEquals("Alpaca did not answer", whyNothingIsHeard());
+        // They can come all the same.
+        connection.send("[" + trade("BBB", 1, "10.00") + "]");
+        until("the trade", () -> watchedTrades("BBB") == 1);
+        connection.drop();
+        until("the next connection", () -> connections.get() == 2 && subscriptions.getOrDefault("quotes", Set.of()).contains("AAA"));
+        Thread.sleep(1_000);
+        assertEquals(1, watches.size());
     }
 
     @Test

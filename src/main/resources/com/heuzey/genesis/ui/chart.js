@@ -67,6 +67,8 @@ let marks = [];
 let fills = [];
 /** The same by the place of their row, added up for each side: {bought, sold}, each with shares and the average price, or null. */
 let filled = new Map();
+/** No candle lasts longer than this, in seconds. */
+let longest = 86400;
 /** The prices of the levels that the app found, the strongest first. */
 let found = [];
 let foundInk = '#c9d147';
@@ -400,6 +402,7 @@ function show(all, isIntraday, decimals, jump, earlier, later, seconds) {
     }
     const same = view !== null && all.length > 0 && view.whole && view.first === all[0][TIME];
     rows = all;
+    longest = isIntraday ? 3600 : 86400;
     cut = later > 0;
     caught = null;
     places = new Map(rows.map((r, i) => [r[TIME], i]));
@@ -874,7 +877,7 @@ function later(time) {
     return from;
 }
 
-/** Finds the candle of each fill. One from before the first row, or after a pause in the candles, has none. */
+/** Finds the candle of each fill. One from before the first row has none, and neither has one whose candle is not there yet, such as today's on a daily chart before the opening. */
 function findFilled() {
     filled = new Map();
     if (fills.length === 0 || rows.length === 0) {
@@ -882,10 +885,10 @@ function findFilled() {
     }
     // No two candles are closer than one is long.
     const recent = rows.slice(-LIVE);
-    const long = recent.slice(1).reduce((least, r, i) => Math.min(least, r[TIME] - recent[i][TIME]), Infinity);
+    const long = recent.slice(1).reduce((least, r, i) => Math.min(least, r[TIME] - recent[i][TIME]), longest);
     for (const [time, price, shares, isBought] of fills) {
         const i = later(time) - 1;
-        if (i < 0 || i === rows.length - 1 && (cut || time >= rows[i][TIME] + 2 * long)) {
+        if (i < 0 || i === rows.length - 1 && (cut || time >= rows[i][TIME] + long)) {
             continue;
         }
         const here = filled.get(i) || {bought: null, sold: null};

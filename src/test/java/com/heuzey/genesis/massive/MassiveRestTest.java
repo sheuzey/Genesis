@@ -30,6 +30,8 @@ class MassiveRestTest {
     private final List<String> queries = new CopyOnWriteArrayList<>();
     private final List<String> keys = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
+    /** Of all rows, in place of their dates. Or null. */
+    private volatile String date;
     private FakeHttp http;
     private MassiveRest rest;
 
@@ -39,16 +41,19 @@ class MassiveRestTest {
             String query = x.getRequestURI().getQuery();
             queries.add(x.getRequestURI().getPath() + "?" + query);
             keys.add(x.getRequestHeaders().getFirst("Authorization"));
-            FakeHttp.answer(x, status, status != 200 ? "{\"status\":\"ERROR\"}" : x.getRequestURI().getPath().endsWith("float") ? floats(query) : """
+            String answer = x.getRequestURI().getPath().endsWith("float") ? floats(query) : """
                     {"status":"OK","results":[{"ticker":"UP","short_interest":900,"settlement_date":"2025-12-15","days_to_cover":1.25},
-                     {"ticker":"BRK.B","short_interest":70,"settlement_date":"2025-12-15"},{"ticker":"UP","short_interest":100,"settlement_date":"2025-11-28","days_to_cover":1}]}""");
+                     {"ticker":"BRK.B","short_interest":70,"settlement_date":"2025-12-15"},{"ticker":"UP","short_interest":100,"settlement_date":"2025-11-28","days_to_cover":1},
+                     {"ticker":"BAD","short_interest":5,"settlement_date":""},{"ticker":"NONE","short_interest":5}]}""";
+            FakeHttp.answer(x, status, status != 200 ? "{\"status\":\"ERROR\"}" : date == null ? answer : answer.replaceAll("_date\":\"[^\"]*", "_date\":\"" + date));
         });
         rest = new MassiveRest(HttpClient.newHttpClient(), http.uri(), secrets, clock);
     }
 
     /** The next page is on another server, which must not get the key. */
     private static String floats(String query) {
-        return query.contains("cursor=abc") ? "{\"results\":[{\"ticker\":\"BRK.B\",\"free_float\":1300000000,\"effective_date\":\"2025-12-20\"},{\"ticker\":\"ZERO\",\"effective_date\":\"2025-12-20\"}]}"
+        return query.contains("cursor=abc") ? "{\"results\":[{\"ticker\":\"BRK.B\",\"free_float\":1300000000,\"effective_date\":\"2025-12-20\"},{\"ticker\":\"ZERO\",\"effective_date\":\"2025-12-20\"},"
+                + "{\"ticker\":\"BAD\",\"free_float\":7,\"effective_date\":\"\"},{\"ticker\":\"NONE\",\"free_float\":7}]}"
                 : "{\"results\":[{\"ticker\":\"UP\",\"free_float\":4200000,\"free_float_percent\":61.5,\"effective_date\":\"2025-12-20\"}],\"next_url\":\"https://elsewhere.example/stocks/vX/float?cursor=abc%3D\"}";
     }
 
@@ -73,6 +78,20 @@ class MassiveRestTest {
         clock.now = clock.now.plus(Duration.ofDays(1));
         rest.floats();
         assertEquals(5, queries.size());
+    }
+
+    @Test
+    void anAnswerWithoutASingleDateIsAFailure() throws Exception {
+        secrets.write(MassiveRest.KEY, "MASSIVEKEY");
+        date = "soon";
+        assertEquals("Massive's answer could not be read", assertThrows(IOException.class, () -> rest.shorts()).getMessage());
+        assertEquals(Status.RECONNECTING, rest.state().status());
+        assertThrows(IOException.class, () -> rest.shorts());
+        assertThrows(IOException.class, () -> rest.floats());
+        assertEquals(1, queries.size(), "it waits before it asks again");
+        date = null;
+        rest.forget();
+        assertEquals(2, rest.floats().size());
     }
 
     @Test

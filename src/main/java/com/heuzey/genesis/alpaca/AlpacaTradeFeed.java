@@ -11,8 +11,10 @@ import com.heuzey.genesis.feed.StockHalt;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.feed.TradeListener;
 import com.heuzey.genesis.net.Arrival;
+import com.heuzey.genesis.net.ServiceException;
 import tools.jackson.databind.JsonNode;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -50,7 +52,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
     private volatile Watch watch;
     /** Null without a connection. */
     private volatile AlpacaStream stream;
-    /** When the trades of the watch began on this connection, in nanoseconds, or null. */
+    /** When this connection was first asked for the trades of the watch, in nanoseconds, or null. They can come before the answer does. */
     private volatile Long watching;
     /** Nothing is watched before this, in nanoseconds. Null if there is no reason to wait. */
     private volatile Long restUntil;
@@ -89,18 +91,42 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
     @Override
     public void watch(Set<String> symbols, TradeListener listener) {
-        watch = symbols.isEmpty() ? null : new Watch(Set.copyOf(symbols), listener);
+        Watch wanted = symbols.isEmpty() ? null : new Watch(Set.copyOf(symbols), listener);
+        watch = wanted;
         AlpacaStream now = stream;
         if (now != null) {
             Thread.ofVirtual().start(() -> watch(now));
+        } else if (wanted != null) {
+            FeedEvent.State state = connection.overall();
+            boolean failed = state != null && state.status() == FeedEvent.Status.FAILED;
+            tell(wanted, failed ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, failed ? state.detail() : "");
         }
+        if (wanted != null) {
+            // Without a symbol in any window nobody else asks for a connection.
+            connection.stay();
+        }
+    }
+
+    /** @param why the trades of the watch do not come, or empty while they only have to wait for the connection */
+    private void tell(Watch wanted, FeedEvent.Status status, String why) {
+        wanted.listener.on(new FeedEvent.State(status, !why.isEmpty() ? why
+                : rests() > 0 ? "The connection broke, so the ladders have it to themselves for " + rest.toMinutes() + " minutes" : "Connecting"));
     }
 
     /** Asks for what is to be watched now. */
     private void watch(AlpacaStream on) {
         synchronized (watchLock) {
             Watch wanted = watch;
-            if (on != stream || rests() > 0) {
+            if (on != stream) {
+                return;
+            }
+            if (wanted != null) {
+                on.followHalts();
+            }
+            if (rests() > 0) {
+                if (wanted != null) {
+                    tell(wanted, FeedEvent.Status.RECONNECTING, "");
+                }
                 return;
             }
             restUntil = null;
@@ -109,14 +135,23 @@ public final class AlpacaTradeFeed implements TradeFeed {
                 watching = null;
                 return;
             }
-            boolean accepted = on.watch(wanted.symbols.stream().map(ShareClass::withDot).collect(Collectors.toSet()));
+            boolean isFirst = watching == null;
+            if (isFirst) {
+                watching = System.nanoTime();
+            }
+            AlpacaStream.Reply reply = on.watch(wanted.symbols.stream().map(ShareClass::withDot).collect(Collectors.toSet()));
             if (on != stream) {
                 return;
             }
-            if (accepted && watching == null) {
-                watching = System.nanoTime();
+            if (isFirst && reply == AlpacaStream.Reply.NO) {
+                // So nothing that happens now is because of them.
+                watching = null;
             }
-            wanted.listener.on(accepted ? new FeedEvent.State(FeedEvent.Status.LIVE, "") : new FeedEvent.State(FeedEvent.Status.FAILED, "Alpaca did not accept so many stocks"));
+            switch (reply) {
+                case YES -> wanted.listener.on(new FeedEvent.State(FeedEvent.Status.LIVE, ""));
+                case NO -> tell(wanted, FeedEvent.Status.FAILED, "Alpaca did not accept so many stocks");
+                case NONE -> tell(wanted, FeedEvent.Status.FAILED, "Alpaca did not answer");
+            }
         }
     }
 
@@ -128,12 +163,18 @@ public final class AlpacaTradeFeed implements TradeFeed {
 
     private void connected(AlpacaStream now) {
         stream = now;
-        long wait = rests();
         Thread.ofVirtual().start(() -> {
             try {
-                Thread.sleep(Math.max(WINDOWS_FIRST.toMillis(), TimeUnit.NANOSECONDS.toMillis(wait) + 1));
+                Thread.sleep(WINDOWS_FIRST);
                 if (watch != null) {
                     watch(now);
+                }
+                long wait = rests();
+                if (wait > 0) {
+                    Thread.sleep(TimeUnit.NANOSECONDS.toMillis(wait) + 1);
+                    if (watch != null) {
+                        watch(now);
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -150,8 +191,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
         watching = null;
         Watch wanted = watch;
         if (wanted != null) {
-            wanted.listener.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, rests() > 0
-                    ? "The connection broke, so the ladders have it to themselves for " + rest.toMinutes() + " minutes" : "Connecting"));
+            tell(wanted, FeedEvent.Status.RECONNECTING, "");
         }
     }
 
@@ -257,7 +297,22 @@ public final class AlpacaTradeFeed implements TradeFeed {
             // They may have changed without a connection, and only changes are sent.
             limits.clear();
             disconnected();
-            AlpacaStream opened = connector.connect(new AlpacaStream.Listener() {
+            AlpacaStream opened;
+            try {
+                opened = connector.connect(listener(session));
+            } catch (Exception e) {
+                Watch wanted = watch;
+                if (wanted != null && session.isCurrent()) {
+                    tell(wanted, ServiceException.isPermanent(e) ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, e instanceof IOException && e.getMessage() != null ? e.getMessage() : "");
+                }
+                throw e;
+            }
+            connected(opened);
+            return opened;
+        }
+
+        private AlpacaStream.Listener listener(KeptConnection.Session session) {
+            return new AlpacaStream.Listener() {
                 @Override
                 public void onData(String type, JsonNode message, Arrival at) {
                     if (session.isCurrent()) {
@@ -272,9 +327,7 @@ public final class AlpacaTradeFeed implements TradeFeed {
                     }
                     session.lost(reason);
                 }
-            });
-            connected(opened);
-            return opened;
+            };
         }
 
         @Override

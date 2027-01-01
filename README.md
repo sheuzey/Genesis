@@ -49,12 +49,12 @@ A desktop app for trading US stocks through Charles Schwab. Each window shows ch
 | FLOAT | The shares that anyone can trade, from Massive. The number can be weeks old, so after an offering there can be many more. A `?` means that it is from before a split. |
 | CHANGE | Since the closing price of the day before |
 | REL VOL | Today's shares so far, compared with a whole usual day: the average of the last 20 |
-| SHORT | The shares sold short as a part of the float, from Massive. Exchanges publish it twice a month, about ten days late. |
+| SHORT | The shares sold short as a part of the float, from Massive. Exchanges publish it twice a month, about ten days late. If only one of the two numbers is from before a reverse split, it shows the shares instead, with a `?` if those are the old ones. |
 | REV SPLIT | The last reverse split, or one that is announced |
-| HALTS AT | The two prices at which the stock pauses, from the exchanges. Highlighted when it is within 1% of one. |
+| HALTS AT | The two prices at which the stock pauses, from the exchanges. Highlighted when it is within 1% of one. Only in regular hours, because there are no such pauses outside them. |
 | DILUTION | Signs in the company's SEC filings that it sells new shares or soon will. Click it for the list, with a link to each filing. |
 
-Dilution in red is an offering of the last 30 days (`OFFERING`) or one that is registered (`SALE PLANNED`). The others are weaker: shares it can sell at any time (`OPEN SHELF`), holders who may sell (`RESALE`), a private sale, a notice from the exchange, and cash for less than 6 months (`LOW CASH`). Genesis goes by the kind of filing and does not read its text. **No sign does not mean that there is no dilution.**
+Dilution in red is an offering of the last 30 days (`OFFERING`) or one that is registered (`SALE PLANNED`). The others are weaker: shares it can sell at any time (`OPEN SHELF`), holders who may sell (`RESALE`), a private sale, a notice from the exchange, and cash for less than 6 months (`LOW CASH`). Genesis goes by the kind of filing and does not read its text. So if a company withdrew a registration, the earlier ones stay in the list and say that it may have been this one. **No sign does not mean that there is no dilution.**
 
 The float and the short interest need a free key from Massive, and dilution needs an email address for the SEC: see [Live data](#live-data). Without them those fields say what is missing.
 

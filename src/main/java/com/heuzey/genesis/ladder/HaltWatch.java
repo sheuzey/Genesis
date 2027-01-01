@@ -25,7 +25,7 @@ public final class HaltWatch {
 
     /**
      * @param top    the newest quote, or null
-     * @param limits at which prices it halts, or null if that is not known or it is halted
+     * @param limits at which prices it halts, or null if that is not known, it is halted or there are none at this hour
      * @return true at the moment when it gets close. A stock that already was when it was loaded does not count
      */
     public boolean look(Top top, Limits limits) {

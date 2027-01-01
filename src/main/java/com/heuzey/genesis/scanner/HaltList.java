@@ -31,6 +31,8 @@ public final class HaltList {
     private static final Duration ENDED = Duration.ofMinutes(5);
     /** Trades from before the halt may be reported this much later. */
     private static final Duration LATE = Duration.ofSeconds(10);
+    /** The feed tells of a reopening at once. If it has not done so for this long after the time in the list, it missed it. */
+    private static final Duration MISSED = Duration.ofMinutes(1);
 
     private final Supplier<List<StockHalt>> feed;
     private final Source exchanges;
@@ -97,7 +99,9 @@ public final class HaltList {
         }
         for (StockHalt h : feed.get()) {
             Halted known = all.get(h.symbol());
-            all.put(h.symbol(), new Halted(h.symbol(), known == null ? "" : known.name(), h.halt()));
+            if (known == null || !isOver(h.halt(), known.halt(), now)) {
+                all.put(h.symbol(), new Halted(h.symbol(), known == null ? "" : known.name(), h.halt()));
+            }
         }
         return all.values().stream().filter(h -> isCurrent(h, now)).map(this::named)
                 .sorted(Comparator.comparing((Halted h) -> !h.halt().isOn())
@@ -109,6 +113,19 @@ public final class HaltList {
         Instant reopens = h.halt().earliest();
         return reopens == null || reopens.isAfter(now) ? h
                 : new Halted(h.symbol(), h.name(), new Halt(Halt.Phase.TRADING, "", false, reopens, null, 0, List.of()));
+    }
+
+    /** Whether the list knows that a halt is over that is still on for the feed, because its connection was gone at the reopening. */
+    private static boolean isOver(Halt told, Halt listed, Instant now) {
+        if (!told.isOn() || told.since() == null || listed.isOn()) {
+            return false;
+        }
+        Instant reopened = listed.since();
+        if (!reopened.isAfter(told.since()) || reopened.plus(MISSED).isAfter(now)) {
+            return false;
+        }
+        // The list may still have the time from before the feed heard that the pause takes longer. From the second time on, the earliest time is when it heard that.
+        return told.earliest() == null || (told.extensions() > 1 ? reopened.isAfter(told.earliest().plus(LATE)) : !told.earliest().isAfter(reopened.plus(MISSED)));
     }
 
     private boolean isCurrent(Halted h, Instant now) {

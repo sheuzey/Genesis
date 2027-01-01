@@ -15,6 +15,7 @@ import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener.Top;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.Halt;
+import com.heuzey.genesis.feed.MarketHours;
 import com.heuzey.genesis.feed.MarketState;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.Px;
@@ -585,11 +586,12 @@ public final class LadderPane extends BorderPane {
         }
         if (now >= nextRefresh) {
             nextRefresh = now + 100_000_000L;
-            if (haltWatch.look(top, market.limits())) {
+            FeedEvent.Limits limits = limits();
+            if (haltWatch.look(top, limits)) {
                 onNearHalt.run();
             }
             if (factsBar != null) {
-                factsBar.show(symbol, top, stock.levels(), stock.usualVolume(), market.limits(), haltWatch.isNear());
+                factsBar.show(symbol, top, stock.levels(), stock.usualVolume(), limits, haltWatch.isNear());
             }
             surroundings(top);
         }
@@ -624,6 +626,16 @@ public final class LadderPane extends BorderPane {
         }
         long half = grid.increment() / 2;
         return new LadderCanvas.Volume(all.shares(grid.priceAt(grid.rows() - 1) - half, grid.priceAt(0) + half), all.isWhole());
+    }
+
+    /**
+     * At which prices it halts now, or null. The exchanges have limits in regular hours only, and the newest ones may just stay
+     * there afterwards (VERIFY whether any are sent at the close).
+     */
+    private FeedEvent.Limits limits() {
+        FeedEvent.Limits newest = market.limits();
+        long ahead = orders().ahead();
+        return newest != null && MarketHours.isSameRegular(newest.time().getEpochSecond() + ahead, Instant.now().getEpochSecond() + ahead) ? newest : null;
     }
 
     private List<Halt.Level> haltLevels() {

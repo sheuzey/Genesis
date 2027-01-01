@@ -63,6 +63,13 @@ public final class AlpacaStream extends SocketStream {
         }
     }
 
+    /** What came back to a request that is only an extra. */
+    enum Reply {
+        YES, NO,
+        /** It may still come, and with it what was asked for. */
+        NONE
+    }
+
     private record Request(String action, List<String> channels, Collection<String> symbols, CompletableFuture<Void> answer) {
 
         /** @param all what the account gets now, by channel */
@@ -148,14 +155,19 @@ public final class AlpacaStream extends SocketStream {
      *
      * @return whether the account gets them
      */
-    public synchronized boolean watch(Set<String> symbols) {
+    synchronized Reply watch(Set<String> symbols) {
         List<String> more = symbols.stream().filter(s -> !watched.contains(s)).sorted().toList();
         List<String> less = watched.stream().filter(s -> !symbols.contains(s) && !followed.contains(s)).sorted().toList();
         watched.retainAll(symbols);
         // Without an answer they may still come, so they have to be ended later in any case.
         watched.addAll(more);
-        boolean ended = less.isEmpty() || accepts("unsubscribe", List.of(TRADES), less);
-        return ended & (more.isEmpty() || accepts("subscribe", List.of(TRADES), more));
+        Reply ended = less.isEmpty() ? Reply.YES : ask("unsubscribe", List.of(TRADES), less);
+        Reply begun = more.isEmpty() ? Reply.YES : ask("subscribe", List.of(TRADES), more);
+        if (begun == Reply.NO) {
+            // None of them comes, so the next call has to ask for them again.
+            more.forEach(watched::remove);
+        }
+        return begun == Reply.YES ? ended : begun;
     }
 
     /**
@@ -166,14 +178,23 @@ public final class AlpacaStream extends SocketStream {
     public void followHalts(String symbol) {
         Thread.ofVirtual().start(() -> {
             synchronized (this) {
-                if (allHalts == null) {
-                    allHalts = accepts("subscribe", HALTS, List.of(ALL));
-                }
-                if (!allHalts && !noHalts && halts.add(symbol) && !accepts("subscribe", HALTS, List.of(symbol))) {
+                if (!hasAllHalts() && !noHalts && halts.add(symbol) && !accepts("subscribe", HALTS, List.of(symbol))) {
                     noHalts = true;
                 }
             }
         });
+    }
+
+    /** The same for all stocks, while no window has one. */
+    void followHalts() {
+        Thread.ofVirtual().start(this::hasAllHalts);
+    }
+
+    private synchronized boolean hasAllHalts() {
+        if (allHalts == null) {
+            allHalts = accepts("subscribe", HALTS, List.of(ALL));
+        }
+        return allHalts;
     }
 
     public void unfollowHalts(String symbol) {
@@ -187,11 +208,17 @@ public final class AlpacaStream extends SocketStream {
     }
 
     private boolean accepts(String action, List<String> what, Collection<String> symbols) {
+        return ask(action, what, symbols) == Reply.YES;
+    }
+
+    private Reply ask(String action, List<String> what, Collection<String> symbols) {
         try {
             change(action, what, symbols, SHORT_WAIT);
-            return true;
+            return Reply.YES;
+        } catch (ServiceException e) {
+            return Reply.NO;
         } catch (Exception e) {
-            return false;
+            return Reply.NONE;
         }
     }
 

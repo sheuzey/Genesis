@@ -73,15 +73,23 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
         }
         LocalDate today = LocalDate.ofInstant(clock.instant(), FeedInfo.MARKET);
         List<Reason> reasons = new ArrayList<>(filed(SecNews.read(rest.filings(SecRest.first(company)).json().path("filings").path("recent")), company, today));
-        Cash known = cash.get(company);
-        if (known == null || !known.readOn.equals(today)) {
-            known = new Cash(today, lowCash(company, today));
-            cash.put(company, known);
+        try {
+            Cash known = cash.get(company);
+            if (known == null || !known.readOn.equals(today)) {
+                known = new Cash(today, lowCash(company, today));
+                cash.put(company, known);
+            }
+            if (known.reason != null) {
+                reasons.add(known.reason);
+            }
+            return new Dilution(reasons);
+        } catch (IOException | RuntimeException e) {
+            if (reasons.isEmpty()) {
+                // It must not look as if all was read and nothing found.
+                throw e;
+            }
+            return new Dilution(reasons, "Its cash could not be read: " + (e.getMessage() == null ? "no answer from the SEC" : e.getMessage()));
         }
-        if (known.reason != null) {
-            reasons.add(known.reason);
-        }
-        return new Dilution(reasons);
     }
 
     /** One for each kind of sign, with the newest filing of it. */
@@ -90,12 +98,12 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
         // The SEC lists the newest first.
         find(filings, today.minusDays(RECENT), OFFERINGS, f -> true, reasons, (f, day) -> new Reason(Weight.HIGH, "OFFERING",
                 "Sold shares or other securities, or began to: prospectus (" + f.form() + ") of " + DAY.format(day), day, f.link(company)));
-        find(filings, today.minusDays(SALE_PENDS), SALES, f -> !isWithdrawn(filings, f), reasons, (f, day) -> new Reason(Weight.HIGH, "SALE PLANNED",
-                "Registered securities for a sale (" + f.form() + ") on " + DAY.format(day), day, f.link(company)));
+        find(filings, today.minusDays(SALE_PENDS), SALES, f -> true, reasons, (f, day) -> new Reason(Weight.HIGH, "SALE PLANNED",
+                "Registered securities for a sale (" + f.form() + ") on " + DAY.format(day) + withdrawn(filings, f), day, f.link(company)));
         find(filings, today.minusDays(RECENT), RESALES, f -> true, reasons, (f, day) -> new Reason(Weight.SOME, "RESALE",
                 "Prospectus (" + f.form() + ") of " + DAY.format(day) + ". These are often for holders who sell shares that they got in private", day, f.link(company)));
-        find(filings, today.minusYears(SHELF_LASTS), SHELVES, f -> !isWithdrawn(filings, f), reasons, (f, day) -> new Reason(Weight.SOME, "OPEN SHELF",
-                "Registered securities that it can sell at any time (" + f.form() + ") on " + DAY.format(day) + ". Nobody says how much of that is left", day, f.link(company)));
+        find(filings, today.minusYears(SHELF_LASTS), SHELVES, f -> true, reasons, (f, day) -> new Reason(Weight.SOME, "OPEN SHELF",
+                "Registered securities that it can sell at any time (" + f.form() + ") on " + DAY.format(day) + ". Nobody says how much of that is left" + withdrawn(filings, f), day, f.link(company)));
         for (Filing f : filings) {
             LocalDate day = day(f);
             if (f.base().equals("8-K") && f.items().contains("3.02") && !day.isBefore(today.minusDays(RECENT))) {
@@ -122,9 +130,10 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
         filings.stream().filter(f -> forms.contains(f.base()) && !day(f).isBefore(since) && test.test(f)).findFirst().ifPresent(f -> to.add(maker.make(f, day(f))));
     }
 
-    /** A withdrawal does not say what it withdraws, so any later one counts. */
-    private static boolean isWithdrawn(List<Filing> filings, Filing registration) {
-        return filings.stream().anyMatch(f -> f.base().equals("RW") && f.time().isAfter(registration.time()));
+    /** A withdrawal can be about any earlier registration. Which one is only in its text, so the sign stays. */
+    private static String withdrawn(List<Filing> filings, Filing registration) {
+        return filings.stream().filter(f -> f.base().equals("RW") && f.time().isAfter(registration.time())).findFirst()
+                .map(f -> ". It withdrew a registration (RW) on " + DAY.format(day(f)) + ", which may be this one").orElse("");
     }
 
     private static LocalDate day(Filing f) {
@@ -134,7 +143,11 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
     private Reason lowCash(int company, LocalDate today) throws IOException, InterruptedException {
         JsonNode has = null;
         for (String tag : CASH) {
-            has = has == null ? newest(rest.reported(company, tag)) : has;
+            // A company that took another name for it has the old one only in old reports.
+            if (has == null || isOld(has, today)) {
+                JsonNode other = newest(rest.reported(company, tag));
+                has = has == null || other != null && end(other).isAfter(end(has)) ? other : has;
+            }
         }
         return has == null ? null : lowCash(has, newest(rest.reported(company, BUSINESS)), today);
     }
@@ -147,11 +160,11 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
         if (has == null || made == null || !made.has("start")) {
             return null;
         }
-        LocalDate end = LocalDate.parse(has.path("end").asString());
-        LocalDate until = LocalDate.parse(made.path("end").asString());
+        LocalDate end = end(has);
+        LocalDate until = end(made);
         long days = ChronoUnit.DAYS.between(LocalDate.parse(made.path("start").asString()), until) + 1;
         BigDecimal used = made.path("val").decimalValue().negate();
-        if (end.isBefore(today.minusDays(OLD_REPORT)) || until.isBefore(today.minusDays(OLD_REPORT)) || days < DAYS_IN_MONTH || used.signum() <= 0) {
+        if (isOld(has, today) || isOld(made, today) || days < DAYS_IN_MONTH || used.signum() <= 0) {
             return null;
         }
         double perMonth = used.doubleValue() / (days / DAYS_IN_MONTH);
@@ -162,6 +175,14 @@ public final class SecDilution implements StockFacts.Source<Dilution> {
         return new Reason(Weight.SOME, "LOW CASH", "Had " + dollars(has.path("val").decimalValue()) + " in cash on " + DAY.format(end) + ", and its business used about "
                 + dollars(BigDecimal.valueOf(perMonth)) + " a month. That lasts for " + (months < 1 ? "less than a month" : "about " + Math.round(months) + (Math.round(months) == 1 ? " month" : " months"))
                 + ". It may have raised money since then", end, null);
+    }
+
+    private static LocalDate end(JsonNode number) {
+        return LocalDate.parse(number.path("end").asString());
+    }
+
+    private static boolean isOld(JsonNode number, LocalDate today) {
+        return end(number).isBefore(today.minusDays(OLD_REPORT));
     }
 
     /** The number with the latest end. If several have it, the one that covers the longest time, and of those the one filed last. */

@@ -44,9 +44,12 @@ class SecDilutionTest {
     }
 
     @Test
-    void aWithdrawnRegistrationDoesNotCount() {
+    void aWithdrawalMayBeAboutAnotherRegistration() {
         assertEquals(List.of("HIGH SALE PLANNED"), signs(filing("S-1", "2025-12-01", "")));
-        assertEquals(List.of(), signs(filing("RW", "2025-12-15", ""), filing("S-1", "2025-12-01", "")));
+        Filing[] withdrew = {filing("RW", "2025-12-15", ""), filing("S-1", "2025-12-01", ""), filing("S-3", "2024-05-01", "")};
+        assertEquals(List.of("HIGH SALE PLANNED", "SOME OPEN SHELF"), signs(withdrew));
+        SecDilution.filed(List.of(withdrew), 42, TODAY).forEach(r -> assertTrue(r.text().endsWith(". It withdrew a registration (RW) on Dec 15, 2025, which may be this one"), r.text()));
+        assertFalse(SecDilution.filed(List.of(filing("S-3", "2025-12-20", ""), filing("RW", "2025-12-15", "")), 42, TODAY).getFirst().text().contains("RW"), "one from before it");
         assertEquals(List.of("SOME OPEN SHELF"), signs(filing("S-3", "2025-12-20", ""), filing("RW", "2025-12-15", ""), filing("S-3", "2025-12-01", "")));
         assertEquals(List.of(), signs(filing("S-1", "2025-10-01", "")));
     }
@@ -109,5 +112,46 @@ class SecDilutionTest {
             assertThrows(IOException.class, () -> dilution.read("TEST"));
             assertEquals(before + 2, asked.size(), "after a refusal the SEC is left alone");
         }
+    }
+
+    /** What is found in the filings of a company if the SEC answers this about its cash, by the last part of the address. */
+    private static Dilution read(String form, Map<String, String> cash, int otherwise) throws Exception {
+        try (FakeHttp http = new FakeHttp("/", x -> {
+            String path = x.getRequestURI().getPath();
+            String page = path.endsWith("company_tickers.json") ? "{\"0\":{\"cik_str\":42,\"ticker\":\"TEST\",\"title\":\"Test Co\"}}"
+                    : path.startsWith("/submissions") ? "{\"filings\":{\"recent\":{\"accessionNumber\":[\"0000000042-26-000001\"],\"acceptanceDateTime\":[\"2026-01-02T21:30:00.000Z\"],"
+                    + "\"form\":[\"" + form + "\"],\"items\":[\"\"],\"primaryDocument\":[\"doc.htm\"]},\"files\":[]}}" : cash.get(path.substring(path.lastIndexOf('/') + 1).replace(".json", ""));
+            FakeHttp.answer(x, page == null ? otherwise : 200, page == null ? "" : page);
+        })) {
+            MemorySecretStore secrets = new MemorySecretStore();
+            secrets.write(SecRest.CONTACT, "someone@example.com");
+            return new SecDilution(new SecRest(HttpClient.newHttpClient(), http.uri(), http.uri(), secrets), new TestClock()).read("TEST");
+        }
+    }
+
+    private static String number(String end, long value, String start) {
+        return "{\"units\":{\"USD\":[{" + (start.isEmpty() ? "" : "\"start\":\"" + start + "\",") + "\"end\":\"" + end + "\",\"val\":" + value + ",\"filed\":\"2025-11-10\"}]}}";
+    }
+
+    @Test
+    void anOfferingIsThereAlsoWithoutTheCash() throws Exception {
+        Dilution found = read("424B5", Map.of(), 500);
+        assertEquals(List.of("OFFERING"), found.reasons().stream().map(Reason::brief).toList());
+        assertTrue(found.missing().startsWith("Its cash could not be read: "), found.missing());
+        assertEquals(List.of("OFFERING"), read("424B5", Map.of("CashAndCashEquivalentsAtCarryingValue", "{\"units\":{\"USD\":[{\"end\":\"soon\"}]}}"), 404).reasons().stream().map(Reason::brief).toList());
+        // Nothing found in the filings alone is not "no sign".
+        assertThrows(IOException.class, () -> read("10-Q", Map.of(), 500));
+        assertEquals("", read("10-Q", Map.of(), 404).missing(), "it never reported its cash");
+    }
+
+    @Test
+    void aCompanyCanChangeTheNameOfItsCash() throws Exception {
+        String old = "CashAndCashEquivalentsAtCarryingValue";
+        String other = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents";
+        String used = "NetCashProvidedByUsedInOperatingActivities";
+        Map<String, String> now = Map.of(old, number("2022-09-30", 80_000_000, ""), other, number("2025-09-30", 1_000_000, ""), used, number("2025-09-30", -3_000_000, "2025-07-01"));
+        assertEquals(List.of("LOW CASH"), read("10-Q", now, 404).reasons().stream().map(Reason::brief).toList());
+        Map<String, String> both = Map.of(old, number("2025-09-30", 80_000_000, ""), other, number("2025-09-30", 1_000_000, ""), used, number("2025-09-30", -3_000_000, "2025-07-01"));
+        assertEquals(List.of(), read("10-Q", both, 404).reasons(), "the first name is the right one as long as it is used");
     }
 }

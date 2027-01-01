@@ -91,9 +91,18 @@ public final class ListedHalts implements HaltList.Source {
             return;
         }
         String code = item.getOrDefault("ReasonCode", "");
-        Halt halt = new Halt(Halt.Phase.HALTED, HaltCodes.reason(code, code.isEmpty() ? "" : "Code " + code), HaltCodes.isVolatility(code), since,
+        Halt halt = new Halt(Halt.Phase.HALTED, reason(code), HaltCodes.isVolatility(code), since,
                 time(item, "ResumptionDate", "ResumptionTradeTime"), 0, List.of());
         to.add(new Halted(ShareClass.withSlash(symbol), item.getOrDefault("IssueName", ""), halt));
+    }
+
+    /**
+     * Most codes are those of the tapes, but not the ones with a single letter: on the tapes D says that the news is out, and in
+     * this list that the security is deleted. So here they only count if Nasdaq's own table has them.
+     */
+    private static String reason(String code) {
+        return code.equals("D") ? "Removed from its exchange" : code.isEmpty() ? "" : code.length() == 1 && !HaltCodes.isVolatility(code) ? "Code " + code
+                : HaltCodes.reason(code, "Code " + code);
     }
 
     /** Null if one of the two is empty or cannot be read. */

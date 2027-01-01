@@ -7,6 +7,7 @@ import com.heuzey.genesis.facts.Dilution.Weight;
 import com.heuzey.genesis.facts.Shares;
 import com.heuzey.genesis.facts.Shorts;
 import com.heuzey.genesis.facts.Split;
+import com.heuzey.genesis.facts.Splits;
 import com.heuzey.genesis.facts.StockFacts;
 import com.heuzey.genesis.facts.StockFacts.Fact;
 import com.heuzey.genesis.facts.StockFacts.State;
@@ -144,12 +145,12 @@ final class FactsBar {
         }
         LocalDate today = LocalDate.now();
         Fact<Shares> has = facts.shares(symbol);
-        Fact<Split> last = facts.split(symbol);
-        floats(has, last.value(), today);
+        Fact<Splits> splits = facts.splits(symbol);
+        floats(has, splits.value(), today);
         change(top, levels.closeBefore());
         volume(top, usual);
-        shorts(facts.shorts(symbol), has.value());
-        split(last, today);
+        shorts(facts.shorts(symbol), has.value(), splits.value(), today);
+        split(splits, today);
         if (limits == null) {
             halts.unknown("At these prices trading pauses for 5 minutes. The exchanges have not sent any for this stock since Genesis connected, or they do not apply now.");
         } else {
@@ -173,7 +174,7 @@ final class FactsBar {
         }
     }
 
-    private void floats(Fact<Shares> has, Split split, LocalDate today) {
+    private void floats(Fact<Shares> has, Splits splits, LocalDate today) {
         String what = "The shares that anyone can trade, without those of insiders and other long-time holders.";
         if (has.value() == null) {
             missing(free, has, what, "add key");
@@ -181,9 +182,15 @@ final class FactsBar {
         }
         LocalDate asOf = has.value().asOf();
         // The number from before is many times too high then.
-        boolean isOld = split != null && split.date().isAfter(asOf) && !split.date().isAfter(today);
+        Split split = since(asOf, splits, today);
+        boolean isOld = split != null;
         free.show(Look.brief(has.value().free()) + (isOld ? "?" : ""), isOld ? Look.AMBER : Look.TEXT, what + "\nAs of " + DAY.format(asOf) + ": shares sold since then are not in it."
                 + (isOld ? "\nIt is from before the reverse split of " + split.label() + " on " + DAY.format(split.date()) + ", so it is probably too high." : "") + problem(has));
+    }
+
+    /** The last reverse split if it took effect after this day, or null. */
+    private static Split since(LocalDate asOf, Splits splits, LocalDate today) {
+        return splits == null ? null : splits.between(asOf, today);
     }
 
     private void change(Top top, long before) {
@@ -207,7 +214,7 @@ final class FactsBar {
                 what + "\n" + Look.brief(top.volume()) + " shares today, and usually " + Look.brief(usual) + ".");
     }
 
-    private void shorts(Fact<Shorts> fact, Shares has) {
+    private void shorts(Fact<Shorts> fact, Shares has, Splits splits, LocalDate today) {
         String what = "The shares that are sold short. Brokers report them twice a month, so this can be weeks old.";
         Shorts s = fact.value();
         if (s == null) {
@@ -215,15 +222,28 @@ final class FactsBar {
             return;
         }
         String days = s.daysToCover() == null ? "" : " It would take " + s.daysToCover().setScale(1, RoundingMode.HALF_UP) + " usual days of trading to buy them back.";
+        // Shares from before a reverse split are many times too many, and so would be their part of a float from after it.
+        Split split = since(s.asOf(), splits, today);
+        Split between = has == null || splits == null ? null : s.asOf().isBefore(has.asOf()) ? splits.between(s.asOf(), has.asOf()) : splits.between(has.asOf(), s.asOf());
+        if (split != null && (has == null || between != null)) {
+            shorts.show(Look.brief(s.shares()) + "?", Look.AMBER, what + "\n" + Look.brief(s.shares()) + " on " + DAY.format(s.asOf()) + "." + days
+                    + "\nIt is from before the reverse split of " + split.label() + " on " + DAY.format(split.date()) + ", so it is probably too high." + problem(fact));
+            return;
+        }
+        if (between != null) {
+            shorts.show(Look.brief(s.shares()), Look.TEXT, what + "\n" + Look.brief(s.shares()) + " on " + DAY.format(s.asOf()) + "." + days
+                    + "\nWhich part of the float that is, is not known: the float is from before the reverse split of " + between.label() + " on " + DAY.format(between.date()) + "." + problem(fact));
+            return;
+        }
         String part = has == null ? null : BigDecimal.valueOf(s.shares()).movePointRight(2).divide(BigDecimal.valueOf(has.free()), 1, RoundingMode.HALF_UP) + "%";
         shorts.show(part == null ? Look.brief(s.shares()) : part, Look.TEXT, what + "\n" + Look.brief(s.shares()) + " on " + DAY.format(s.asOf())
                 + (part == null ? "." : ", or " + part + " of the float.") + days + problem(fact));
     }
 
-    private void split(Fact<Split> fact, LocalDate today) {
+    private void split(Fact<Splits> fact, LocalDate today) {
         String what = "Companies join several shares into one to get a low price up, and often sell new shares soon after.";
-        Split s = fact.value();
-        if (s == null) {
+        Splits all = fact.value();
+        if (all == null) {
             if (fact.state() == State.NOTHING) {
                 split.show("none", Look.MUTED, what + "\nNone is known since 2016.");
             } else {
@@ -231,11 +251,15 @@ final class FactsBar {
             }
             return;
         }
-        boolean isAhead = s.date().isAfter(today);
+        Split next = all.next(today);
+        Split last = all.last(today);
+        boolean isAhead = next != null;
+        Split s = isAhead ? next : last;
         boolean isRecent = isAhead || s.date().isAfter(today.minusDays(RECENT));
         boolean isThisYear = s.date().isAfter(today.minusMonths(11));
         split.show(s.label() + " " + (isThisYear ? SHORT_DAY : MONTH).format(s.date()), isRecent ? Look.AMBER : Look.TEXT,
-                what + "\n" + s.label() + (isAhead ? " takes effect on " : " on ") + DAY.format(s.date()) + "." + problem(fact));
+                what + "\n" + s.label() + (isAhead ? " takes effect on " : " on ") + DAY.format(s.date()) + "."
+                + (isAhead && last != null ? "\nThe last one was " + last.label() + " on " + DAY.format(last.date()) + "." : "") + problem(fact));
     }
 
     private void dilution(Fact<Dilution> fact) {
@@ -254,6 +278,9 @@ final class FactsBar {
         }
         StringBuilder all = new StringBuilder(what);
         reasons.forEach(r -> all.append("\n\n").append(r.brief()).append(": ").append(r.text()).append('.'));
+        if (!d.missing().isEmpty()) {
+            all.append("\n\n").append(d.missing()).append('.');
+        }
         boolean isHigh = worst.weight() == Weight.HIGH;
         dilution.show(worst.brief() + (reasons.size() > 1 ? " +" + (reasons.size() - 1) : ""), isHigh ? Look.BAD : Look.AMBER, isHigh ? Look.BAD_SHADE : Look.AMBER_SHADE,
                 all + "\n\nClick to open a filing. " + NO_ALL_CLEAR + problem(fact));

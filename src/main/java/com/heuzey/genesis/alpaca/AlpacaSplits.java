@@ -1,6 +1,7 @@
 package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.facts.Split;
+import com.heuzey.genesis.facts.Splits;
 import com.heuzey.genesis.facts.StockFacts;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.ShareClass;
@@ -11,13 +12,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Splits, also those that are announced, from Alpaca's list of what companies do with their shares. */
-public final class AlpacaSplits implements StockFacts.Source<Split> {
+public final class AlpacaSplits implements StockFacts.Source<Splits> {
 
     private static final String BEGINNING = "2016-01-01";
     /** How far ahead to look, in days. */
@@ -31,16 +31,15 @@ public final class AlpacaSplits implements StockFacts.Source<Split> {
         this.clock = clock;
     }
 
-    /** The next reverse split if one is announced, or else the last one. */
+    /** The reverse splits only. Null if there are none. */
     @Override
-    public Split read(String symbol) throws IOException, InterruptedException {
+    public Splits read(String symbol) throws IOException, InterruptedException {
         LocalDate today = LocalDate.ofInstant(clock.instant(), FeedInfo.MARKET);
         List<Split> all = new ArrayList<>();
         for (JsonNode n : get("reverse_split", BEGINNING, today.plusDays(AHEAD), "&symbols=" + AlpacaRest.symbol(symbol)).path("reverse_splits")) {
             add(n, all);
         }
-        return all.stream().filter(s -> s.date().isAfter(today)).min(Comparator.comparing(Split::date))
-                .orElseGet(() -> all.stream().max(Comparator.comparing(Split::date)).orElse(null));
+        return all.isEmpty() ? null : new Splits(all);
     }
 
     /** All that take effect on this day, by symbol. */

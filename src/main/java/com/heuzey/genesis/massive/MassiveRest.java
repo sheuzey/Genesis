@@ -78,17 +78,21 @@ public final class MassiveRest {
         LocalDate today = today();
         if (floats == null || !today.equals(floatsOn)) {
             Map<String, Shares> read = new HashMap<>();
+            int rows = 0;
             String next = "/stocks/vX/float?limit=5000&sort=ticker.asc";
             while (next != null) {
                 JsonNode answer = get(next);
                 for (JsonNode n : answer.path("results")) {
+                    rows++;
                     long free = n.path("free_float").asLong(0);
-                    if (free > 0) {
-                        read.put(symbol(n), new Shares(free, date(n, "effective_date")));
+                    LocalDate date = date(n, "effective_date");
+                    if (free > 0 && date != null) {
+                        read.put(symbol(n), new Shares(free, date));
                     }
                 }
                 next = next(answer);
             }
+            check(read, rows);
             floats = Map.copyOf(read);
             floatsOn = today;
         }
@@ -100,10 +104,14 @@ public final class MassiveRest {
         if (shorts == null || !today.equals(shortsOn)) {
             Map<String, Shorts> read = new HashMap<>();
             // The newest come first, and one answer has room for the last two reports.
-            for (JsonNode n : get("/stocks/v1/short-interest?settlement_date.gte=" + today.minusDays(SHORTS_DAYS) + "&limit=50000&sort=settlement_date.desc").path("results")) {
-                read.putIfAbsent(symbol(n), new Shorts(n.path("short_interest").asLong(0), date(n, "settlement_date"),
-                        n.path("days_to_cover").isNumber() ? n.path("days_to_cover").decimalValue() : null));
+            JsonNode rows = get("/stocks/v1/short-interest?settlement_date.gte=" + today.minusDays(SHORTS_DAYS) + "&limit=50000&sort=settlement_date.desc").path("results");
+            for (JsonNode n : rows) {
+                LocalDate date = date(n, "settlement_date");
+                if (date != null) {
+                    read.putIfAbsent(symbol(n), new Shorts(n.path("short_interest").asLong(0), date, n.path("days_to_cover").isNumber() ? n.path("days_to_cover").decimalValue() : null));
+                }
             }
+            check(read, rows.size());
             shorts = Map.copyOf(read);
             shortsOn = today;
         }
@@ -114,12 +122,27 @@ public final class MassiveRest {
         return ShareClass.withSlash(n.path("ticker").asString(""));
     }
 
-    private static LocalDate date(JsonNode n, String field) throws IOException {
+    /** Null if there is none. Such a row is left out, because nobody could tell how old its number is. */
+    private static LocalDate date(JsonNode n, String field) {
         try {
             return LocalDate.parse(n.path(field).asString(""));
         } catch (DateTimeException e) {
-            throw new IOException("Massive sent no date");
+            return null;
         }
+    }
+
+    /** If not a single row could be used, the format has changed. */
+    private void check(Map<String, ?> read, int rows) throws IOException {
+        if (read.isEmpty() && rows > 0) {
+            throw failed(new IOException("Massive's answer could not be read"));
+        }
+    }
+
+    private IOException failed(IOException e) {
+        failure = e;
+        restUntil = System.nanoTime() + REST.toNanos();
+        state = new FeedEvent.State(ServiceException.isPermanent(e) ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, e.getMessage() == null ? "No connection to Massive" : e.getMessage());
+        return e;
     }
 
     /** The rest of the address only, so that the key never goes to another server. */
@@ -148,11 +171,7 @@ public final class MassiveRest {
         } catch (SecretStore.Missing e) {
             throw e;
         } catch (IOException e) {
-            String why = e.getMessage() == null ? "No connection to Massive" : e.getMessage();
-            failure = e;
-            restUntil = System.nanoTime() + REST.toNanos();
-            state = new FeedEvent.State(ServiceException.isPermanent(e) ? FeedEvent.Status.FAILED : FeedEvent.Status.RECONNECTING, why);
-            throw e;
+            throw failed(e);
         }
     }
 

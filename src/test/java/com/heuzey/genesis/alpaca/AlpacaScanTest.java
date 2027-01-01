@@ -1,6 +1,7 @@
 package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.facts.Split;
+import com.heuzey.genesis.facts.Splits;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.scanner.ListedStocks;
 import com.heuzey.genesis.scanner.Listing;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
@@ -112,6 +114,33 @@ class AlpacaScanTest {
     }
 
     @Test
+    void aTradeThatWasReportedLateDoesNotProveThatTheStockTrades() throws Exception {
+        String now = "2026-01-05T14:20:00Z";
+        answers.put("/v2/stocks/snapshots", q -> "{\"UP\":" + snapshot(trade(now, "3.2", "\"@\",\"U\""), bar(now, "3.1", 10), bar("2026-01-05T05:00:00Z", "3.2", 7_000)) + "}");
+        Traded t = scan.traded(List.of("UP"), DAY).get("UP");
+        assertNull(t.at());
+        assertEquals(7_000, t.volume());
+    }
+
+    @Test
+    void afterAFailureItReadsOnlyWhatIsMissing() throws Exception {
+        int[] lists = {0};
+        http.also("/counted.txt", x -> {
+            lists[0]++;
+            FakeHttp.answer(x, 200, "Y|UP|Up Inc. - Common Stock|Q|S|N|100|N||\n");
+        });
+        HttpClient client = HttpClient.newHttpClient();
+        AlpacaScan counted = new AlpacaScan(new AlpacaRest(client, http.uri(), secrets), new ListedStocks(client, http.uri().resolve("/counted.txt")), splits);
+        status = 403;
+        assertThrows(IOException.class, () -> counted.listings(DAY));
+        status = 200;
+        assertEquals(Set.of("UP"), counted.listings(DAY).keySet());
+        assertEquals(1, lists[0], "the list of all stocks is large");
+        counted.listings(DAY.plusDays(1));
+        assertEquals(2, lists[0], "each day has its own");
+    }
+
+    @Test
     void addsUpTheVolumeBeforeTheOpening() throws Exception {
         answers.put("/v2/stocks/bars", q -> "{\"bars\":{\"UP\":[" + bar("2026-01-05T09:00:00Z", "3", 100) + "," + bar("2026-01-05T10:00:00Z", "3", 250) + "]},\"next_page_token\":null}");
         assertEquals(Map.of("UP", 350L), scan.volumes(List.of("UP", "FRESH"), DAY));
@@ -142,14 +171,21 @@ class AlpacaScanTest {
     }
 
     @Test
-    void theNextReverseSplitComesBeforeTheLast() throws Exception {
+    void knowsTheNextReverseSplitAndTheLast() throws Exception {
         String past = "{\"symbol\":\"UP\",\"ex_date\":\"2025-03-03\",\"new_rate\":1,\"old_rate\":10},{\"symbol\":\"UP\",\"ex_date\":\"2024-03-04\",\"new_rate\":1,\"old_rate\":25}";
         answers.put("/v1/corporate-actions", q -> "{\"corporate_actions\":{\"reverse_splits\":[" + past + "]}}");
-        Split last = splits.read("UP");
-        assertEquals("1:10", last.label());
-        assertTrue(last.isReverse());
+        Splits known = splits.read("UP");
+        assertEquals("1:10", known.last(DAY).label());
+        assertTrue(known.last(DAY).isReverse());
+        assertNull(known.next(DAY));
         answers.put("/v1/corporate-actions", q -> "{\"corporate_actions\":{\"reverse_splits\":[{\"symbol\":\"UP\",\"ex_date\":\"2026-01-12\",\"new_rate\":1,\"old_rate\":7.5}," + past + "]}}");
-        assertEquals("1:7.5", splits.read("UP").label());
+        known = splits.read("UP");
+        assertEquals("1:7.5", known.next(DAY).label());
+        assertEquals("1:10", known.last(DAY).label(), "one that is announced does not hide it");
+        assertEquals("1:7.5", known.last(LocalDate.of(2026, 1, 12)).label(), "its day has come");
+        assertNull(known.between(LocalDate.of(2025, 3, 3), DAY));
+        assertEquals("1:10", known.between(LocalDate.of(2025, 3, 2), DAY).label());
+        assertEquals("1:25", known.between(LocalDate.of(2024, 1, 1), LocalDate.of(2025, 1, 1)).label());
         answers.put("/v1/corporate-actions", q -> "{\"corporate_actions\":{}}");
         assertNull(splits.read("UP"));
         assertTrue(queries.getLast().contains("symbols=UP") && queries.getLast().contains("end=2026-03-06"), queries.toString());

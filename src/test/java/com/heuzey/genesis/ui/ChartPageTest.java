@@ -277,4 +277,24 @@ class ChartPageTest {
         assertEquals("205", ask("[...filled.keys()].join()"), "the candle came after the fill");
         assertEquals(true, ask("chart.timeScale().options().secondsVisible"));
     }
+
+    /** Daily candles begin at midnight, and today's comes with the opening. */
+    @Test
+    void aFillBeforeTheOpeningIsNotOnTheDayBefore() throws Exception {
+        open(200);
+        ask("const daily = i => [i * 86400, 100, 102, 98, 101, 1000, 0, 1]");
+        ask("const days = n => Array.from({length: n}, (x, i) => daily(100 + i))");
+        ask("show(days(50), false, 2, true, 0, 0)");
+        // At 8 AM after the last day, and at 5 PM on it.
+        ask("fill([[150 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("", ask("[...filled.keys()].join()"));
+        ask("fill([[149 * 86400 + 17 * 3600, 101, 100, true], [150 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("49", ask("[...filled.keys()].join()"));
+        ask("update([daily(150)])");
+        assertEquals("49,50", ask("[...filled.keys()].join()"), "today's candle is there");
+        // A stock that began to trade yesterday.
+        ask("show(days(1), false, 2, true, 0, 0)");
+        ask("fill([[101 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("", ask("[...filled.keys()].join()"));
+    }
 }

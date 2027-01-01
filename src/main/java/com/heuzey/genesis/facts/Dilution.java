@@ -10,8 +10,13 @@ import java.util.List;
  * is in the filings that are read here, and nobody says how many shares an open offering has left.
  *
  * @param reasons the worst first, and of those the newest
+ * @param missing what could not be read, or empty
  */
-public record Dilution(List<Reason> reasons) {
+public record Dilution(List<Reason> reasons, String missing) {
+
+    public Dilution(List<Reason> reasons) {
+        this(reasons, "");
+    }
 
     public enum Weight {
         /** An offering happened lately. */

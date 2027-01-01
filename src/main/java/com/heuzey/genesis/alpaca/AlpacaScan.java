@@ -59,6 +59,9 @@ public final class AlpacaScan implements ScanSource {
     private final AlpacaRest rest;
     private final ListedStocks stocks;
     private final AlpacaSplits splits;
+    /** The list of all stocks, and its day. It is large, so it is not read again if only Alpaca did not answer. */
+    private Map<String, String> names = Map.of();
+    private LocalDate namesOn;
 
     public AlpacaScan(AlpacaRest rest, ListedStocks stocks, AlpacaSplits splits) {
         this.rest = rest;
@@ -67,8 +70,11 @@ public final class AlpacaScan implements ScanSource {
     }
 
     @Override
-    public Map<String, Listing> listings(LocalDate day) throws IOException, InterruptedException {
-        Map<String, String> names = stocks.read();
+    public synchronized Map<String, Listing> listings(LocalDate day) throws IOException, InterruptedException {
+        if (!day.equals(namesOn)) {
+            names = stocks.read();
+            namesOn = day;
+        }
         Map<String, Deque<long[]>> days = new ConcurrentHashMap<>();
         forAll(names.keySet(), STOCKS, symbols -> bars(symbols, "1Day", day.minusDays(DAYS), (symbol, n) -> {
             if (date(n).isBefore(day)) {
@@ -114,7 +120,8 @@ public final class AlpacaScan implements ScanSource {
         JsonNode price = counts ? trade.path("p") : minute.path("c");
         JsonNode daily = snapshot.path("dailyBar");
         boolean isToday = Json.time(daily, "t") != null && date(daily).equals(day);
-        return price.isNumber() && price.decimalValue().signum() > 0 ? new Traded(Px.of(price.decimalValue()), isToday ? daily.path("v").asLong(0) : Traded.UNKNOWN, at) : null;
+        return price.isNumber() && price.decimalValue().signum() > 0 ? new Traded(Px.of(price.decimalValue()), isToday ? daily.path("v").asLong(0) : Traded.UNKNOWN,
+                AlpacaMessages.isNew(trade) ? at : null) : null;
     }
 
     @Override

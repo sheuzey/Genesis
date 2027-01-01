@@ -119,6 +119,15 @@ public final class Runs {
             return look(at);
         }
 
+        /** Goes on from this price after a break. When the stock got there is not known, so it counts as if it was there since the last trade that came. */
+        void restart(long newest) {
+            price = newest;
+            Arrays.fill(last, newest);
+            if (step == Long.MIN_VALUE) {
+                Arrays.fill(lows, newest);
+            }
+        }
+
         /** So that a single odd price changes nothing. */
         private static long middle(long a, long b, long c) {
             return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
@@ -146,7 +155,7 @@ public final class Runs {
             }
             boolean isNew = before == null || !before.lastOn.isAfter(at.minus(QUIET));
             // After a short break it is still the same run.
-            boolean goesOn = !isNew && (was || !is || before.lastOn.isAfter(at.minus(Duration.ofMinutes(rule.minutes))));
+            boolean goesOn = !is || !isNew && (was || before.lastOn.isAfter(at.minus(Duration.ofMinutes(rule.minutes))));
             run = new Run(symbol, goesOn ? before.since : at, price, rise, all, is, is ? at : before.lastOn);
             return is && isNew;
         }
@@ -180,6 +189,20 @@ public final class Runs {
             }
         });
         tracks.keySet().retainAll(symbols);
+    }
+
+    /**
+     * For after a break, before the next trade: what a stock did meanwhile is no jump.
+     *
+     * @param prices the newest ones, by symbol
+     */
+    void restart(Map<String, Long> prices) {
+        tracks.forEach((symbol, track) -> {
+            Long newest = prices.get(symbol);
+            if (newest != null && newest > 0) {
+                track.restart(newest);
+            }
+        });
     }
 
     /** Forgets all prices and runs. */
