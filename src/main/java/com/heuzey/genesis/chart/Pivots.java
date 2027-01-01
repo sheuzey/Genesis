@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.LongSummaryStatistics;
 import java.util.Map;
+import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -23,13 +24,13 @@ import java.util.stream.Stream;
 public record Pivots(List<Level> levels, double apart) {
 
     /**
-     * @param price in {@link com.heuzey.genesis.feed.Px} units
-     * @param from  the candles that it was found in, the longest first
-     * @param size  the largest move that turned there, as a part of the price, but at most {@link #MOST_WEIGHT} large ones
+     * @param price    in {@link com.heuzey.genesis.feed.Px} units
+     * @param from     the candles that it was found in, the longest first
+     * @param strength grows with the largest move that turned there, and with the shares of its candle
      */
-    public record Level(long price, List<Timeframe> from, double size) {
+    public record Level(long price, List<Timeframe> from, double strength) {
 
-        private static final Comparator<Level> STRONGEST = Comparator.comparingDouble(Level::size).thenComparingLong(Level::price).reversed();
+        private static final Comparator<Level> STRONGEST = Comparator.comparingDouble(Level::strength).thenComparingLong(Level::price).reversed();
 
         /** Such as PIVOT 1D, 5m. */
         public String name() {
@@ -56,12 +57,17 @@ public record Pivots(List<Level> levels, double apart) {
     private static final double CLOSE = 0.07;
     /** A huge turn counts no more than so many large ones. */
     private static final double MOST_WEIGHT = 3;
+    /** Of several turns at similar prices, those with at least this part of the most shares have about as many. */
+    private static final double ALIKE = 0.8;
 
     /**
-     * @param at   the place of its candle
-     * @param size the largest move, as a part of the price, with which it still is a turn
+     * @param at     the place of its candle
+     * @param volume of that candle
+     * @param size   the largest move, as a part of the price, with which it still is a turn
      */
-    private record Turn(int at, long price, double size) {
+    private record Turn(int at, long price, long volume, double size) {
+
+        private static final Comparator<Turn> LARGEST = Comparator.comparingDouble(Turn::size).thenComparingLong(Turn::price).reversed();
     }
 
     /**
@@ -113,12 +119,12 @@ public record Pivots(List<Level> levels, double apart) {
         // In percent and not in dollars: a stock that fell from $250 to $5 has its levels around $5 closer together.
         double range = Math.log((double) bars.stream().mapToLong(Bar::high).max().orElseThrow() / bars.stream().mapToLong(Bar::low).min().orElseThrow());
         double apart = Math.max(SAME * large, CLOSE * range);
-        List<Area> areas = areas(turns.values(), apart, large, bars.size());
+        List<Area> areas = areas(turns.values(), apart, large, bars);
         LongSummaryStatistics ends = areas.stream().mapToLong(Area::price).summaryStatistics();
         areas.sort(Comparator.comparing((Area a) -> isWhole && (a.price == ends.getMax() || a.price == ends.getMin())).thenComparingDouble(Area::weight).reversed());
         long last = bars.getLast().close();
         return new Pivots(Stream.of(false, true).flatMap(above -> areas.stream().filter(a -> a.price > last == above).limit(EACH_SIDE))
-                .map(a -> new Level(a.price, List.of(timeframe), a.size)).sorted(Level.STRONGEST).toList(), apart);
+                .map(a -> new Level(a.price, List.of(timeframe), a.strength)).sorted(Level.STRONGEST).toList(), apart);
     }
 
     /**
@@ -136,7 +142,7 @@ public record Pivots(List<Level> levels, double apart) {
                     joined.add(l);
                 } else {
                     joined.replaceAll(k -> k.price != near.price ? k : new Level(k.price, Stream.concat(k.from.stream(), l.from.stream()).distinct().sorted(Comparator.reverseOrder()).toList(),
-                            Math.max(k.size, l.size)));
+                            Math.max(k.strength, l.strength)));
                 }
             }
         }
@@ -181,7 +187,7 @@ public record Pivots(List<Level> levels, double apart) {
             if (direction >= 0 && b.high() > bars.get(high).high()) {
                 high = i;
             } else if (direction >= 0 && b.low() <= bars.get(high).high() * (1 - move)) {
-                turns.add(new Turn(high, bars.get(high).high(), move));
+                turns.add(new Turn(high, bars.get(high).high(), bars.get(high).volume(), move));
                 direction = -1;
                 low = i;
                 continue;
@@ -189,7 +195,7 @@ public record Pivots(List<Level> levels, double apart) {
             if (direction <= 0 && b.low() < bars.get(low).low()) {
                 low = i;
             } else if (direction <= 0 && b.high() * (1 - move) >= bars.get(low).low()) {
-                turns.add(new Turn(low, bars.get(low).low(), move));
+                turns.add(new Turn(low, bars.get(low).low(), bars.get(low).volume(), move));
                 direction = 1;
                 high = i;
             }
@@ -197,32 +203,41 @@ public record Pivots(List<Level> levels, double apart) {
         return turns;
     }
 
-    /** @param size of its largest turn */
-    private record Area(long price, double weight, double size) {
+    private record Area(long price, double weight, double strength) {
     }
 
     /**
      * Puts all turns in an area together, highs with lows too: what stopped a rise often stops a fall later. Its price is that of
-     * the largest turn there, or the highest of several that are about as large. It is not an average, because that would be no
-     * candle's high or low. Small turns count little, but where the price stopped many times they add up.
+     * the turn with the most shares there, and if several have about as many, of the largest of them, or the highest. It is not an
+     * average, because that would be no candle's high or low. Small turns count little, but where the price stopped many times
+     * they add up.
      */
-    private static List<Area> areas(Collection<Turn> turns, double apart, double large, int count) {
+    private static List<Area> areas(Collection<Turn> turns, double apart, double large, List<Bar> bars) {
+        double usual = bars.stream().mapToLong(Bar::volume).average().orElse(0);
+        // A candle with the usual number of shares has 2, one with 3 times as many 3, and one with 7 times as many 4.
+        ToDoubleFunction<Turn> busy = t -> usual == 0 ? 1 : 1 + Math.log(1 + t.volume / usual) / Math.log(2);
         List<Turn> left = new ArrayList<>(turns);
-        left.sort(Comparator.comparingDouble(Turn::size).thenComparingLong(Turn::price).reversed());
+        left.sort(Turn.LARGEST);
         List<Area> all = new ArrayList<>();
         while (!left.isEmpty()) {
             Turn largest = left.getFirst();
+            List<Turn> there = left.stream().filter(t -> isNear(t.price, largest.price, apart)).toList();
+            long most = there.stream().mapToLong(Turn::volume).max().orElseThrow();
+            // They are still from the largest to the smallest.
+            Turn best = there.stream().filter(t -> t.volume >= ALIKE * most).findFirst().orElseThrow();
             double weight = 0;
+            double strength = 0;
             List<Turn> others = new ArrayList<>();
             for (Turn t : left) {
-                if (isNear(t.price, largest.price, apart)) {
+                if (isNear(t.price, best.price, apart)) {
                     // The newest one counts twice as much as the oldest.
-                    weight += Math.min(MOST_WEIGHT, t.size / large) * (1 + (double) t.at / count);
+                    weight += Math.min(MOST_WEIGHT, t.size / large) * busy.applyAsDouble(t) * (1 + (double) t.at / bars.size());
+                    strength = Math.max(strength, t.size * busy.applyAsDouble(t));
                 } else {
                     others.add(t);
                 }
             }
-            all.add(new Area(largest.price, weight, largest.size));
+            all.add(new Area(best.price, weight, strength));
             left = others;
         }
         return all;

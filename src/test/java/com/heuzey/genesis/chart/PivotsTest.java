@@ -28,6 +28,12 @@ class PivotsTest {
         return bars;
     }
 
+    /** The same candles, but those with this high or low have so many shares. At a corner these are two: the one before it and the one after it. */
+    private static List<Bar> busy(List<Bar> bars, long price, long shares) {
+        assertTrue(bars.stream().anyMatch(b -> b.high() == price || b.low() == price));
+        return bars.stream().map(b -> b.high() == price || b.low() == price ? Bar.of(b.time(), b.open(), b.high(), b.low(), b.close(), shares) : b).toList();
+    }
+
     /** From the lowest to the highest. */
     private static List<Long> prices(Pivots found) {
         return found.levels().stream().map(Level::price).sorted().toList();
@@ -37,8 +43,8 @@ class PivotsTest {
         return Pivots.of(Timeframe.M1, bars);
     }
 
-    private static Level level(long price, double size, Timeframe... from) {
-        return new Level(price, List.of(from), size);
+    private static Level level(long price, double strength, Timeframe... from) {
+        return new Level(price, List.of(from), strength);
     }
 
     /** These prices, all from the same candles. */
@@ -61,6 +67,42 @@ class PivotsTest {
     }
 
     @Test
+    void ofSeveralTurnsAtSimilarPricesTheOneWithTheMostSharesHasTheLevel() {
+        List<Bar> bars = path(8, 1_000_000, 1_400_000, 1_100_000, 1_195_000, 1_120_000, 1_205_000, 1_110_000, 1_199_000, 900_000);
+        long lowest = 1_195_000 + WICK;
+        assertEquals(List.of(lowest), there(busy(bars, lowest, 500)));
+        assertEquals(List.of(1_205_000L + WICK), there(busy(bars, lowest, 110)), "about as many as the others, so the highest");
+        List<Bar> none = bars.stream().map(b -> Bar.of(b.time(), b.open(), b.high(), b.low(), b.close(), 0)).toList();
+        assertEquals(there(bars), there(none), "without any shares at all");
+    }
+
+    private static List<Long> there(List<Bar> bars) {
+        return prices(minutes(bars)).stream().filter(p -> p > 1_180_000 && p < 1_220_000).toList();
+    }
+
+    @Test
+    void aTurnWithManySharesCountsMore() {
+        // Of seven stops on the way up, only the newest five below the last price get a level.
+        List<Bar> bars = path(6, 1_000_000, 1_100_000, 1_040_000, 1_250_000, 1_180_000, 1_420_000, 1_340_000, 1_610_000, 1_520_000, 1_830_000, 1_730_000,
+                2_080_000, 1_960_000, 2_500_000, 2_400_000, 2_900_000, 2_780_000);
+        long old = 1_250_000 + WICK;
+        assertFalse(prices(minutes(bars)).contains(old));
+        Pivots found = minutes(busy(bars, old, 5_000));
+        assertTrue(prices(found).contains(old), prices(found).toString());
+        assertEquals(old, found.levels().getFirst().price(), "and it is the strongest");
+    }
+
+    @Test
+    void sharesOfYearsAgoDoNotMoveALevelOfTheLastYear() {
+        // The same high three times: once more than a year ago with a hundred times the shares.
+        List<Bar> days = new ArrayList<>(path(50, 1_000_000, 1_202_000, 1_000_000, 1_150_000, 1_000_000, 1_100_000));
+        days.addAll(path(50, 1_100_000, 1_000_000, 1_200_000, 1_000_000, 1_120_000, 1_050_000));
+        List<Long> found = prices(Pivots.ofDays(busy(days, 1_202_000 + WICK, 10_000)));
+        assertTrue(found.contains(1_200_000L + WICK), found.toString());
+        assertFalse(found.contains(1_202_000L + WICK), found.toString());
+    }
+
+    @Test
     void noTwoLevelsAreCloseToEachOther() {
         for (int seed = 0; seed < 50; seed++) {
             Random random = new Random(seed);
@@ -68,14 +110,14 @@ class PivotsTest {
             long price = 1_000_000;
             for (int i = 0; i < 2_000; i++) {
                 long close = Math.max(1_000, Math.round(price * (1 + random.nextGaussian() * 0.01)));
-                bars.add(Bar.of(i * 60L, price, Math.round(Math.max(price, close) * 1.003), Math.round(Math.min(price, close) * 0.997), close, 100));
+                bars.add(Bar.of(i * 60L, price, Math.round(Math.max(price, close) * 1.003), Math.round(Math.min(price, close) * 0.997), close, 1 + random.nextInt(1_000)));
                 price = close;
             }
             Pivots found = minutes(bars);
             long last = price;
             assertTrue(found.levels().stream().filter(l -> l.price() > last).count() <= Pivots.EACH_SIDE);
             assertTrue(found.levels().stream().filter(l -> l.price() <= last).count() <= Pivots.EACH_SIDE);
-            assertTrue(found.levels().size() < 2 || found.levels().getFirst().size() >= found.levels().getLast().size(), "the strongest is first");
+            assertTrue(found.levels().size() < 2 || found.levels().getFirst().strength() >= found.levels().getLast().strength(), "the strongest is first");
             assertApart(found, "with " + seed);
             assertApart(Pivots.ofDays(bars), "over all years with " + seed);
             for (Level l : found.levels()) {
