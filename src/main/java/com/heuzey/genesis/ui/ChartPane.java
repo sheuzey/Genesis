@@ -468,18 +468,26 @@ final class ChartPane extends DockedPane {
         }
     }
 
-    /** Shows those that the user can save, or else those of the study, as far as nothing else marks them. */
-    private void levels() {
-        List<Pivots.Level> shown = offer != null ? offer : List.of();
-        if (offer == null && setup.studies().contains(Study.PIVOTS)) {
-            List<Long> marked = new ArrayList<>(drawings.levels(candles.symbol()));
-            if (drawings.showsKeyLevels()) {
-                candles.levels().all().stream().map(KeyLevels.Level::price).forEach(marked::add);
-            }
-            shown = pivots().without(marked);
+    /** What the study shows, as far as nothing else marks it, or nothing without the study. The ladder shows them too. */
+    Pivots study() {
+        if (candles == null || !setup.studies().contains(Study.PIVOTS)) {
+            return Pivots.NONE;
         }
+        Pivots all = pivots();
+        List<Long> marked = new ArrayList<>(drawings.levels(candles.symbol()));
+        if (drawings.showsKeyLevels()) {
+            // The high and the low in view take the place of those of the whole chart, so there are never two.
+            all = all.turns();
+            candles.levels().all().stream().map(KeyLevels.Level::price).forEach(marked::add);
+        }
+        return new Pivots(all.without(marked), all.apart());
+    }
+
+    /** Shows those that the user can save, or else those of the study. */
+    private void levels() {
+        List<Pivots.Level> shown = offer != null ? offer : study().levels();
         ArrayNode all = Json.MAPPER.createArrayNode();
-        shown.forEach(l -> all.addArray().add(shownTime(l.time())).add((double) l.price() / Px.DOLLAR).add(l.kind() == Pivots.Kind.TURN ? "" : l.kind().name()));
+        shown.forEach(l -> all.addArray().add((double) l.price() / Px.DOLLAR).add(l.kind() == Pivots.Kind.TURN ? "" : l.kind().name()));
         // The highest and the lowest price in view are key levels too. Only the page knows them while the user moves the chart.
         String text = all + ",'" + (offer != null ? drawings.color() : StudyMenu.color(Study.PIVOTS)) + "'," + (offer != null)
                 + "," + (drawings.showsKeyLevels() ? "'" + Look.KEY_LEVEL + "'" : "null") + "," + pivots.beside();

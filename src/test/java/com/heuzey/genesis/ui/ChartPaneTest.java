@@ -4,6 +4,7 @@ import com.heuzey.genesis.chart.Candles;
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Drawing;
 import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.chart.Pivots;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Bar;
@@ -133,7 +134,7 @@ class ChartPaneTest {
         return answer[0];
     }
 
-    private static final String FOUND = "found.map(l => l[2] + l[1]).join()";
+    private static final String FOUND = "found.map(l => l[1] + l[0]).join()";
 
     @Test
     void theStudyShowsTheHighTheLowAndTheTurns() throws Exception {
@@ -143,6 +144,9 @@ class ChartPaneTest {
             return ask(FOUND).equals("LOW89.97,104.97,120.03,HIGH140.03");
         });
         assertEquals(false, ask("offered"));
+        List<Pivots.Level> ladder = new ArrayList<>();
+        Fx.run(() -> ladder.addAll(pane.study().levels()));
+        assertEquals(List.of(899_700L, 1_049_700L, 1_200_300L, 1_400_300L), ladder.stream().map(Pivots.Level::price).toList(), "the same for the ladder");
         // A level of the user is not marked twice.
         Fx.run(() -> drawings.add("AAPL", new Drawing.Level(1_200_300)));
         until("the next frame", () -> {
@@ -158,7 +162,7 @@ class ChartPaneTest {
         Fx.run(() -> drawings.showKeyLevels(true));
         until("all of the chart", () -> {
             frame();
-            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().map(l => l[1]).join()").equals("104.97,120.03");
+            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().map(l => l[0]).join()").equals("104.97,120.03");
         });
         ask("chart.timeScale().setVisibleLogicalRange({from: 22, to: 28})");
         until("only what is in view", () -> {
@@ -180,6 +184,7 @@ class ChartPaneTest {
         click("Generate levels");
         assertEquals("LOW89.97,104.97,120.03,HIGH140.03", ask(FOUND));
         assertEquals(true, ask("offered"));
+        Fx.run(() -> assertEquals(Pivots.NONE, pane.study(), "not on the ladder before they are saved"));
         assertNull(button("Generate levels"));
         assertEquals(List.of(), drawings.levels("AAPL"));
         click("Discard");

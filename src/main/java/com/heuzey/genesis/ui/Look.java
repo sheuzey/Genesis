@@ -48,6 +48,8 @@ final class Look {
 
     /** Prices of today and the day before, such as the high of pre-market. */
     static final String KEY_LEVEL = "#79c0ff";
+    /** A level that Genesis found in the candles. */
+    static final String PIVOT = "#c9d147";
 
     /** Real orders. */
     static final String LIVE = "#da3633";

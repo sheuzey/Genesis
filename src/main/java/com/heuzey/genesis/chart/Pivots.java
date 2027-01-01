@@ -28,11 +28,8 @@ public record Pivots(List<Level> levels, double apart) {
         TURN
     }
 
-    /**
-     * @param time  when the first candle that got there began, in seconds since 1970
-     * @param price in {@link com.heuzey.genesis.feed.Px} units
-     */
-    public record Level(Kind kind, long time, long price) {
+    /** @param price in {@link com.heuzey.genesis.feed.Px} units */
+    public record Level(Kind kind, long price) {
     }
 
     public static final Pivots NONE = new Pivots(List.of(), 0);
@@ -57,7 +54,7 @@ public record Pivots(List<Level> levels, double apart) {
      * @param at   the place of its candle
      * @param size the largest move, as a part of the price, with which it still is a turn
      */
-    private record Turn(int at, long time, long price, double size) {
+    private record Turn(int at, long price, double size) {
     }
 
     /** @param bars oldest first, and only those that are over: the newest one still moves */
@@ -80,11 +77,11 @@ public record Pivots(List<Level> levels, double apart) {
                 large = move;
             }
         }
-        Level high = new Level(Kind.HIGH, 0, 0);
-        Level low = new Level(Kind.LOW, 0, Long.MAX_VALUE);
+        Level high = new Level(Kind.HIGH, 0);
+        Level low = new Level(Kind.LOW, Long.MAX_VALUE);
         for (Bar b : bars) {
-            high = b.high() > high.price ? new Level(Kind.HIGH, b.time(), b.high()) : high;
-            low = b.low() < low.price ? new Level(Kind.LOW, b.time(), b.low()) : low;
+            high = b.high() > high.price ? new Level(Kind.HIGH, b.high()) : high;
+            low = b.low() < low.price ? new Level(Kind.LOW, b.low()) : low;
         }
         // In percent and not in dollars: a stock that fell from $250 to $5 has its levels around $5 closer together.
         double apart = Math.max(SAME * large, CLOSE * Math.log((double) high.price / low.price));
@@ -99,7 +96,7 @@ public record Pivots(List<Level> levels, double apart) {
             if (price != l.price) {
                 all.removeIf(other -> other.kind == Kind.TURN && isNear(other.price, price, apart));
                 all.remove(l);
-                all.add(new Level(l.kind, newest.time(), price));
+                all.add(new Level(l.kind, price));
             }
         }
         all.sort(Comparator.comparingLong(Level::price));
@@ -109,6 +106,35 @@ public record Pivots(List<Level> levels, double apart) {
     /** Those without one of these prices right next to them. The high and the low are only left out if it is exactly theirs. */
     public List<Level> without(Collection<Long> prices) {
         return levels.stream().filter(l -> prices.stream().noneMatch(p -> p == l.price || l.kind == Kind.TURN && isNear(p, l.price, beside()))).toList();
+    }
+
+    /** Without the high and the low, for where something else marks those. */
+    public Pivots turns() {
+        return new Pivots(levels.stream().filter(l -> l.kind == Kind.TURN).toList(), apart);
+    }
+
+    /**
+     * Those of several charts of one stock, each with its name and its timeframe. Where two charts have a level in the same area
+     * there is one, at the price of the longer timeframe, because more money changed hands there.
+     */
+    public static List<KeyLevels.Level> ofCharts(List<Map.Entry<Timeframe, Pivots>> charts) {
+        List<KeyLevels.Level> all = new ArrayList<>();
+        charts.stream().sorted(Map.Entry.<Timeframe, Pivots>comparingByKey().reversed()).forEach(chart -> {
+            String timeframe = chart.getKey().label();
+            int known = all.size();
+            for (Level l : chart.getValue().levels) {
+                int same = 0;
+                while (same < known && !isNear(all.get(same).price(), l.price, chart.getValue().beside())) {
+                    same++;
+                }
+                if (same == known) {
+                    all.add(new KeyLevels.Level((l.kind == Kind.TURN ? "PIVOT" : l.kind.name()) + " " + timeframe, l.price));
+                } else if (!all.get(same).name().endsWith(" " + timeframe)) {
+                    all.set(same, new KeyLevels.Level(all.get(same).name() + ", " + timeframe, all.get(same).price()));
+                }
+            }
+        });
+        return List.copyOf(all);
     }
 
     /** How close a turn can be to a price that is marked already, as a part of the price, before it has no line of its own. */
@@ -144,7 +170,7 @@ public record Pivots(List<Level> levels, double apart) {
             if (direction >= 0 && b.high() > bars.get(high).high()) {
                 high = i;
             } else if (direction >= 0 && b.low() <= bars.get(high).high() * (1 - move)) {
-                add(turns, high, bars.get(high), bars.get(high).high(), move);
+                add(turns, high, bars.get(high).high(), move);
                 direction = -1;
                 low = i;
                 continue;
@@ -152,7 +178,7 @@ public record Pivots(List<Level> levels, double apart) {
             if (direction <= 0 && b.low() < bars.get(low).low()) {
                 low = i;
             } else if (direction <= 0 && b.high() * (1 - move) >= bars.get(low).low()) {
-                add(turns, low, bars.get(low), bars.get(low).low(), move);
+                add(turns, low, bars.get(low).low(), move);
                 direction = 1;
                 high = i;
             }
@@ -161,9 +187,9 @@ public record Pivots(List<Level> levels, double apart) {
     }
 
     /** Where the chart begins, nobody knows whether it turned. */
-    private static void add(List<Turn> turns, int at, Bar bar, long price, double move) {
+    private static void add(List<Turn> turns, int at, long price, double move) {
         if (at > 0) {
-            turns.add(new Turn(at, bar.time(), price, move));
+            turns.add(new Turn(at, price, move));
         }
     }
 
@@ -181,19 +207,17 @@ public record Pivots(List<Level> levels, double apart) {
         List<Joined> all = new ArrayList<>();
         while (!left.isEmpty()) {
             long price = left.getFirst().price;
-            long first = Long.MAX_VALUE;
             double weight = 0;
             List<Turn> others = new ArrayList<>();
             for (Turn t : left) {
                 if (isNear(t.price, price, apart)) {
-                    first = Math.min(first, t.time);
                     // The newest one counts twice as much as one from where the chart begins.
                     weight += Math.min(MOST_WEIGHT, t.size / large) * (1 + (double) t.at / count);
                 } else {
                     others.add(t);
                 }
             }
-            all.add(new Joined(new Level(Kind.TURN, first, price), weight));
+            all.add(new Joined(new Level(Kind.TURN, price), weight));
             left = others;
         }
         return all;

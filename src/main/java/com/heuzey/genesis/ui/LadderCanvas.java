@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Draws the ladder: Volume if the user wants it, Buy Orders, Bid Size, Price, Ask Size, Sell Orders, P/L. */
@@ -62,6 +63,8 @@ final class LadderCanvas extends RowCanvas {
 
     private static final Color KEY_LEVEL = Color.web(Look.KEY_LEVEL);
     private static final Color KEY_LEVEL_ROW = Color.web(Look.KEY_LEVEL, 0.1);
+    private static final Color PIVOT = Color.web(Look.PIVOT);
+    private static final Color PIVOT_ROW = Color.web(Look.PIVOT, 0.1);
     private static final Color VOLUME_BAR = Color.web("#264a73");
 
     private static final Color HALT = Color.web(Look.HALT);
@@ -89,8 +92,9 @@ final class LadderCanvas extends RowCanvas {
      * @param prices that the user marked on a chart
      * @param color  the one they have there
      * @param key    those that Genesis finds by itself
+     * @param pivots those that it finds in the candles of the charts
      */
-    record Levels(List<Long> prices, Color color, List<KeyLevels.Level> key) {
+    record Levels(List<Long> prices, Color color, List<KeyLevels.Level> key, List<KeyLevels.Level> pivots) {
     }
 
     /**
@@ -193,7 +197,7 @@ final class LadderCanvas extends RowCanvas {
             if (held) {
                 average(g, grid, top, position, buyStart, bidEnd, priceEnd, sellEnd);
             }
-            keyLevels(g, grid, levels.key(), buyStart, askEnd, sellEnd);
+            named(g, grid, levels, buyStart, askEnd, sellEnd);
             levels(g, grid, levels, buyStart, bidEnd, priceEnd, sellEnd);
             halt(g, grid, halt, buyStart, buyEnd, bidEnd, sellEnd);
             if (flash >= 0) {
@@ -303,17 +307,19 @@ final class LadderCanvas extends RowCanvas {
         });
     }
 
-    /** Names the rows of the prices that many traders watch. The names stand beside the sell orders, away from those of the average cost and of halts. */
-    private static void keyLevels(GraphicsContext g, LadderGrid grid, List<KeyLevels.Level> levels, double from, double askEnd, double to) {
+    /** Names the rows of the prices that many traders watch, and of those where the stock turned. The names stand beside the sell orders, away from those of the average cost and of halts. */
+    private static void named(GraphicsContext g, LadderGrid grid, Levels levels, double from, double askEnd, double to) {
         // Zoomed out, several can share a row, and the high of the day is often that of pre-market.
         Map<Long, String> names = new TreeMap<>();
-        levels.forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.name(), (a, b) -> a + ", " + b));
+        levels.key().forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.name(), (a, b) -> a + ", " + b));
+        Set<Long> key = Set.copyOf(names.keySet());
+        levels.pivots().forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.name(), (a, b) -> a + ", " + b));
         names.forEach((index, name) -> {
             if (index >= 0 && index < grid.rows()) {
                 double y = HEADER + index * ROW;
-                g.setFill(KEY_LEVEL_ROW);
+                g.setFill(key.contains(index) ? KEY_LEVEL_ROW : PIVOT_ROW);
                 g.fillRect(from, y, to - from, ROW - 1);
-                text(g, TAG, KEY_LEVEL, TextAlignment.LEFT, name, askEnd + 6, y + ROW / 2, to - askEnd - 10);
+                text(g, TAG, key.contains(index) ? KEY_LEVEL : PIVOT, TextAlignment.LEFT, name, askEnd + 6, y + ROW / 2, to - askEnd - 10);
             }
         });
     }

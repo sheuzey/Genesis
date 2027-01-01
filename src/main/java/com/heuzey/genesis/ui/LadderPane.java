@@ -106,6 +106,7 @@ public final class LadderPane extends BorderPane {
     private boolean silent;
     private LadderCanvas.Levels levels;
     private KeyLevels drawnLevels;
+    private List<KeyLevels.Level> pivots = List.of();
     private long drawnVolume = -1;
     private long nextVolume;
     private Session session;
@@ -517,6 +518,14 @@ public final class LadderPane extends BorderPane {
 
     // Drawing
 
+    /** @param found the levels that Genesis found in the charts of this window. Cheap if they are the same */
+    void pivots(List<KeyLevels.Level> found) {
+        if (!found.equals(pivots)) {
+            pivots = found;
+            drawnLevels = null;
+        }
+    }
+
     /** Runs once per screen refresh. */
     public void frame(long now) {
         // Read the versions first: a change that lands during this frame is then drawn in the next one.
@@ -544,7 +553,7 @@ public final class LadderPane extends BorderPane {
             drawnDrawings = drawings.version();
             drawnLevels = stock.levels();
             levels = new LadderCanvas.Levels(symbol == null ? List.of() : drawings.levels(symbol), Color.web(drawings.color()),
-                    drawings.showsKeyLevels() ? drawnLevels.all() : List.of());
+                    drawings.showsKeyLevels() ? drawnLevels.all() : List.of(), pivots);
             dirty = true;
         }
         if (canvas.showsVolume() && now >= nextVolume) {

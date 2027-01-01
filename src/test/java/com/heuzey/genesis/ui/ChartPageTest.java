@@ -159,14 +159,13 @@ class ChartPageTest {
     @Test
     void theLevelsThatTheAppFoundStayOnTheScaleOfEveryNewChart() throws Exception {
         open(200);
-        ask("levels([[1000600, 98, 'LOW'], [1003000, 101, '']], '#c9d147', false)");
+        ask("levels([[98, 'LOW'], [101, '']], '#c9d147', false)");
         String shown = "foundTags.map(t => t.options().title + t.options().price + t.options().axisLabelVisible + t.options().lineVisible).join()";
         assertEquals("LOW98truefalse,101truefalse", ask(shown));
-        assertEquals("10 50 0", ask("[later(1000600 - 1), later(1003000 - 1), later(0)].join(' ')"), "where their lines begin");
         ask("setup(studies, heights); show(all(210), true, 2, true, 0, 0)");
         assertEquals("LOW98truefalse,101truefalse", ask(shown), "other studies make a new chart");
         ask("shapes([{id: 1, price: 99}], '#bc8cff')");
-        ask("levels([[1003000, 101, '']], '#bc8cff', true)");
+        ask("levels([[101, '']], '#bc8cff', true)");
         assertEquals("101truefalse", ask(shown));
         assertEquals(1, ask("tags.length"), "those of the user are not touched");
         ask("levels([], '#c9d147', false)");
@@ -205,9 +204,9 @@ class ChartPageTest {
         open(200);
         String lines = "lines.map(l => l.options().title + ' ' + l.options().lineVisible + ' ' + l.options().axisLabelVisible).join('; ')";
         String found = "foundTags.map(t => t.options().price).join()";
-        ask("levels([[1000000, 98, 'LOW'], [1000000, 98.4, ''], [1000000, 100, ''], [1000000, 102.5, 'HIGH']], '#c9d147', false, '#79c0ff', 0.01)");
+        ask("levels([[98.4, ''], [100, '']], '#c9d147', false, '#79c0ff', 0.01)");
         until("them", () -> ask(KEY).equals("VIEW HIGH 102; VIEW LOW 98"));
-        assertEquals("100", ask(found), "the low in view has one line for its area, and the high of the chart is not in view");
+        assertEquals("100", ask(found), "the low in view has one line for its area");
         ask("mark([[102, '#79c0ff', 'DAY HIGH', true], [101, '#79c0ff', 'PREV CLOSE', true], [98, '#d29922', 'AVG 100']])");
         assertEquals("VIEW HIGH, DAY HIGH 102; VIEW LOW 98", ask(KEY));
         assertEquals("DAY HIGH false false; PREV CLOSE true true; AVG 100 true true", ask(lines), "an order or a position always has its own");
@@ -215,7 +214,7 @@ class ChartPageTest {
         assertEquals("VIEW HIGH 103; VIEW LOW 98", ask(KEY));
         assertEquals("DAY HIGH true true; PREV CLOSE true true; AVG 100 true true", ask(lines));
         // What the user can save is all there.
-        ask("levels([[1000000, 98, 'LOW'], [1000000, 98.4, '']], '#bc8cff', true, '#79c0ff', 0.01)");
+        ask("levels([[98, 'LOW'], [98.4, '']], '#bc8cff', true, '#79c0ff', 0.01)");
         assertEquals("98,98.4", ask(found));
     }
 
@@ -223,7 +222,7 @@ class ChartPageTest {
     @Test
     void theFoundLevelsMakeRoomForTheHighAndTheLow() throws Exception {
         open(200);
-        ask("const many = [98.5, 99, 99.5, 100.5, 101, 101.5].map(p => [1000000, p, ''])");
+        ask("const many = [98.5, 99, 99.5, 100.5, 101, 101.5].map(p => [p, ''])");
         ask("levels(many, '#c9d147', false, '#79c0ff', 0)");
         String labeled = "foundTags.filter(t => t.options().axisLabelVisible).length";
         ask("chart.timeScale().applyOptions({rightOffset: 7})");

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,8 +36,8 @@ class PivotsTest {
     @Test
     void theHighTheLowAndTheTurnsAreAtTheEndsOfTheWicks() {
         Pivots found = Pivots.of(path(10, 1_000_000, 900_000, 1_200_000, 1_050_000, 1_400_000, 1_280_000));
-        assertEquals(List.of(new Level(Kind.LOW, 9 * 60, 900_000 - WICK), new Level(Kind.TURN, 29 * 60, 1_050_000 - WICK), new Level(Kind.TURN, 19 * 60, 1_200_000 + WICK),
-                new Level(Kind.HIGH, 39 * 60, 1_400_000 + WICK)), found.levels());
+        assertEquals(List.of(new Level(Kind.LOW, 900_000 - WICK), new Level(Kind.TURN, 1_050_000 - WICK), new Level(Kind.TURN, 1_200_000 + WICK),
+                new Level(Kind.HIGH, 1_400_000 + WICK)), found.levels());
     }
 
     @Test
@@ -45,7 +46,6 @@ class PivotsTest {
         Pivots found = Pivots.of(path(8, 1_000_000, 1_400_000, 1_100_000, 1_195_000, 1_120_000, 1_205_000, 1_110_000, 1_199_000, 900_000));
         List<Level> there = found.levels().stream().filter(l -> l.price() > 1_180_000 && l.price() < 1_220_000).toList();
         assertEquals(List.of(1_205_000L + WICK), prices(there));
-        assertEquals(31 * 60 - 8 * 60, there.getFirst().time(), "the line begins where the price first got there");
     }
 
     @Test
@@ -98,19 +98,29 @@ class PivotsTest {
         Pivots found = Pivots.of(path(10, 1_000_000, 900_000, 1_200_000, 1_050_000, 1_400_000, 1_280_000));
         assertEquals(found, found.with(Bar.of(9_000, 1_280_000, 1_300_000, 1_270_000, 1_290_000, 1)));
         Pivots higher = found.with(Bar.of(9_000, 1_280_000, 1_500_000, 1_270_000, 1_290_000, 1));
-        assertEquals(new Level(Kind.HIGH, 9_000, 1_500_000), higher.levels().getLast());
+        assertEquals(new Level(Kind.HIGH, 1_500_000), higher.levels().getLast());
         assertEquals(found.levels().subList(0, 3), higher.levels().subList(0, 3));
         // And the turn that is right next to it now is the same area.
-        Pivots lower = new Pivots(List.of(new Level(Kind.LOW, 1, 900), new Level(Kind.TURN, 2, 1_000)), 0.05).with(Bar.of(3, 1_000, 1_000, 890, 900, 1));
+        Pivots lower = new Pivots(List.of(new Level(Kind.LOW, 900), new Level(Kind.TURN, 1_000)), 0.05).with(Bar.of(3, 1_000, 1_000, 890, 900, 1));
         assertEquals(List.of(890L, 1_000L), prices(lower.levels()));
-        assertEquals(List.of(new Level(Kind.LOW, 3, 400)), new Pivots(List.of(new Level(Kind.LOW, 1, 900), new Level(Kind.TURN, 2, 410)), 0.05).with(Bar.of(3, 1_000, 1_000, 400, 900, 1)).levels());
+        assertEquals(List.of(new Level(Kind.LOW, 400)), new Pivots(List.of(new Level(Kind.LOW, 900), new Level(Kind.TURN, 410)), 0.05).with(Bar.of(3, 1_000, 1_000, 400, 900, 1)).levels());
     }
 
     @Test
     void whatIsMarkedAlreadyIsLeftOut() {
-        Pivots found = new Pivots(List.of(new Level(Kind.LOW, 1, 1_000), new Level(Kind.TURN, 2, 2_000), new Level(Kind.HIGH, 3, 3_000)), 0.1);
+        Pivots found = new Pivots(List.of(new Level(Kind.LOW, 1_000), new Level(Kind.TURN, 2_000), new Level(Kind.HIGH, 3_000)), 0.1);
         assertEquals(List.of(1_000L, 3_000L), prices(found.without(List.of(1_010L, 2_050L, 2_990L))), "the high and the low stay unless it is exactly theirs");
         assertEquals(List.of(2_000L), prices(found.without(List.of(1_000L, 2_500L, 3_000L))));
+    }
+
+    @Test
+    void chartsWithALevelInTheSameAreaShareIt() {
+        Pivots days = new Pivots(List.of(new Level(Kind.LOW, 1_000_000), new Level(Kind.TURN, 1_200_000)), 0.05);
+        Pivots minutes = new Pivots(List.of(new Level(Kind.TURN, 1_180_000), new Level(Kind.TURN, 1_202_000), new Level(Kind.HIGH, 1_210_000)), 0.004);
+        List<KeyLevels.Level> all = Pivots.ofCharts(List.of(Map.entry(Timeframe.M5, minutes), Map.entry(Timeframe.DAY, days), Map.entry(Timeframe.M5, minutes)));
+        assertEquals(List.of(new KeyLevels.Level("LOW 1D", 1_000_000), new KeyLevels.Level("PIVOT 1D, 5m", 1_200_000),
+                new KeyLevels.Level("PIVOT 5m", 1_180_000), new KeyLevels.Level("HIGH 5m", 1_210_000)), all);
+        assertEquals(List.of(), Pivots.ofCharts(List.of(Map.entry(Timeframe.DAY, Pivots.NONE))));
     }
 
     @Test

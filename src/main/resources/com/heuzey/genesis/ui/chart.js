@@ -67,7 +67,7 @@ let marks = [];
 let fills = [];
 /** The same by the place of their row, added up for each side: {bought, sold}, each with shares and the average price, or null. */
 let filled = new Map();
-/** The levels that the app found: the time of the first candle that got there, the price, and HIGH, LOW or nothing. */
+/** The levels that the app found: the price, and HIGH, LOW or nothing. */
 let found = [];
 /** Their color, and whether the user still has to save them. */
 let foundInk = '#c9d147', offered = false;
@@ -964,9 +964,8 @@ function findEdges() {
 /** Prices have at most 4 digits. */
 const isSame = (a, b) => Math.abs(a - b) < 0.00005;
 
-/** Those of the found levels that have a line. The high and the low in view take the place of those of the whole chart, so there are never two. */
-const foundHere = () => offered || edges.length === 0 ? found : found.filter(([, price, title]) =>
-    !title && !edges.some(e => Math.abs(e - price) <= beside * Math.max(e, price)));
+/** Those of the found levels that have a line. */
+const foundHere = () => offered ? found : found.filter(([price]) => !edges.some(e => Math.abs(e - price) <= beside * Math.max(e, price)));
 
 /** How far the library pushes prices at these heights beyond the ends of the scale, in pixels. It keeps them apart in this way, upward and downward from a price that it starts at. */
 function pushedOut(places, start, height) {
@@ -1010,7 +1009,7 @@ function makeRoom(height) {
     const byDistance = prices => prices.sort((a, b) => Math.abs(y(a) - latest) - Math.abs(y(b) - latest));
     const now = [];
     let out = pushedOut(taken, from, height);
-    for (const price of [...byDistance(visible().filter(s => !s.ends).map(s => s.price)), ...byDistance(foundHere().map(l => l[1]))]) {
+    for (const price of [...byDistance(visible().filter(s => !s.ends).map(s => s.price)), ...byDistance(foundHere().map(l => l[0]))]) {
         const more = pushedOut([...taken, y(price)], from, height);
         // The one that the user is moving always has its price.
         if (more > out && !(draft && draft.price === price) && !(drag && drag.shape.price === price)) {
@@ -1026,7 +1025,7 @@ function makeRoom(height) {
     }
 }
 
-/** A line for each of them behind the candles, from the candle that got there first. */
+/** A line for each of them behind the candles, from one edge of the chart to the other, like the user's own. */
 const foundLines = {
     zOrder: () => 'bottom',
     renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context, mediaSize}) => {
@@ -1036,12 +1035,11 @@ const foundLines = {
         context.strokeStyle = foundInk;
         context.lineWidth = offered ? 1.5 : 1;
         context.setLineDash(offered ? [7, 4] : []);
-        for (const [time, price] of foundHere()) {
-            // That candle can be before all rows of the page. Then the line comes from the left edge.
-            const place = later(time - 1), x = rows.length === 0 ? null : Math.max(0, chart.timeScale().logicalToCoordinate(place)), y = candles.priceToCoordinate(price);
-            if (place < rows.length && y !== null && x < mediaSize.width) {
+        for (const [price] of rows.length > 0 ? foundHere() : []) {
+            const y = candles.priceToCoordinate(price);
+            if (y !== null) {
                 context.beginPath();
-                context.moveTo(x, Math.round(y) + 0.5);
+                context.moveTo(0, Math.round(y) + 0.5);
                 context.lineTo(mediaSize.width, Math.round(y) + 0.5);
                 context.stroke();
             }
@@ -1088,7 +1086,7 @@ function tag(on, all) {
 
 function refresh() {
     tag(tags, visible().filter(s => !s.ends).map(({price}) => ({price, color: ink, axisLabelTextColor: onInk, title: '', axisLabelVisible: !crowded.includes(price)})));
-    tag(foundTags, rows.length === 0 ? [] : foundHere().map(([, price, title]) => ({
+    tag(foundTags, rows.length === 0 ? [] : foundHere().map(([price, title]) => ({
         price, title, color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk, axisLabelVisible: !crowded.includes(price),
     })));
     // The highest price in view is often that of today, too. Then one line has both names, as on the ladder.

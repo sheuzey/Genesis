@@ -1,6 +1,7 @@
 package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.chart.KeyLevels;
 import com.heuzey.genesis.chart.StockDay;
 import com.heuzey.genesis.facts.MadeUpFacts;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -189,6 +190,19 @@ class LadderPaneTest {
             }
         });
         return found[0];
+    }
+
+    @Test
+    void thePivotLevelsOfTheChartsHaveTheirNameOnTheirRow() throws Exception {
+        assertFalse(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("100.03")))));
+        assertTrue(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("150.00")))));
+        assertFalse(shows(Look.PIVOT), "far from the prices in view");
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("100.03")))));
+        assertTrue(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of()));
+        assertFalse(shows(Look.PIVOT));
     }
 
     @Test

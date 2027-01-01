@@ -80,7 +80,7 @@ final class StudyMenu extends MenuButton {
         return switch (s.kind()) {
             case VOLUME, MACD, HALT_BANDS -> Look.MUTED;
             case VWAP -> "#db61a2";
-            case PIVOTS -> "#c9d147";
+            case PIVOTS -> Look.PIVOT;
             case EMA -> switch (s.length()) {
                 case 9 -> "#388bfd";
                 case 20 -> "#db6d28";

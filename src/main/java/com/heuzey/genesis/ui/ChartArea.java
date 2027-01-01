@@ -4,6 +4,7 @@ import com.heuzey.genesis.chart.Candles;
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
 import com.heuzey.genesis.chart.KeyLevels;
+import com.heuzey.genesis.chart.Pivots;
 import com.heuzey.genesis.chart.Dock.Side;
 import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
@@ -97,6 +98,7 @@ final class ChartArea extends StackPane {
     private String marks = "[]";
     private AccountDay drawnAccount;
     private String fills = "[]";
+    private List<KeyLevels.Level> pivots = List.of();
 
     private Point2D pressed;
     private Drop drop;
@@ -395,6 +397,12 @@ final class ChartArea extends StackPane {
         drawnAccount = null;
         fills = "[]";
         charts.forEach(c -> c.show(candles));
+        pivots = List.of();
+    }
+
+    /** The pivot levels on the charts of this window, for its ladder. */
+    List<KeyLevels.Level> pivots() {
+        return pivots;
     }
 
     /** What the charts need, and how far back. */
@@ -415,6 +423,7 @@ final class ChartArea extends StackPane {
             nextTick = now + TICK_EVERY;
             marks = marks();
             fills = fills();
+            pivots = Pivots.ofCharts(charts.stream().map(c -> Map.entry(c.wanted().getKey(), c.study())).toList());
         }
         if (news != null && (expanded == null || expanded == news)) {
             news.frame(now);

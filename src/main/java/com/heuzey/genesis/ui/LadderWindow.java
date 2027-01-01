@@ -271,6 +271,7 @@ final class LadderWindow {
             nextTick = now + TICK_EVERY;
             stock.tick(charts.wanted(), ladder.showsVolume());
         }
+        ladder.pivots(charts.pivots());
         ladder.frame(now);
         tape.frame(now);
         charts.frame(now);
