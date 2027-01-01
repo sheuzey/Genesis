@@ -126,8 +126,23 @@ class SavedWindowsTest {
         Files.createDirectories(file().getParent());
         Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
                 + "\"charts\":{\"timeframe\":\"5m\",\"macd\":0.4,\"studies\":[\"Volume\",\"MACD\"]}}]}");
-        assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, Map.of(), List.of(Study.VOLUME, Study.MACD), ChartSetup.VWAP_WIDTH, ChartSetup.VOLUME, 0.4)),
+        assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, Map.of(), List.of(Study.VOLUME, Study.MACD, Study.PIVOTS), ChartSetup.VWAP_WIDTH, ChartSetup.VOLUME, 0.4)),
                 new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
+    }
+
+    @Test
+    void aChartFromBeforeThereWerePivotLevelsHasThemUntilTheyAreSwitchedOff() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
+                + "\"charts\":{\"timeframe\":\"5m\",\"studies\":[\"VWAP\"]}}]}");
+        SavedWindows store = new SavedWindows(file(), "real");
+        Saved read = store.load(SCREENS).getFirst();
+        assertEquals(chart(Timeframe.M5, Study.VWAP, Study.PIVOTS), read.charts());
+        store.save(List.of(read));
+        assertEquals(List.of(read), store.load(SCREENS));
+        Saved without = new Saved(read.x(), read.y(), read.width(), read.height(), read.divider(), read.share(), chart(Timeframe.M5, Study.VWAP), read.symbol());
+        store.save(List.of(without));
+        assertEquals(chart(Timeframe.M5, Study.VWAP), store.load(SCREENS).getFirst().charts());
     }
 
     @Test
@@ -149,7 +164,7 @@ class SavedWindowsTest {
         for (String written : read.keySet()) {
             Files.writeString(file(), "{\"real\":[{\"x\":1,\"y\":60,\"width\":1400,\"height\":700,\"divider\":0.5,\"share\":0.4,"
                     + "\"charts\":{\"timeframe\":\"5m\",\"vwapWidth\":" + written + ",\"studies\":[\"VWAP\"]}}]}");
-            assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, List.of(Study.VWAP)).withVwapWidth(read.get(written))),
+            assertEquals(new Dock.Leaf<>(new ChartSetup(Timeframe.M5, List.of(Study.VWAP, Study.PIVOTS)).withVwapWidth(read.get(written))),
                     new SavedWindows(file(), "real").load(SCREENS).getFirst().charts(), written);
         }
     }
@@ -207,7 +222,7 @@ class SavedWindowsTest {
             assertNull(new SavedWindows(file(), "real").load(SCREENS).getFirst().charts(), none);
         }
         Files.writeString(file(), window.formatted("{\"parts\":[{},{\"share\":-3,\"timeframe\":\"9m\",\"studies\":[\"MACD\",\"RSI\",3]}]}"));
-        assertEquals(chart(Timeframe.M1, Study.MACD), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
+        assertEquals(chart(Timeframe.M1, Study.MACD, Study.PIVOTS), new SavedWindows(file(), "real").load(SCREENS).getFirst().charts());
     }
 
     @Test

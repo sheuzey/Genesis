@@ -157,6 +157,23 @@ class ChartPageTest {
     }
 
     @Test
+    void theLevelsThatTheAppFoundStayOnTheScaleOfEveryNewChart() throws Exception {
+        open(200);
+        ask("levels([[1000600, 98, 'LOW'], [1003000, 101, '']], '#c9d147', false)");
+        String shown = "foundTags.map(t => t.options().title + t.options().price + t.options().axisLabelVisible + t.options().lineVisible).join()";
+        assertEquals("LOW98truefalse,101truefalse", ask(shown));
+        assertEquals("10 50 0", ask("[later(1000600 - 1), later(1003000 - 1), later(0)].join(' ')"), "where their lines begin");
+        ask("setup(studies, heights); show(all(210), true, 2, true, 0, 0)");
+        assertEquals("LOW98truefalse,101truefalse", ask(shown), "other studies make a new chart");
+        ask("shapes([{id: 1, price: 99}], '#bc8cff')");
+        ask("levels([[1003000, 101, '']], '#bc8cff', true)");
+        assertEquals("101truefalse", ask(shown));
+        assertEquals(1, ask("tags.length"), "those of the user are not touched");
+        ask("levels([], '#c9d147', false)");
+        assertEquals(0, ask("foundTags.length"));
+    }
+
+    @Test
     void eachFillIsOnItsCandle() throws Exception {
         open(200);
         // The candles are a minute long. The second one is added to the first, the third is from before the chart, and the last from after it.

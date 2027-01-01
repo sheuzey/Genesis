@@ -54,6 +54,14 @@ class DrawingsTest {
     }
 
     @Test
+    void severalAtOnceAreOneChange() {
+        Drawings drawings = new Drawings(file, "real");
+        drawings.add("AAPL", LEVEL, new Level(1_900_000));
+        assertEquals(1, drawings.version());
+        assertEquals(List.of(LEVEL, new Level(1_900_000)), of(new Drawings(file, "real"), "AAPL"));
+    }
+
+    @Test
     void changesAndRemovalsAreSavedToo() {
         Drawings drawings = new Drawings(file, "real");
         drawings.add("AAPL", LEVEL);

@@ -65,6 +65,10 @@ let marks = [];
 let fills = [];
 /** The same by the place of their row, added up for each side: {bought, sold}, each with shares and the average price, or null. */
 let filled = new Map();
+/** The levels that the app found: the time of the first candle that got there, the price, and HIGH, LOW or nothing. */
+let found = [];
+/** Their color, and whether the user still has to save them. */
+let foundInk = '#c9d147', offered = false;
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
 let lines = [];
@@ -285,9 +289,10 @@ function setup(chosen, newHeights) {
     });
     mark(marks);
     tags = [];
+    foundTags = [];
     candles.attachPrimitive(arrows);
     candles.attachPrimitive(sketch);
-    chart.panes().forEach((pane, i) => pane.attachPrimitive({paneViews: () => i === 0 ? [shade, bands] : [shade]}));
+    chart.panes().forEach((pane, i) => pane.attachPrimitive({paneViews: () => i === 0 ? [shade, bands, foundLines] : [shade]}));
 }
 
 /** Changes the line of one kind of study, in pixels. */
@@ -837,6 +842,20 @@ function fill(all) {
     legend();
 }
 
+/** The place of the first row that begins after this time, or the end. */
+function later(time) {
+    let from = 0, to = rows.length;
+    while (from < to) {
+        const middle = (from + to) >> 1;
+        if (rows[middle][TIME] <= time) {
+            from = middle + 1;
+        } else {
+            to = middle;
+        }
+    }
+    return from;
+}
+
 /** Finds the candle of each fill. One from before the first row, or after a pause in the candles, has none. */
 function findFilled() {
     filled = new Map();
@@ -847,16 +866,7 @@ function findFilled() {
     const recent = rows.slice(-LIVE);
     const long = recent.slice(1).reduce((least, r, i) => Math.min(least, r[TIME] - recent[i][TIME]), Infinity);
     for (const [time, price, shares, isBought] of fills) {
-        let from = 0, to = rows.length;
-        while (from < to) {
-            const middle = (from + to) >> 1;
-            if (rows[middle][TIME] <= time) {
-                from = middle + 1;
-            } else {
-                to = middle;
-            }
-        }
-        const i = from - 1;
+        const i = later(time) - 1;
         if (i < 0 || i === rows.length - 1 && (cut || time >= rows[i][TIME] + 2 * long)) {
             continue;
         }
@@ -905,10 +915,38 @@ const arrows = {
     }],
 };
 
+/** From the app: the levels that it found, in this color. Dashed until the user saves them. */
+function levels(all, color, isOffer) {
+    found = all;
+    foundInk = color;
+    offered = isOffer;
+    refresh();
+}
+
+/** A line for each of them behind the candles, from the candle that got there first. */
+const foundLines = {
+    zOrder: () => 'bottom',
+    renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context, mediaSize}) => {
+        context.strokeStyle = foundInk;
+        context.lineWidth = offered ? 1.5 : 1;
+        context.setLineDash(offered ? [7, 4] : []);
+        for (const [time, price] of found) {
+            // That candle can be before all rows of the page. Then the line comes from the left edge.
+            const place = later(time - 1), x = rows.length === 0 ? null : Math.max(0, chart.timeScale().logicalToCoordinate(place)), y = candles.priceToCoordinate(price);
+            if (place < rows.length && y !== null && x < mediaSize.width) {
+                context.beginPath();
+                context.moveTo(x, Math.round(y) + 0.5);
+                context.lineTo(mediaSize.width, Math.round(y) + 0.5);
+                context.stroke();
+            }
+        }
+    })}),
+};
+
 // What the user drew. The app keeps it, so each change goes there, and comes back with all shapes.
 
-/** The price of each level on the scale. */
-let tags = [];
+/** The price of each level on the scale, and of those that the app found. */
+let tags = [], foundTags = [];
 
 /** Draws all shapes in front of the candles. */
 const sketch = {
@@ -928,19 +966,23 @@ const sketch = {
     })})}],
 };
 
-function refresh() {
-    // The library keeps these clear of the latest price and the orders, which it does not do for labels of our own.
-    const levels = visible().filter(s => !s.ends);
-    while (tags.length > levels.length) {
-        candles.removePriceLine(tags.pop());
+/** Puts prices on the scale. The library keeps these clear of the latest price and the orders, which it does not do for labels of our own. */
+function tag(on, all) {
+    while (on.length > all.length) {
+        candles.removePriceLine(on.pop());
     }
-    levels.forEach(({price}, i) => {
-        if (i === tags.length) {
-            tags.push(candles.createPriceLine({price, color: ink, axisLabelTextColor: onInk, lineVisible: false, axisLabelVisible: true, title: ''}));
+    all.forEach((options, i) => {
+        if (i === on.length) {
+            on.push(candles.createPriceLine({lineVisible: false, axisLabelVisible: true, ...options}));
         } else {
-            tags[i].applyOptions({price, color: ink, axisLabelTextColor: onInk});
+            on[i].applyOptions(options);
         }
     });
+}
+
+function refresh() {
+    tag(tags, visible().filter(s => !s.ends).map(({price}) => ({price, color: ink, axisLabelTextColor: onInk, title: ''})));
+    tag(foundTags, rows.length === 0 ? [] : found.map(([, price, title]) => ({price, title, color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk})));
     if (sketch.redraw) {
         sketch.redraw();
     }

@@ -6,6 +6,8 @@ import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Drawing;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.chart.Indicators;
+import com.heuzey.genesis.chart.KeyLevels;
+import com.heuzey.genesis.chart.Pivots;
 import com.heuzey.genesis.chart.Slice;
 import com.heuzey.genesis.chart.Span;
 import com.heuzey.genesis.chart.Study;
@@ -20,6 +22,7 @@ import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
@@ -64,6 +67,10 @@ final class ChartPane extends DockedPane {
     private final WebEngine engine = web.getEngine();
     private final Label message = new Label();
     private final Drawings drawings;
+    // For the levels of a daily chart.
+    private final Button generate = new Button("Generate levels");
+    private final Button save = new Button();
+    private final Button discard = new Button("Discard");
     private final ToggleGroup tools = new ToggleGroup();
     private final ColorPicker color = new ColorPicker();
     /** True while the page puts a tool away by itself. */
@@ -119,6 +126,23 @@ final class ChartPane extends DockedPane {
     /** What {@link #prepare} is busy with, or null. */
     private Object preparing;
 
+    /**
+     * The candles that the pivots are from: those before today, which the chart has from the first of these places on, and how many of today.
+     */
+    private record Seen(List<Bar> before, int first, int today) {
+        /** Comparing thousands of candles would take too long, and they only change with the list. */
+        boolean is(List<Bar> before, int first, int today) {
+            return this.before == before && this.first == first && this.today == today;
+        }
+    }
+
+    /** Null until somebody looked for pivots. */
+    private Seen seen;
+    private Pivots pivots = Pivots.NONE;
+    /** Levels for the user to save or not, or null. */
+    private List<Pivots.Level> offer;
+    private boolean levelsChanged;
+
     // What the page shows now.
     private List<Study> drawnStudies;
     private long drawnVersion = -1;
@@ -131,6 +155,7 @@ final class ChartPane extends DockedPane {
     private String drawnRest = "";
     private long drawnDrawings = -1;
     private String drawnShapes = "";
+    private String drawnLevels = "";
     /** Today's candles, as last read. */
     private List<Bar> today = List.of();
     /** A new symbol or timeframe begins at the newest candle. Otherwise the view stays where the user put it. */
@@ -211,6 +236,23 @@ final class ChartPane extends DockedPane {
         color.setTooltip(new Tooltip("Color of your price levels and lines, on all charts and the ladder"));
         color.setAccessibleText("Color of your price levels and lines");
         controls.add(color);
+        controls.addAll(List.of(generate, save, discard));
+        Look.small(generate, save, discard);
+        controls.subList(controls.size() - 3, controls.size()).forEach(b -> b.managedProperty().bind(b.visibleProperty()));
+        generate.setTooltip(new Tooltip("""
+                Find price levels in the daily candles of this chart: its high and low, and where the stock stopped or turned.
+                They are only shown until you save them."""));
+        generate.setOnAction(e -> offer(pivots().without(drawings.levels(candles.symbol()))));
+        save.setTooltip(new Tooltip("""
+                Keep these as price levels of your own, on all charts of this stock and the ladder, also at the next launch.
+                Then you can drag each one to move it, and point at it for the × that removes it."""));
+        save.setOnAction(e -> {
+            drawings.add(candles.symbol(), offer.stream().map(l -> new Drawing.Level(l.price())).toArray(Drawing[]::new));
+            offer(null);
+        });
+        discard.setTooltip(new Tooltip("Put these levels away without saving them"));
+        discard.setOnAction(e -> offer(null));
+        offer(null);
         return controls.toArray(Node[]::new);
     }
 
@@ -289,6 +331,9 @@ final class ChartPane extends DockedPane {
     }
 
     private void showNewest() {
+        seen = null;
+        pivots = Pivots.NONE;
+        offer(null);
         jump = true;
         view = null;
         scrolling = false;
@@ -346,7 +391,7 @@ final class ChartPane extends DockedPane {
         boolean marksChanged = !marks.equals(drawnMarks);
         boolean fillsChanged = !fills.equals(drawnFills);
         boolean shapesChanged = drawings.version() != drawnDrawings;
-        if (version == drawnVersion && !viewChanged && !marksChanged && !fillsChanged && !shapesChanged) {
+        if (version == drawnVersion && !viewChanged && !marksChanged && !fillsChanged && !shapesChanged && !levelsChanged) {
             return false;
         }
         nextDraw = now + DRAW_EVERY;
@@ -369,8 +414,77 @@ final class ChartPane extends DockedPane {
         if (drawnPart != null) {
             drawnDrawings = drawings.version();
             shapes();
+            levels();
         }
+        levelsChanged = false;
         return true;
+    }
+
+    // The levels that Genesis finds
+
+    /** Looks for them again whenever a candle is over, on another thread. */
+    private void find(List<Bar> before, int first, List<Bar> now) {
+        boolean wanted = setup.timeframe() == Timeframe.DAY || setup.studies().contains(Study.PIVOTS);
+        if (!wanted || seen != null && seen.is(before, first, now.size())) {
+            return;
+        }
+        Seen these = new Seen(before, first, now.size());
+        seen = these;
+        Thread.ofVirtual().start(() -> {
+            List<Bar> over = new ArrayList<>(before.subList(first, before.size()));
+            over.addAll(now.subList(0, Math.max(0, now.size() - 1)));
+            Pivots found = Pivots.of(over);
+            Platform.runLater(() -> {
+                if (seen == these) {
+                    pivots = found;
+                    levelsChanged = true;
+                    buttons();
+                }
+            });
+        });
+    }
+
+    /** With the newest candle, as it is now. */
+    private Pivots pivots() {
+        return today.isEmpty() ? pivots : pivots.with(today.getLast());
+    }
+
+    /** @param levels to show until the user saves them or puts them away, or null for none */
+    private void offer(List<Pivots.Level> levels) {
+        offer = levels;
+        levelsChanged = true;
+        nextDraw = 0;
+        buttons();
+    }
+
+    private void buttons() {
+        generate.setVisible(offer == null && setup.timeframe() == Timeframe.DAY);
+        generate.setDisable(pivots.levels().isEmpty());
+        save.setVisible(offer != null);
+        discard.setVisible(offer != null);
+        if (offer != null) {
+            save.setText(offer.isEmpty() ? "No new levels" : offer.size() == 1 ? "Save 1 level" : "Save " + offer.size() + " levels");
+            save.setDisable(offer.isEmpty());
+        }
+    }
+
+    /** Shows those that the user can save, or else those of the study, as far as nothing else marks them. */
+    private void levels() {
+        List<Pivots.Level> shown = offer != null ? offer : List.of();
+        if (offer == null && setup.studies().contains(Study.PIVOTS)) {
+            List<Long> marked = new ArrayList<>(drawings.levels(candles.symbol()));
+            if (drawings.showsKeyLevels()) {
+                candles.levels().all().stream().map(KeyLevels.Level::price).forEach(marked::add);
+            }
+            shown = pivots().without(marked);
+        }
+        ArrayNode all = Json.MAPPER.createArrayNode();
+        shown.forEach(l -> all.addArray().add(shownTime(l.time())).add((double) l.price() / Px.DOLLAR).add(l.kind() == Pivots.Kind.TURN ? "" : l.kind().name()));
+        String text = all + ",'" + (offer != null ? drawings.color() : StudyMenu.color(Study.PIVOTS)) + "'," + (offer != null);
+        if (!text.equals(drawnLevels)) {
+            drawnLevels = text;
+            call("levels", text);
+        }
     }
 
     // What the user drew
@@ -479,6 +593,7 @@ final class ChartPane extends DockedPane {
         }
         Part shown = held ? drawnPart : part;
         today = now;
+        find(shown.past.bars, shown.first, now);
         boolean replaced = draw(shown, shown.isNewest() ? shown.past.after.copy().add(today, candles.limits()) : List.of());
         if (enough && !held) {
             String rest = rest(part);

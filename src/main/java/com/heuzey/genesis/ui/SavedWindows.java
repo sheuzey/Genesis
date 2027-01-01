@@ -181,7 +181,9 @@ public final class SavedWindows {
             case Dock.Leaf<PaneSetup>(ChartSetup chart) -> {
                 ArrayNode studies = to.put("timeframe", chart.timeframe().label()).put("vwapWidth", chart.vwapWidth())
                         .put("volume", chart.volume()).put("macd", chart.macd()).putArray("studies");
-                chart.studies().forEach(s -> studies.add(s.label()));
+                chart.studies().stream().filter(s -> !s.equals(Study.PIVOTS)).forEach(s -> studies.add(s.label()));
+                // By itself, so that a chart from before there were any has them too.
+                to.put("pivots", chart.studies().contains(Study.PIVOTS));
                 ObjectNode spans = to.putObject("spans");
                 chart.spans().forEach((t, span) -> spans.put(t.label(), span.label()));
             }
@@ -220,6 +222,9 @@ public final class SavedWindows {
             if (study != null) {
                 studies.add(study);
             }
+        }
+        if (n.path("pivots").asBoolean(true) && !studies.contains(Study.PIVOTS)) {
+            studies.add(Study.PIVOTS);
         }
         Map<Timeframe, Span> spans = new EnumMap<>(Timeframe.class);
         for (Timeframe t : Timeframe.values()) {

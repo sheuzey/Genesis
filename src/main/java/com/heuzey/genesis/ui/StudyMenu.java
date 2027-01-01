@@ -79,6 +79,7 @@ final class StudyMenu extends MenuButton {
         return switch (s.kind()) {
             case VOLUME, MACD, HALT_BANDS -> Look.MUTED;
             case VWAP -> "#db61a2";
+            case PIVOTS -> "#c9d147";
             case EMA -> switch (s.length()) {
                 case 9 -> "#388bfd";
                 case 20 -> "#db6d28";
@@ -120,6 +121,11 @@ final class StudyMenu extends MenuButton {
         box.setSelected(chosen.contains(s));
         if (s.kind() != Study.Kind.VOLUME && s.kind() != Study.Kind.MACD) {
             box.setGraphic(new Rectangle(12, 3, Color.web(color(s))));
+        }
+        if (s.kind() == Study.Kind.PIVOTS) {
+            box.setTooltip(new Tooltip("""
+                    The high and the low of this chart, and the prices between them where the stock stopped or turned.
+                    Genesis finds them by itself, always at the high or the low of a candle."""));
         }
         box.setOnAction(e -> set(s, box.isSelected()));
         return box;

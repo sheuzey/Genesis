@@ -117,7 +117,7 @@ public final class Indicators {
     public Indicators(ChartSetup setup, boolean wholeDay) {
         studies = setup.studies();
         calculators = studies.stream().map(s -> switch (s.kind()) {
-            case VOLUME -> NOTHING;
+            case VOLUME, PIVOTS -> NOTHING;
             case EMA -> new Ema(s.length());
             case MACD -> new Macd(new Ema(12), new Ema(26), new Ema(9));
             // An average that starts over each day means nothing for candles of a day or more.

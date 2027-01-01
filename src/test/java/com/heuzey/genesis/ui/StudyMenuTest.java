@@ -122,6 +122,20 @@ class StudyMenuTest {
         });
     }
 
+    @Test
+    void thePivotLevelsAreOnAtFirstAndEachChartSwitchesItsOwn() throws Exception {
+        Fx.run(() -> {
+            open(2);
+            CheckBox box = box("Pivot levels");
+            assertTrue(box.isSelected());
+            box.fire();
+            assertFalse(studies.getLast().contains(Study.PIVOTS));
+            box.fire();
+            assertEquals(List.of(Study.DEFAULT), studies.subList(1, 2).stream().map(List::copyOf).toList());
+            assertEquals(0, drawings.version());
+        });
+    }
+
     private CheckBox box(String name) {
         return menu.getItems().stream().filter(CustomMenuItem.class::isInstance).flatMap(i -> all(((CustomMenuItem) i).getContent()))
                 .filter(n -> n instanceof CheckBox c && c.getText().equals(name)).map(CheckBox.class::cast).findFirst().orElseThrow();

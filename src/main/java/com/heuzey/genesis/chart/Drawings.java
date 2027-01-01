@@ -122,8 +122,10 @@ public final class Drawings {
         return of(symbol).values().stream().filter(d -> d instanceof Level).map(d -> ((Level) d).price()).toList();
     }
 
-    public void add(String symbol, Drawing d) {
-        bySymbol.computeIfAbsent(symbol, s -> new LinkedHashMap<>()).put(++numbers, d);
+    public void add(String symbol, Drawing... all) {
+        for (Drawing d : all) {
+            bySymbol.computeIfAbsent(symbol, s -> new LinkedHashMap<>()).put(++numbers, d);
+        }
         changed();
     }
 
