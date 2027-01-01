@@ -24,6 +24,8 @@ const CLOSEST = 0.05, SPACING = 6;
 const ROOM = 0.04;
 /** Half the width of the arrow for a fill, and its colors, which are those of the ladder's orders. */
 const ARROW = 5, BOUGHT = '#176f2c', SOLD = '#a02020';
+/** The size of all text that the library draws, and the height that this gives a price on the scale, in pixels. */
+const TEXT = 11, LABEL = TEXT * 17 / 12;
 /** Empty places after the newest candle. */
 const AFTER = 6;
 
@@ -69,6 +71,12 @@ let filled = new Map();
 let found = [];
 /** Their color, and whether the user still has to save them. */
 let foundInk = '#c9d147', offered = false;
+/** The highest and the lowest price of the candles in view, or nothing if they are not marked, and their color, or null. */
+let edges = [], edgeInk = null;
+/** A level that the app found has no line of its own this close to one of them, as a part of the price. */
+let beside = 0;
+/** The prices of levels that are not on the scale, because it has no room for them. */
+let crowded = [];
 /** Where the chart is gray, because it is outside regular hours: from one place to another, also in the middle of a candle. */
 let outside = [];
 let lines = [];
@@ -161,7 +169,7 @@ function setup(chosen, newHeights) {
         // Otherwise the candles cover the lines of the studies while the mouse is on them.
         hoveredSeriesOnTop: false,
         layout: {
-            background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: 11, fontFamily: '-apple-system, sans-serif',
+            background: {color: '#0d1117'}, textColor: '#8b949e', fontSize: TEXT, fontFamily: '-apple-system, sans-serif',
             panes: {separatorColor: FRAME, separatorHoverColor: 'rgba(139, 148, 158, 0.2)'},
         },
         // See-through, so that it also shows on the gray background.
@@ -193,7 +201,7 @@ function setup(chosen, newHeights) {
     };
 
     labels = [];
-    const label = (series, value, color) => labels.push({value, color, shown: null,
+    const label = (series, value, color) => labels.push({series, value, color, shown: null,
         line: series.createPriceLine({price: 0, title: '', lineVisible: false, axisLabelVisible: false})});
     // From back to front.
     parts = [];
@@ -269,6 +277,7 @@ function setup(chosen, newHeights) {
         remember();
         pointAt(near);
         bar();
+        findEdges();
         tell();
     });
     // Also when the prices get longer. The library would move the first candles out of view.
@@ -287,12 +296,13 @@ function setup(chosen, newHeights) {
         bar();
         tell();
     });
-    mark(marks);
     tags = [];
     foundTags = [];
+    edgeTags = [];
     candles.attachPrimitive(arrows);
     candles.attachPrimitive(sketch);
     chart.panes().forEach((pane, i) => pane.attachPrimitive({paneViews: () => i === 0 ? [shade, bands, foundLines] : [shade]}));
+    mark(marks);
 }
 
 /** Changes the line of one kind of study, in pixels. */
@@ -448,12 +458,17 @@ function show(all, isIntraday, decimals, jump, earlier, later, seconds) {
     remember();
     go(true);
     putBack(held);
+    if (jump) {
+        // Those of another stock or timeframe.
+        edges = [];
+    }
     refresh();
     tell();
     legend();
     // Once more when the panes have their heights and the view has moved.
     requestAnimationFrame(() => {
         putBack(cross);
+        findEdges();
         legend();
     });
 }
@@ -704,6 +719,7 @@ function update(changed) {
         }
     }
     pointAt(near);
+    findEdges();
     legend();
 }
 
@@ -827,12 +843,13 @@ const bands = {
     })}),
 };
 
-/** Prices to mark: [price, color, title]. */
+/** Prices to mark: [price, color, title, and true for a key level]. */
 function mark(prices) {
     lines.forEach(l => candles.removePriceLine(l));
     marks = prices;
     lines = prices.map(([price, color, title, faint]) =>
         candles.createPriceLine({price, color, title, lineWidth: 1, lineStyle: faint ? L.LineStyle.SparseDotted : L.LineStyle.Dashed, axisLabelVisible: true}));
+    refresh();
 }
 
 function fill(all) {
@@ -915,22 +932,111 @@ const arrows = {
     }],
 };
 
-/** From the app: the levels that it found, in this color. Dashed until the user saves them. */
-function levels(all, color, isOffer) {
+/**
+ * From the app: the levels that it found, in this color. Dashed until the user saves them.
+ * Then the color for the highest and the lowest price in view, or null without them, and how far the levels stay away from those.
+ */
+function levels(all, color, isOffer, edgeColor = null, apart = 0) {
     found = all;
     foundInk = color;
     offered = isOffer;
+    edgeInk = edgeColor;
+    beside = apart;
+    findEdges();
     refresh();
+}
+
+/** Looks for the highest and the lowest price in view again, after the view or a candle in it has changed. */
+function findEdges() {
+    const [first, last] = edgeInk ? inView() : [0, -1];
+    let high = -Infinity, low = Infinity;
+    for (let i = first; i <= last; i++) {
+        high = Math.max(high, rows[i][HIGH]);
+        low = Math.min(low, rows[i][LOW]);
+    }
+    const now = high < low ? [] : [high, low];
+    if (now.join() !== edges.join()) {
+        edges = now;
+        refresh();
+    }
+}
+
+/** Prices have at most 4 digits. */
+const isSame = (a, b) => Math.abs(a - b) < 0.00005;
+
+/** Those of the found levels that have a line. The high and the low in view take the place of those of the whole chart, so there are never two. */
+const foundHere = () => offered || edges.length === 0 ? found : found.filter(([, price, title]) =>
+    !title && !edges.some(e => Math.abs(e - price) <= beside * Math.max(e, price)));
+
+/** How far the library pushes prices at these heights beyond the ends of the scale, in pixels. It keeps them apart in this way, upward and downward from a price that it starts at. */
+function pushedOut(places, start, height) {
+    const half = Math.floor(LABEL / 2), clamp = y => y > -half && y < half ? half : y > height - half && y < height + half ? height - half : y;
+    const all = places.map(y => ({y, at: clamp(y)}));
+    const up = all.filter(l => l.y <= start).sort((a, b) => b.y - a.y), down = all.filter(l => l.y > start);
+    if (up.length && down.length) {
+        down.push(up[0]);
+    }
+    down.sort((a, b) => a.y - b.y);
+    for (const [list, by] of [[up, -1], [down, 1]]) {
+        // The free room before the group that is being stacked. Only as much of it can be used.
+        let first = 0, free = list.length ? Math.max(0, by * (list[0].at - height / 2) - LABEL / 2 * by) : 0;
+        for (let i = 1; i < list.length; i++) {
+            const gap = by * (list[i].at - list[i - 1].at) - LABEL;
+            if (gap >= 0) {
+                first = i;
+                free = gap;
+                continue;
+            }
+            list[i].at = list[i - 1].at + by * LABEL;
+            const end = list[i].at + by * LABEL / 2, out = Math.min(free, by > 0 ? end - height : -1 - end);
+            if (out > 0) {
+                list.slice(first).forEach(l => l.at -= by * out);
+                free -= out;
+            }
+        }
+    }
+    return all.filter(l => l.y >= 0 && l.y <= height).reduce((sum, l) => sum + Math.max(0, half - l.at, l.at + half - height), 0);
+}
+
+/**
+ * With too many prices on the scale, the outermost ones are out of sight, and those are the high and the low. So where there is
+ * no room, levels only have their line: first those that the app found, and those that are far from the latest price.
+ */
+function makeRoom(height) {
+    const y = price => candles.priceToCoordinate(price), latest = y(rows[rows.length - 1][CLOSE]);
+    const start = parts[0].old.lastValueData(false), from = start.noData ? 0 : y(start.price);
+    const others = [...labels.filter(l => l.series === candles).map(l => l.line), ...edgeTags, ...lines].map(l => l.options());
+    const taken = others.filter(o => o.axisLabelVisible).map(o => y(o.price)).concat(cut ? [] : latest);
+    const byDistance = prices => prices.sort((a, b) => Math.abs(y(a) - latest) - Math.abs(y(b) - latest));
+    const now = [];
+    let out = pushedOut(taken, from, height);
+    for (const price of [...byDistance(visible().filter(s => !s.ends).map(s => s.price)), ...byDistance(foundHere().map(l => l[1]))]) {
+        const more = pushedOut([...taken, y(price)], from, height);
+        // The one that the user is moving always has its price.
+        if (more > out && !(draft && draft.price === price) && !(drag && drag.shape.price === price)) {
+            now.push(price);
+        } else {
+            taken.push(y(price));
+            out = more;
+        }
+    }
+    if (now.join() !== crowded.join()) {
+        crowded = now;
+        requestAnimationFrame(refresh);
+    }
 }
 
 /** A line for each of them behind the candles, from the candle that got there first. */
 const foundLines = {
     zOrder: () => 'bottom',
     renderer: () => ({draw: target => target.useMediaCoordinateSpace(({context, mediaSize}) => {
+        if (rows.length > 0) {
+            makeRoom(mediaSize.height);
+        }
         context.strokeStyle = foundInk;
         context.lineWidth = offered ? 1.5 : 1;
         context.setLineDash(offered ? [7, 4] : []);
-        for (const [time, price] of found) {
+        for (const [time, price] of foundHere()) {
             // That candle can be before all rows of the page. Then the line comes from the left edge.
             const place = later(time - 1), x = rows.length === 0 ? null : Math.max(0, chart.timeScale().logicalToCoordinate(place)), y = candles.priceToCoordinate(price);
             if (place < rows.length && y !== null && x < mediaSize.width) {
@@ -945,8 +1051,8 @@ const foundLines = {
 
 // What the user drew. The app keeps it, so each change goes there, and comes back with all shapes.
 
-/** The price of each level on the scale, and of those that the app found. */
-let tags = [], foundTags = [];
+/** The price of each level on the scale, of those that the app found, and of the highest and the lowest price in view. */
+let tags = [], foundTags = [], edgeTags = [];
 
 /** Draws all shapes in front of the candles. */
 const sketch = {
@@ -981,8 +1087,21 @@ function tag(on, all) {
 }
 
 function refresh() {
-    tag(tags, visible().filter(s => !s.ends).map(({price}) => ({price, color: ink, axisLabelTextColor: onInk, title: ''})));
-    tag(foundTags, rows.length === 0 ? [] : found.map(([, price, title]) => ({price, title, color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk})));
+    tag(tags, visible().filter(s => !s.ends).map(({price}) => ({price, color: ink, axisLabelTextColor: onInk, title: '', axisLabelVisible: !crowded.includes(price)})));
+    tag(foundTags, rows.length === 0 ? [] : foundHere().map(([, price, title]) => ({
+        price, title, color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk, axisLabelVisible: !crowded.includes(price),
+    })));
+    // The highest price in view is often that of today, too. Then one line has both names, as on the ladder.
+    tag(edgeTags, rows.length === 0 ? [] : edges.map((price, i) => ({
+        price, title: [i === 0 ? 'VIEW HIGH' : 'VIEW LOW', ...marks.filter(m => m[3] && isSame(m[0], price)).map(m => m[2])].join(', '),
+        color: edgeInk, lineVisible: true, lineWidth: 1, lineStyle: L.LineStyle.SparseDotted,
+    })));
+    marks.forEach(([price, , , isKey], i) => {
+        const own = !(isKey && edgeTags.length > 0 && edges.some(e => isSame(e, price)));
+        if (lines[i].options().lineVisible !== own) {
+            lines[i].applyOptions({lineVisible: own, axisLabelVisible: own});
+        }
+    });
     if (sketch.redraw) {
         sketch.redraw();
     }

@@ -480,7 +480,9 @@ final class ChartPane extends DockedPane {
         }
         ArrayNode all = Json.MAPPER.createArrayNode();
         shown.forEach(l -> all.addArray().add(shownTime(l.time())).add((double) l.price() / Px.DOLLAR).add(l.kind() == Pivots.Kind.TURN ? "" : l.kind().name()));
-        String text = all + ",'" + (offer != null ? drawings.color() : StudyMenu.color(Study.PIVOTS)) + "'," + (offer != null);
+        // The highest and the lowest price in view are key levels too. Only the page knows them while the user moves the chart.
+        String text = all + ",'" + (offer != null ? drawings.color() : StudyMenu.color(Study.PIVOTS)) + "'," + (offer != null)
+                + "," + (drawings.showsKeyLevels() ? "'" + Look.KEY_LEVEL + "'" : "null") + "," + pivots.beside();
         if (!text.equals(drawnLevels)) {
             drawnLevels = text;
             call("levels", text);

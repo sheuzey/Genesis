@@ -173,6 +173,69 @@ class ChartPageTest {
         assertEquals(0, ask("foundTags.length"));
     }
 
+    private static final String KEY = "edgeTags.map(t => t.options().title + ' ' + t.options().price).join('; ')";
+
+    @Test
+    void theHighAndTheLowAreThoseOfTheCandlesInView() throws Exception {
+        open(200);
+        // The price rises to 150 at candle 20 and falls to 50 at candle 100.
+        ask("""
+                const peaks = all(200);
+                peaks[20][2] = 150;
+                peaks[100][3] = 50;
+                peaks[180][2] = 120;
+                show(peaks.slice(), true, 2, true, 0, 0);
+                levels([], '#c9d147', false, '#79c0ff', 0.01)""");
+        until("both", () -> ask(KEY).equals("VIEW HIGH 150; VIEW LOW 50"));
+        assertEquals(true, ask("edgeTags.every(t => t.options().lineVisible && t.options().axisLabelVisible)"));
+        ask("chart.timeScale().setVisibleLogicalRange({from: 50, to: 150})");
+        until("the peak is out of view", () -> ask(KEY).equals("VIEW HIGH 102; VIEW LOW 50"));
+        ask("chart.timeScale().setVisibleLogicalRange({from: 150, to: 199})");
+        until("the low is, too", () -> ask(KEY).equals("VIEW HIGH 120; VIEW LOW 98"));
+        ask("update([[1000000 + 60 * 199, 100, 130, 98, 101, 1000, 0, 1]])");
+        assertEquals("VIEW HIGH 130; VIEW LOW 98", ask(KEY), "the newest candle counts at once");
+        ask("setup(studies, heights); show(peaks, true, 2, false, 0, 0)");
+        until("a new chart keeps the view and has them", () -> ask(KEY).equals("VIEW HIGH 120; VIEW LOW 98"));
+        ask("levels([], '#c9d147', false, null, 0.01)");
+        assertEquals("", ask(KEY), "the key levels are off");
+    }
+
+    @Test
+    void onePriceHasOneLineWithAllItsNames() throws Exception {
+        open(200);
+        String lines = "lines.map(l => l.options().title + ' ' + l.options().lineVisible + ' ' + l.options().axisLabelVisible).join('; ')";
+        String found = "foundTags.map(t => t.options().price).join()";
+        ask("levels([[1000000, 98, 'LOW'], [1000000, 98.4, ''], [1000000, 100, ''], [1000000, 102.5, 'HIGH']], '#c9d147', false, '#79c0ff', 0.01)");
+        until("them", () -> ask(KEY).equals("VIEW HIGH 102; VIEW LOW 98"));
+        assertEquals("100", ask(found), "the low in view has one line for its area, and the high of the chart is not in view");
+        ask("mark([[102, '#79c0ff', 'DAY HIGH', true], [101, '#79c0ff', 'PREV CLOSE', true], [98, '#d29922', 'AVG 100']])");
+        assertEquals("VIEW HIGH, DAY HIGH 102; VIEW LOW 98", ask(KEY));
+        assertEquals("DAY HIGH false false; PREV CLOSE true true; AVG 100 true true", ask(lines), "an order or a position always has its own");
+        ask("update([[1000000 + 60 * 199, 100, 103, 98, 101, 1000, 0, 1]])");
+        assertEquals("VIEW HIGH 103; VIEW LOW 98", ask(KEY));
+        assertEquals("DAY HIGH true true; PREV CLOSE true true; AVG 100 true true", ask(lines));
+        // What the user can save is all there.
+        ask("levels([[1000000, 98, 'LOW'], [1000000, 98.4, '']], '#bc8cff', true, '#79c0ff', 0.01)");
+        assertEquals("98,98.4", ask(found));
+    }
+
+    /** With more prices than the scale has room for, the library pushes the outermost out of sight. */
+    @Test
+    void theFoundLevelsMakeRoomForTheHighAndTheLow() throws Exception {
+        open(200);
+        ask("const many = [98.5, 99, 99.5, 100.5, 101, 101.5].map(p => [1000000, p, ''])");
+        ask("levels(many, '#c9d147', false, '#79c0ff', 0)");
+        String labeled = "foundTags.filter(t => t.options().axisLabelVisible).length";
+        ask("chart.timeScale().applyOptions({rightOffset: 7})");
+        until("room for all", () -> ask(labeled).equals(6));
+        Fx.run(() -> stage.setHeight(200));
+        until("fewer on a small chart", () -> (int) ask(labeled) < 6);
+        assertEquals(6, ask("foundHere().length"), "they keep their lines");
+        assertEquals(true, ask("edgeTags.every(t => t.options().axisLabelVisible)"));
+        Fx.run(() -> stage.setHeight(500));
+        until("room again", () -> ask(labeled).equals(6));
+    }
+
     @Test
     void eachFillIsOnItsCandle() throws Exception {
         open(200);

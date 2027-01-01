@@ -152,6 +152,28 @@ class ChartPaneTest {
     }
 
     @Test
+    void theKeyLevelsMarkTheHighAndTheLowInView() throws Exception {
+        open(Study.DEFAULT);
+        assertEquals("", ask("edges.join()"), "they are switched off");
+        Fx.run(() -> drawings.showKeyLevels(true));
+        until("all of the chart", () -> {
+            frame();
+            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().map(l => l[1]).join()").equals("104.97,120.03");
+        });
+        ask("chart.timeScale().setVisibleLogicalRange({from: 22, to: 28})");
+        until("only what is in view", () -> {
+            frame();
+            return !ask("edges.join()").equals("140.03,89.97");
+        });
+        assertEquals(ask("[Math.max(...rows.slice(22, 29).map(r => r[HIGH])), Math.min(...rows.slice(22, 29).map(r => r[LOW]))].join()"), ask("edges.join()"));
+        Fx.run(() -> drawings.showKeyLevels(false));
+        until("nothing", () -> {
+            frame();
+            return ask("edges.join()").equals("");
+        });
+    }
+
+    @Test
     void generatedLevelsAreOnlyKeptOnceTheyAreSaved() throws Exception {
         open(List.of(Study.VOLUME));
         assertEquals("", ask(FOUND), "the study is off");

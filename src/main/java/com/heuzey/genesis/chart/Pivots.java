@@ -108,7 +108,12 @@ public record Pivots(List<Level> levels, double apart) {
 
     /** Those without one of these prices right next to them. The high and the low are only left out if it is exactly theirs. */
     public List<Level> without(Collection<Long> prices) {
-        return levels.stream().filter(l -> prices.stream().noneMatch(p -> p == l.price || l.kind == Kind.TURN && isNear(p, l.price, apart / 2))).toList();
+        return levels.stream().filter(l -> prices.stream().noneMatch(p -> p == l.price || l.kind == Kind.TURN && isNear(p, l.price, beside()))).toList();
+    }
+
+    /** How close a turn can be to a price that is marked already, as a part of the price, before it has no line of its own. */
+    public double beside() {
+        return apart / 2;
     }
 
     private static boolean isNear(long a, long b, double apart) {

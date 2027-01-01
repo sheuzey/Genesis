@@ -63,8 +63,9 @@ final class StudyMenu extends MenuButton {
         });
         keyLevels.setGraphic(new Rectangle(12, 3, Color.web(Look.KEY_LEVEL)));
         keyLevels.setTooltip(new Tooltip("""
-                The high and low of pre-market, the high of today, and the high, low and close of the day before.
-                On all charts and ladders."""));
+                The highest and the lowest price of the candles in view, which change as you scroll and zoom.
+                Also the high and low of pre-market, the high of today and the close of the day before.
+                On all charts, and on the ladders without those of the view."""));
         keyLevels.setOnAction(e -> drawings.showKeyLevels(keyLevels.isSelected()));
         trades.setGraphic(new Polygon(1, 9, 6, 0, 11, 9));
         trades.getGraphic().setStyle("-fx-fill: " + Look.GOOD + ";");

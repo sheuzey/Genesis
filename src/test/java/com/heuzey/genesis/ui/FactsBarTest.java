@@ -55,7 +55,7 @@ class FactsBarTest {
         }));
         List.of("first", "second").forEach(time -> {
             try {
-                Fx.run(() -> bar[0].show("TEST", top, new KeyLevels(0, 0, 0, 0, 0, 20_000), usual, limits, false));
+                Fx.run(() -> bar[0].show("TEST", top, new KeyLevels(0, 0, 0, 20_000), usual, limits, false));
                 until("the facts", () -> List.of(facts.shares("TEST"), facts.shorts("TEST"), facts.split("TEST"), facts.dilution("TEST")).stream().noneMatch(f -> f.state() == StockFacts.State.LOADING));
             } catch (Exception e) {
                 throw new IllegalStateException(e);
@@ -107,7 +107,7 @@ class FactsBarTest {
             box.applyCss();
             box.layout();
             double empty = bar.view().getHeight();
-            bar.show("TEST", top(26_000, 7_500_000), new KeyLevels(0, 0, 0, 0, 0, 20_000), 1, new Limits("TEST", 1_228_000, 1_124_000, Instant.EPOCH), true);
+            bar.show("TEST", top(26_000, 7_500_000), new KeyLevels(0, 0, 0, 20_000), 1, new Limits("TEST", 1_228_000, 1_124_000, Instant.EPOCH), true);
             box.layout();
             assertEquals(empty, bar.view().getHeight());
             assertTrue(empty > 30 && empty < 80, "two lines in a narrow window, but is " + empty);

@@ -23,8 +23,8 @@ class KeyLevelsTest {
                 bar("2026-01-05T14:30:00Z", 70, 30), bar("2026-01-05T20:59:00Z", 72, 60), bar("2026-01-05T21:00:00Z", 90, 20));
         List<Bar> before = List.of(bar("2026-01-01T05:00:00Z", 10, 9), bar("2026-01-02T05:00:00Z", 48, 41));
         KeyLevels levels = KeyLevels.of(MONDAY, today, before);
-        assertEquals(new KeyLevels(55, 40, 72, 48, 41, 48), levels);
-        assertEquals(List.of("PM HIGH", "PM LOW", "DAY HIGH", "PREV HIGH", "PREV LOW", "PREV CLOSE"), levels.all().stream().map(KeyLevels.Level::name).toList());
+        assertEquals(new KeyLevels(55, 40, 72, 48), levels);
+        assertEquals(List.of("PM HIGH", "PM LOW", "DAY HIGH", "PREV CLOSE"), levels.all().stream().map(KeyLevels.Level::name).toList());
     }
 
     @Test

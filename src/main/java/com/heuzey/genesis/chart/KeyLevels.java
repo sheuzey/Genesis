@@ -13,16 +13,16 @@ import static com.heuzey.genesis.feed.FeedInfo.MARKET;
 
 /**
  * Prices of today and the trading day before that many traders watch: a stock often turns there, or runs once it is past one.
+ * A chart also marks the highest and the lowest price in view, which it finds itself.
  * In {@link com.heuzey.genesis.feed.Px} units, and 0 while they are not known.
  *
  * @param preHigh     the highest price of pre-market, from 4 AM until the opening
  * @param dayHigh     the highest price of today's regular hours
- * @param highBefore  of the regular hours of the day before, like the other two
- * @param closeBefore what the change in percent counts from
+ * @param closeBefore of the regular hours of the day before. It is what the change in percent counts from
  */
-public record KeyLevels(long preHigh, long preLow, long dayHigh, long highBefore, long lowBefore, long closeBefore) {
+public record KeyLevels(long preHigh, long preLow, long dayHigh, long closeBefore) {
 
-    public static final KeyLevels NONE = new KeyLevels(0, 0, 0, 0, 0, 0);
+    public static final KeyLevels NONE = new KeyLevels(0, 0, 0, 0);
     /** Trades in the night are few and often far from the market. */
     private static final LocalTime PRE_MARKET = LocalTime.of(4, 0);
 
@@ -52,14 +52,14 @@ public record KeyLevels(long preHigh, long preLow, long dayHigh, long highBefore
             }
         }
         Bar last = before == null || before.isEmpty() ? null : before.getLast();
-        return new KeyLevels(preHigh, preLow, dayHigh, last == null ? 0 : last.high(), last == null ? 0 : last.low(), last == null ? 0 : last.close());
+        return new KeyLevels(preHigh, preLow, dayHigh, last == null ? 0 : last.close());
     }
 
     /** Those that are known. */
     public List<Level> all() {
         List<Level> levels = new ArrayList<>();
         for (Level l : new Level[]{new Level("PM HIGH", preHigh), new Level("PM LOW", preLow), new Level("DAY HIGH", dayHigh),
-                new Level("PREV HIGH", highBefore), new Level("PREV LOW", lowBefore), new Level("PREV CLOSE", closeBefore)}) {
+                new Level("PREV CLOSE", closeBefore)}) {
             if (l.price > 0) {
                 levels.add(l);
             }
