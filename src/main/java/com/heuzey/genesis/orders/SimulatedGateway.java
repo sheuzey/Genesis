@@ -165,6 +165,7 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     private String rejectNext;
     private Runnable beforeNextCancel;
     private Runnable beforeNextOrder;
+    private Runnable beforeNextFind;
 
     /**
      * @param delay        how long each request takes
@@ -335,6 +336,10 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
         beforeNextOrder = action;
     }
 
+    synchronized void beforeNextFind(Runnable action) {
+        beforeNextFind = action;
+    }
+
     @Override
     public Result place(OrderRequest request) {
         return take(null, request);
@@ -402,9 +407,19 @@ public final class SimulatedGateway implements OrderGateway, AccountFeed {
     }
 
     @Override
-    public synchronized Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) {
-        return all.values().stream().filter(w -> w.request.equals(request) && !w.entered.isBefore(sentAt) && !known.contains(w.id))
-                .map(w -> w.id).findFirst();
+    public Optional<String> find(OrderRequest request, Instant sentAt, Set<String> known) {
+        Runnable before;
+        synchronized (this) {
+            before = beforeNextFind;
+            beforeNextFind = null;
+        }
+        if (before != null) {
+            before.run();
+        }
+        synchronized (this) {
+            return all.values().stream().filter(w -> w.request.equals(request) && !w.entered.isBefore(sentAt) && !known.contains(w.id))
+                    .map(w -> w.id).findFirst();
+        }
     }
 
     /** False if it was not working. */
