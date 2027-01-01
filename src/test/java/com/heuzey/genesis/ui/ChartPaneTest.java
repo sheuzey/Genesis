@@ -5,9 +5,12 @@ import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Drawing;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.chart.Pivots;
+import com.heuzey.genesis.chart.Span;
+import com.heuzey.genesis.chart.StockDay;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
 import com.heuzey.genesis.feed.Bar;
+import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.PriceHistory;
@@ -29,6 +32,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 import java.util.stream.Stream;
 
 import static com.heuzey.genesis.testing.Wait.until;
@@ -38,18 +42,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChartPaneTest {
 
     private static final long[] CORNERS = {1_000_000, 900_000, 1_200_000, 1_050_000, 1_400_000, 1_280_000};
+    /** Where it turned, and where it began. */
+    private static final List<Long> PRICES = List.of(899_700L, 1_000_300L, 1_049_700L, 1_200_300L, 1_400_300L);
+    private static final String ALL = "89.97,100.03,104.97,120.03,140.03";
+    private static final String BETWEEN = "100.03,104.97,120.03";
 
     @TempDir
     private Path folder;
     private Drawings drawings;
+    private StockDay stock;
     private Candles candles;
+    /** Candles of 5 minutes, of which there are none at first. */
+    private List<Bar> minutes = List.of();
     private ChartPane pane;
     private Stage stage;
 
     private final PriceHistory history = new PriceHistory() {
         @Override
         public List<Bar> minutes(String symbol, int size, Instant from) {
-            return List.of();
+            return minutes.stream().filter(b -> b.time() >= from.getEpochSecond()).toList();
         }
 
         @Override
@@ -83,13 +94,19 @@ class ChartPaneTest {
     void start() {
         drawings = new Drawings(folder.resolve("drawings.json"), "real");
         drawings.showKeyLevels(false);
-        candles = new Candles("AAPL", history, null);
+        stock = new StockDay(LadderPaneTest.noTrades(), DepthFeed.none(""), history);
+        stock.load("AAPL");
+        candles = stock.candles();
         candles.onState(new FeedEvent.State(FeedEvent.Status.LIVE, "", Instant.now()));
     }
 
     private void open(List<Study> studies) throws Exception {
+        open(new ChartSetup(Timeframe.DAY, studies));
+    }
+
+    private void open(ChartSetup setup) throws Exception {
         Fx.run(() -> {
-            pane = new ChartPane(new ChartSetup(Timeframe.DAY, studies), drawings, p -> {
+            pane = new ChartPane(setup, drawings, p -> {
             }, p -> {
             }, page -> {
             });
@@ -112,7 +129,7 @@ class ChartPaneTest {
 
     private void frame() {
         assertDoesNotThrow(() -> Fx.run(() -> {
-            candles.tick(List.of(pane.wanted()));
+            stock.tick(List.of(pane.wanted()), false);
             pane.frame(System.nanoTime(), "[]", "[]");
         }));
     }
@@ -134,25 +151,83 @@ class ChartPaneTest {
         return answer[0];
     }
 
-    private static final String FOUND = "found.map(l => l[1] + l[0]).join()";
+    private static final String FOUND = "found.slice().sort((a, b) => a - b).join()";
+    /** Those that the user can save. */
+    private static final String OFFERED = "drawn.filter(s => s.offered).map(s => s.price).sort((a, b) => a - b).join()";
+
+    private void untilFound(String prices) throws Exception {
+        until(prices + " on the page", () -> {
+            frame();
+            return ask(FOUND).equals(prices);
+        });
+    }
 
     @Test
-    void theStudyShowsTheHighTheLowAndTheTurns() throws Exception {
+    void theStudyShowsTheTurnsAndTheLadderHasTheSame() throws Exception {
         open(Study.DEFAULT);
-        until("them on the page", () -> {
-            frame();
-            return ask(FOUND).equals("LOW89.97,104.97,120.03,HIGH140.03");
-        });
-        assertEquals(false, ask("offered"));
+        untilFound(ALL);
         List<Pivots.Level> ladder = new ArrayList<>();
         Fx.run(() -> ladder.addAll(pane.study().levels()));
-        assertEquals(List.of(899_700L, 1_049_700L, 1_200_300L, 1_400_300L), ladder.stream().map(Pivots.Level::price).toList(), "the same for the ladder");
+        assertEquals(PRICES, ladder.stream().map(Pivots.Level::price).sorted().toList());
         // A level of the user is not marked twice.
         Fx.run(() -> drawings.add("AAPL", new Drawing.Level(1_200_300)));
-        until("the next frame", () -> {
+        untilFound(ALL.replace("120.03,", ""));
+    }
+
+    @Test
+    void theyGoBackToTheBeginningHoweverFarBackTheChartGoes() throws Exception {
+        open(Study.DEFAULT);
+        untilFound(ALL);
+        // There are no candles of 5 minutes at all.
+        click("5m");
+        untilFound(ALL);
+        Fx.run(() -> assertTrue(pane.study().levels().stream().allMatch(l -> l.name().equals("PIVOT 1D"))));
+        until("the button", () -> {
             frame();
-            return ask(FOUND).equals("LOW89.97,104.97,HIGH140.03");
+            return !button("Generate levels").isDisabled();
         });
+        click("Generate levels");
+        assertEquals(ALL, ask(OFFERED));
+    }
+
+    /** What the study finds in candles of 5 minutes on a chart that goes back this far. */
+    private List<Pivots.Level> study(Span span) throws Exception {
+        open(new ChartSetup(Timeframe.M5, Study.DEFAULT).with(span));
+        List<Pivots.Level> found = new ArrayList<>();
+        until("levels from both", () -> {
+            frame();
+            found.clear();
+            assertDoesNotThrow(() -> Fx.run(() -> found.addAll(pane.study().levels())));
+            return Stream.of(Timeframe.DAY, Timeframe.M5).allMatch(t -> found.stream().anyMatch(l -> l.from().contains(t)));
+        });
+        close();
+        start();
+        return found;
+    }
+
+    @Test
+    void aChartOfOneDayHasTheSameLevelsAsOneOfManyDays() throws Exception {
+        // For 40 days the price goes up and down between $127 and $133, each time to another price.
+        Random random = new Random(1);
+        List<Bar> bars = new ArrayList<>();
+        long price = 1_300_000;
+        LocalDate today = LocalDate.now(FeedInfo.MARKET);
+        for (int day = 40; day > 0; day--) {
+            long opens = today.minusDays(day).atTime(9, 30).atZone(FeedInfo.MARKET).toEpochSecond();
+            long goal = price;
+            for (int i = 0; i < 78; i++) {
+                if (i % 13 == 0) {
+                    goal = 1_270_000 + random.nextInt(60_000);
+                }
+                long close = price + (goal - price) / 4;
+                bars.add(Bar.of(opens + i * 300L, price, Math.max(price, close) + 300, Math.min(price, close) - 300, close, 1_000));
+                price = close;
+            }
+        }
+        minutes = bars;
+        List<Pivots.Level> usual = study(Span.usual(Timeframe.M5));
+        assertEquals(usual, study(Span.DAYS_1));
+        assertEquals(usual, study(Span.DAYS_30));
     }
 
     @Test
@@ -162,7 +237,7 @@ class ChartPaneTest {
         Fx.run(() -> drawings.showKeyLevels(true));
         until("all of the chart", () -> {
             frame();
-            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().map(l => l[0]).join()").equals("104.97,120.03");
+            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().sort((a, b) => a - b).join()").equals(BETWEEN);
         });
         ask("chart.timeScale().setVisibleLogicalRange({from: 22, to: 28})");
         until("only what is in view", () -> {
@@ -182,41 +257,82 @@ class ChartPaneTest {
         open(List.of(Study.VOLUME));
         assertEquals("", ask(FOUND), "the study is off");
         click("Generate levels");
-        assertEquals("LOW89.97,104.97,120.03,HIGH140.03", ask(FOUND));
-        assertEquals(true, ask("offered"));
-        Fx.run(() -> assertEquals(Pivots.NONE, pane.study(), "not on the ladder before they are saved"));
+        assertEquals(ALL, ask(OFFERED));
+        Fx.run(() -> assertEquals(List.of(), pane.study().levels(), "not on the ladder before they are saved"));
         assertNull(button("Generate levels"));
         assertEquals(List.of(), drawings.levels("AAPL"));
         click("Discard");
-        assertEquals("", ask(FOUND));
+        assertEquals("", ask(OFFERED));
         assertEquals(List.of(), drawings.levels("AAPL"));
         click("Generate levels");
-        click("Save 4 levels");
-        List<Long> saved = List.of(899_700L, 1_049_700L, 1_200_300L, 1_400_300L);
-        assertEquals(saved, drawings.levels("AAPL"));
-        assertEquals(saved, new Drawings(folder.resolve("drawings.json"), "real").levels("AAPL"), "also at the next launch");
-        assertEquals("", ask(FOUND));
-        assertEquals("89.97,104.97,120.03,140.03", ask("drawn.map(s => s.price).join()"), "now they are the user's own");
+        click("Save " + PRICES.size() + " levels");
+        assertEquals(PRICES, saved(drawings));
+        assertEquals(PRICES, saved(new Drawings(folder.resolve("drawings.json"), "real")), "also at the next launch");
+        assertEquals("", ask(OFFERED));
+        assertEquals(PRICES.size(), ask("drawn.length"), "now they are the user's own");
         // Nothing is there twice.
         click("Generate levels");
         assertTrue(button("No new levels").isDisabled());
         click("Discard");
-        assertEquals(saved, drawings.levels("AAPL"));
+        assertEquals(PRICES, saved(drawings));
+    }
+
+    private static List<Long> saved(Drawings drawings) {
+        return drawings.levels("AAPL").stream().sorted().toList();
+    }
+
+    /** What the page does when the user is done with the mouse at the level that was found at this price. */
+    private void tell(String what, double price, String rest) {
+        ask("alert('drawing " + what + " ' + drawn.find(s => s.offered && s.price === " + price + ").id + '" + rest + "')");
+        frame();
     }
 
     @Test
-    void anotherTimeframeOrStockPutsThemAway() throws Exception {
+    void theUserMovesRemovesAndSavesSingleOnesOfThem() throws Exception {
         open(List.of(Study.VOLUME));
         click("Generate levels");
-        click("5m");
-        assertNull(button("Save"));
-        assertNull(button("Generate"), "they come from daily candles");
-        click("1D");
-        until("the levels", () -> {
-            frame();
-            return !button("Generate levels").isDisabled();
-        });
+        int count = PRICES.size();
+        tell("level", 120.03, " 121.5000");
+        tell("remove", 89.97, "");
+        assertEquals(ALL.replace("89.97,", "").replace("120.03", "121.5"), ask(OFFERED));
+        assertEquals(List.of(), saved(drawings), "nothing is saved yet");
+        assertNotNull(button("Save " + (count - 1) + " levels"));
+        tell("keep", 121.5, "");
+        assertEquals(List.of(1_215_000L), saved(drawings));
+        assertEquals(1, ask("drawn.filter(s => !s.offered).length"));
+        // The user's own and the offered ones do not get mixed up.
+        ask("alert('drawing remove ' + drawn.find(s => !s.offered).id)");
+        frame();
+        assertEquals(List.of(), saved(drawings));
+        click("Save " + (count - 2) + " levels");
+        assertEquals(PRICES.stream().filter(p -> p != 899_700 && p != 1_200_300).toList(), saved(drawings));
+    }
+
+    @Test
+    void afterTheLastOfThemTheButtonIsBack() throws Exception {
+        open(List.of(Study.VOLUME));
         click("Generate levels");
+        for (long price : PRICES) {
+            assertNull(button("Generate"));
+            tell(price == 1_400_300 ? "keep" : "remove", price / 10_000.0, "");
+        }
+        assertNull(button("Save"));
+        assertNotNull(button("Generate levels"));
+        assertEquals(List.of(1_400_300L), saved(drawings));
+    }
+
+    @Test
+    void theyStayWithAnotherTimeframeButNotWithAnotherStock() throws Exception {
+        open(List.of(Study.VOLUME));
+        click("Generate levels");
+        tell("remove", 89.97, "");
+        click("5m");
+        assertNotNull(button("Save"), "what the user changed is not lost");
+        click("1D");
+        until("them again", () -> {
+            frame();
+            return ask(OFFERED).equals(ALL.replace("89.97,", ""));
+        });
         Fx.run(() -> pane.show(null));
         assertNull(button("Save"));
         assertTrue(button("Generate levels").isDisabled());

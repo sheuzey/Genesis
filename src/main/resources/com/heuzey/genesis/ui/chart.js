@@ -67,10 +67,11 @@ let marks = [];
 let fills = [];
 /** The same by the place of their row, added up for each side: {bought, sold}, each with shares and the average price, or null. */
 let filled = new Map();
-/** The levels that the app found: the price, and HIGH, LOW or nothing. */
+/** The prices of the levels that the app found, the strongest first. */
 let found = [];
-/** Their color, and whether the user still has to save them. */
-let foundInk = '#c9d147', offered = false;
+let foundInk = '#c9d147';
+/** Those that had a place on the scale at the last {@link refresh}. */
+let tagged = [];
 /** The highest and the lowest price of the candles in view, or nothing if they are not marked, and their color, or null. */
 let edges = [], edgeInk = null;
 /** A level that the app found has no line of its own this close to one of them, as a part of the price. */
@@ -88,7 +89,7 @@ let cut = false;
 let telling = null;
 /** The volume's and the MACD's parts of the height, as the app knows them. */
 let heights = {};
-/** What the user drew: an id with a price, or with two ends, each a place among the rows and a price. */
+/** What the user drew: an id with a price, or with two ends, each a place among the rows and a price. And the levels that the app offers and that are not saved yet: those are offered. */
 let drawn = [];
 /** The color of all of it, as the user chose it, and one for text on it. */
 let ink = '#bc8cff', onInk = '#0d1117';
@@ -933,13 +934,12 @@ const arrows = {
 };
 
 /**
- * From the app: the levels that it found, in this color. Dashed until the user saves them.
+ * From the app: the prices of the levels that it found, the strongest first, in this color.
  * Then the color for the highest and the lowest price in view, or null without them, and how far the levels stay away from those.
  */
-function levels(all, color, isOffer, edgeColor = null, apart = 0) {
+function levels(all, color, edgeColor = null, apart = 0) {
     found = all;
     foundInk = color;
-    offered = isOffer;
     edgeInk = edgeColor;
     beside = apart;
     findEdges();
@@ -964,8 +964,22 @@ function findEdges() {
 /** Prices have at most 4 digits. */
 const isSame = (a, b) => Math.abs(a - b) < 0.00005;
 
-/** Those of the found levels that have a line. */
-const foundHere = () => offered ? found : found.filter(([price]) => !edges.some(e => Math.abs(e - price) <= beside * Math.max(e, price)));
+/**
+ * Those of the found levels that have a line. They are from all years of the stock, so from far away many are in the same place.
+ * Then only the strongest has one, and the others come as the user zooms in.
+ */
+function foundHere() {
+    const y = price => candles.priceToCoordinate(price), here = [], taken = edges.map(y);
+    for (const price of found) {
+        const at = y(price);
+        if (edges.some(e => Math.abs(e - price) <= beside * Math.max(e, price)) || taken.some(t => Math.abs(t - at) < LABEL)) {
+            continue;
+        }
+        here.push(price);
+        taken.push(at);
+    }
+    return here;
+}
 
 /** How far the library pushes prices at these heights beyond the ends of the scale, in pixels. It keeps them apart in this way, upward and downward from a price that it starts at. */
 function pushedOut(places, start, height) {
@@ -1009,7 +1023,7 @@ function makeRoom(height) {
     const byDistance = prices => prices.sort((a, b) => Math.abs(y(a) - latest) - Math.abs(y(b) - latest));
     const now = [];
     let out = pushedOut(taken, from, height);
-    for (const price of [...byDistance(visible().filter(s => !s.ends).map(s => s.price)), ...byDistance(foundHere().map(l => l[0]))]) {
+    for (const price of [...byDistance(visible().filter(s => !s.ends).map(s => s.price)), ...byDistance(foundHere())]) {
         const more = pushedOut([...taken, y(price)], from, height);
         // The one that the user is moving always has its price.
         if (more > out && !(draft && draft.price === price) && !(drag && drag.shape.price === price)) {
@@ -1019,7 +1033,7 @@ function makeRoom(height) {
             out = more;
         }
     }
-    if (now.join() !== crowded.join()) {
+    if (now.join() !== crowded.join() || foundHere().join() !== tagged.join()) {
         crowded = now;
         requestAnimationFrame(refresh);
     }
@@ -1033,9 +1047,8 @@ const foundLines = {
             makeRoom(mediaSize.height);
         }
         context.strokeStyle = foundInk;
-        context.lineWidth = offered ? 1.5 : 1;
-        context.setLineDash(offered ? [7, 4] : []);
-        for (const [price] of rows.length > 0 ? foundHere() : []) {
+        context.lineWidth = 1;
+        for (const price of rows.length > 0 ? foundHere() : []) {
             const y = candles.priceToCoordinate(price);
             if (y !== null) {
                 context.beginPath();
@@ -1086,8 +1099,9 @@ function tag(on, all) {
 
 function refresh() {
     tag(tags, visible().filter(s => !s.ends).map(({price}) => ({price, color: ink, axisLabelTextColor: onInk, title: '', axisLabelVisible: !crowded.includes(price)})));
-    tag(foundTags, rows.length === 0 ? [] : foundHere().map(([price, title]) => ({
-        price, title, color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk, axisLabelVisible: !crowded.includes(price),
+    tagged = rows.length === 0 ? [] : foundHere();
+    tag(foundTags, tagged.map(price => ({
+        price, title: '', color: foundInk, axisLabelColor: '#21262d', axisLabelTextColor: foundInk, axisLabelVisible: !crowded.includes(price),
     })));
     // The highest price in view is often that of today, too. Then one line has both names, as on the ladder.
     tag(edgeTags, rows.length === 0 ? [] : edges.map((price, i) => ({
@@ -1160,10 +1174,12 @@ function paint(context, s) {
     const active = s === near || s === draft || drag && s === drag.shape;
     context.strokeStyle = ink;
     context.lineWidth = active ? 2.5 : 1.5;
+    context.setLineDash(s.offered ? [7, 4] : []);
     context.beginPath();
     context.moveTo(...span[0]);
     context.lineTo(...span[1]);
     context.stroke();
+    context.setLineDash([]);
     if (active && s.ends) {
         context.fillStyle = '#0d1117';
         for (const [x, y] of s.ends.map(spot)) {
@@ -1199,8 +1215,10 @@ function shapes(all, color) {
     ink = color;
     const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
     onInk = 0.299 * red + 0.587 * green + 0.114 * blue > 120 ? '#0d1117' : '#ffffff';
-    get('remove').style.background = ink;
-    get('remove').style.color = onInk;
+    for (const button of BUTTONS) {
+        button.style.background = ink;
+        button.style.color = onInk;
+    }
     // The one that the mouse holds stays as the mouse has it.
     drawn = all.map(s => drag && s.id === drag.shape.id ? drag.shape : s);
     pointAt(near && drawn.find(s => s.id === near.id) || null);
@@ -1217,13 +1235,22 @@ function draw(kind) {
     refresh();
 }
 
-/** Marks this shape, and shows the button that removes it next to where the mouse came to it. */
+/** They come beside a shape: one removes it, and the other saves a level that the app offers. */
+const BUTTONS = [get('remove'), get('keep')];
+const isButton = target => BUTTONS.includes(target);
+
+/** How far the mouse is from the nearest of them that is in sight. */
+const toButton = e => Math.min(...BUTTONS.filter(b => b.style.display === 'block').map(b => b.getBoundingClientRect())
+    .map(box => Math.hypot(e.clientX - box.left - 8, e.clientY - box.top - 8)));
+
+/** Marks this shape, and shows its buttons next to where the mouse came to it. */
 function pointAt(s, mouseAt) {
     near = s;
     touched = mouseAt || touched;
     const span = s && !drag && rows.length ? reach(s) : null;
-    const button = get('remove');
-    button.style.display = span ? 'block' : 'none';
+    const [remove, keep] = BUTTONS;
+    remove.style.display = span ? 'block' : 'none';
+    keep.style.display = span && s.offered ? 'block' : 'none';
     if (span) {
         const [[x1, y1], [x2, y2]] = span, at = nearest(span, touched);
         // Beside the line and not on it, where the user takes hold of it to move it. Above it if there is room.
@@ -1232,8 +1259,9 @@ function pointAt(s, mouseAt) {
         const place = by => [at.x + by * right, at.y - by * up];
         const fits = ([x, y]) => x > 8 && y > 8 && x < chart.timeScale().width() - 8;
         const [x, y] = fits(place(18)) ? place(18) : place(-18);
-        button.style.left = x - 8 + 'px';
-        button.style.top = y - 8 + 'px';
+        remove.style.left = x - 8 + 'px';
+        keep.style.left = x - 8 + (x + 32 < chart.timeScale().width() ? 22 : -22) + 'px';
+        remove.style.top = keep.style.top = y - 8 + 'px';
     }
 }
 
@@ -1325,7 +1353,7 @@ const hold = e => {
 
 document.addEventListener('mousedown', e => {
     drew = tool !== null || e.detail > 1 && drew;
-    const at = chart && e.target !== get('remove') ? mouse(e) : null;
+    const at = chart && !isButton(e.target) ? mouse(e) : null;
     if (!at || e.button !== 0) {
         if (tool && e.button === 2) {
             draw(null);
@@ -1352,7 +1380,7 @@ document.addEventListener('mousedown', e => {
 }, true);
 
 document.addEventListener('mousemove', e => {
-    if (!chart || e.target === get('remove')) {
+    if (!chart || isButton(e.target)) {
         return;
     }
     const at = mouse(e, drag || draft);
@@ -1385,13 +1413,12 @@ document.addEventListener('mousemove', e => {
         refresh();
     } else if (e.buttons === 0) {
         const found = at && find(at);
-        const box = get('remove').getBoundingClientRect();
-        const away = Math.hypot(e.clientX - box.left - 8, e.clientY - box.top - 8);
+        const away = toButton(e);
         if (!found && near && away < 22) {
             // On the way to the button.
             return;
         }
-        // The button comes along when the mouse follows a line.
+        // The buttons come along when the mouse follows a line.
         if ((found ? found.shape : null) !== near || found && away > 45) {
             pointAt(found ? found.shape : null, at);
             refresh();
@@ -1424,7 +1451,7 @@ document.addEventListener('mouseup', e => {
 }, true);
 
 get('chart').addEventListener('mouseleave', e => {
-    if (e.relatedTarget !== get('remove') && !drag) {
+    if (!isButton(e.relatedTarget) && !drag) {
         pointAt(null);
         caught = null;
         if (tool === 'level') {
@@ -1434,15 +1461,18 @@ get('chart').addEventListener('mouseleave', e => {
     }
 });
 
-get('remove').addEventListener('click', () => {
-    const gone = near;
-    pointAt(null);
-    drawn = drawn.filter(s => s !== gone);
-    refresh();
-    if (gone) {
-        alert('drawing remove ' + gone.id);
-    }
-});
+// The app sends a level that it saved again, as one of the user's.
+for (const button of BUTTONS) {
+    button.addEventListener('click', () => {
+        const gone = near;
+        pointAt(null);
+        drawn = drawn.filter(s => s !== gone);
+        refresh();
+        if (gone) {
+            alert('drawing ' + button.id + ' ' + gone.id);
+        }
+    });
+}
 
 // The numbers at the top left: of the candle under the mouse, or else the newest one, or the last in view where these
 // rows do not reach the newest one.

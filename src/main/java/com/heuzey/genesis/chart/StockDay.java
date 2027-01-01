@@ -84,7 +84,9 @@ public final class StockDay {
         }
         followTrades();
         List<Map.Entry<Timeframe, Span>> wanted = new ArrayList<>(charts);
-        // For the prices of the day before.
+        // For the pivots, which do not depend on how far back a chart goes.
+        charts.forEach(c -> wanted.add(Map.entry(c.getKey(), Span.usual(c.getKey()))));
+        // For the pivots too, and for the prices of the day before.
         wanted.add(Map.entry(Timeframe.DAY, Span.usual(Timeframe.DAY)));
         candles.tick(wanted);
         levels = candles.levels();

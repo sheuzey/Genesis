@@ -423,7 +423,9 @@ final class ChartArea extends StackPane {
             nextTick = now + TICK_EVERY;
             marks = marks();
             fills = fills();
-            pivots = Pivots.ofCharts(charts.stream().map(c -> Map.entry(c.wanted().getKey(), c.study())).toList());
+            // Where two charts have one in the same area, it has the price of the longer timeframe.
+            pivots = Pivots.join(charts.stream().sorted(Comparator.comparing((ChartPane c) -> c.wanted().getKey()).reversed()).map(ChartPane::study).toList())
+                    .levels().stream().map(l -> new KeyLevels.Level(l.name(), l.price())).toList();
         }
         if (news != null && (expanded == null || expanded == news)) {
             news.frame(now);

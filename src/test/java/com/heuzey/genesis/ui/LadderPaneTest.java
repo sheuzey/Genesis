@@ -119,7 +119,7 @@ class LadderPaneTest {
         broker.close();
     }
 
-    private static TradeFeed noTrades() {
+    static TradeFeed noTrades() {
         return new TradeFeed() {
             @Override
             public FeedInfo info() {

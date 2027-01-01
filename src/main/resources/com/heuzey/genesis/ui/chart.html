@@ -23,9 +23,9 @@
     #thumb { position: absolute; display: none; top: 2px; height: 9px; border-radius: 4.5px; background: #484f58; }
     #scroll:hover #thumb { background: #6e7681; }
     #thumb.held { background: #8b949e !important; }
-    #remove { position: absolute; z-index: 6; display: none; width: 16px; height: 16px; border-radius: 8px;
+    #remove, #keep { position: absolute; z-index: 6; display: none; width: 16px; height: 16px; border-radius: 8px;
         font: bold 13px/15px -apple-system, sans-serif; text-align: center; cursor: pointer; }
-    #remove:hover { filter: brightness(1.25); }
+    #remove:hover, #keep:hover { filter: brightness(1.25); }
     #chart.drawing * { cursor: crosshair !important; }
     #chart.grab * { cursor: pointer !important; }
 </style>
@@ -36,5 +36,6 @@
 <div id="scroll"><div id="thumb"></div></div>
 <div id="latest">Latest »</div>
 <div id="remove" title="Remove">×</div>
+<div id="keep" title="Save this level">✓</div>
 <script>/*LIBRARY*/</script>
 <script>/*CHART*/</script>
