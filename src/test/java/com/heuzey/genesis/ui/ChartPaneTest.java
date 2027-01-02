@@ -15,9 +15,17 @@ import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.testing.Fx;
+import javafx.event.Event;
+import javafx.event.EventType;
+import javafx.geometry.Point2D;
 import javafx.scene.Scene;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Labeled;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.web.WebView;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterEach;
@@ -33,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static com.heuzey.genesis.testing.Wait.until;
@@ -151,7 +160,7 @@ class ChartPaneTest {
         return answer[0];
     }
 
-    private static final String FOUND = "found.slice().sort((a, b) => a - b).join()";
+    private static final String FOUND = "prices(found).sort((a, b) => a - b).join()";
     /** Those that the user can save. */
     private static final String OFFERED = "drawn.filter(s => s.offered).map(s => s.price).sort((a, b) => a - b).join()";
 
@@ -237,7 +246,7 @@ class ChartPaneTest {
         Fx.run(() -> drawings.showKeyLevels(true));
         until("all of the chart", () -> {
             frame();
-            return ask("edges.join()").equals("140.03,89.97") && ask("foundHere().sort((a, b) => a - b).join()").equals(BETWEEN);
+            return ask("edges.join()").equals("140.03,89.97") && ask("prices(foundHere()).sort((a, b) => a - b).join()").equals(BETWEEN);
         });
         ask("chart.timeScale().setVisibleLogicalRange({from: 22, to: 28})");
         until("only what is in view", () -> {
@@ -306,6 +315,219 @@ class ChartPaneTest {
         assertEquals(List.of(), saved(drawings));
         click("Save " + (count - 2) + " levels");
         assertEquals(PRICES.stream().filter(p -> p != 899_700 && p != 1_200_300).toList(), saved(drawings));
+    }
+
+    /** A mouse event in the page, without a screen. */
+    private void mouse(EventType<MouseEvent> type, double x, double y, boolean shift) throws Exception {
+        Fx.run(() -> {
+            WebView web = (WebView) pane.lookup(".web-view");
+            Point2D in = web.localToScene(x, y);
+            Point2D at = web.localToScreen(x, y);
+            boolean moves = type == MouseEvent.MOUSE_MOVED;
+            Event.fireEvent(web, new MouseEvent(type, in.getX(), in.getY(), at.getX(), at.getY(), moves ? MouseButton.NONE : MouseButton.PRIMARY, moves ? 0 : 1,
+                    shift, false, false, false, !moves && type != MouseEvent.MOUSE_RELEASED, false, false, false, false, true, null));
+        });
+    }
+
+    /** Where this price is on the page. */
+    private double height(double price) {
+        return ((Number) ask("candles.priceToCoordinate(" + price + ")")).doubleValue();
+    }
+
+    private void clickAt(double x, double y, boolean shift) throws Exception {
+        mouse(MouseEvent.MOUSE_MOVED, x, y, false);
+        mouse(MouseEvent.MOUSE_PRESSED, x, y, shift);
+        mouse(MouseEvent.MOUSE_RELEASED, x, y, shift);
+    }
+
+    private void drag(double x, double y, double to) throws Exception {
+        mouse(MouseEvent.MOUSE_MOVED, x, y, false);
+        mouse(MouseEvent.MOUSE_PRESSED, x, y, false);
+        for (int i = 1; i <= 10; i++) {
+            mouse(MouseEvent.MOUSE_DRAGGED, x, y + (to - y) * i / 10, false);
+        }
+        mouse(MouseEvent.MOUSE_RELEASED, x, to, false);
+        frame();
+    }
+
+    private void press(KeyCode key) throws Exception {
+        Fx.run(() -> Event.fireEvent(pane.getScene().getFocusOwner(), new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, false, false, false, false)));
+        frame();
+    }
+
+    /** A text box with the keyboard. It takes no room, or the chart would get another height. */
+    private TextField textBox() throws Exception {
+        TextField box = new TextField();
+        box.setManaged(false);
+        Fx.run(() -> {
+            pane.getChildren().add(box);
+            box.requestFocus();
+        });
+        return box;
+    }
+
+    /** Right of the newest candle, where nothing catches the mouse. */
+    private static final double FREE = 800;
+
+    /** Opens it with the study, and all of its levels on the page where the mouse can take hold of them. */
+    private void openForTheMouse() throws Exception {
+        open(Study.DEFAULT);
+        untilFound(ALL);
+        until("the lines", () -> {
+            frame();
+            return ask("prices(foundHere()).sort((a, b) => a - b).join()").equals(ALL);
+        });
+    }
+
+    @Test
+    void aPivotLevelThatTheUserDragsBecomesHisOwn() throws Exception {
+        openForTheMouse();
+        double to = height(112);
+        drag(FREE, height(120.03), to);
+        List<Long> levels = saved(drawings);
+        assertEquals(1, levels.size());
+        assertEquals(112, levels.getFirst() / 10_000.0, 0.5);
+        untilFound(ALL.replace("120.03,", ""));
+        Fx.run(() -> assertFalse(pane.study().levels().stream().anyMatch(l -> l.price() == 1_200_300), "nor on the ladder"));
+        Drawings next = new Drawings(folder.resolve("drawings.json"), "real");
+        assertEquals(levels, saved(next), "also at the next launch");
+        assertEquals(Set.of(1_200_300L), next.hiddenPivots("AAPL"));
+        // It can be moved again, like any other of his.
+        drag(FREE, height(levels.getFirst() / 10_000.0), height(130));
+        assertEquals(130, saved(new Drawings(folder.resolve("drawings.json"), "real")).getFirst() / 10_000.0, 0.5);
+        assertEquals(1, saved(drawings).size());
+    }
+
+    @Test
+    void aDragDoesNotDrawTheWholeChartWithEachMove() throws Exception {
+        openForTheMouse();
+        mouse(MouseEvent.MOUSE_MOVED, FREE, height(120.03), false);
+        mouse(MouseEvent.MOUSE_PRESSED, FREE, height(120.03), false);
+        frame();
+        ask("window.whole = 0; const all = sketch.redraw; sketch.redraw = () => { whole++; all(); }");
+        for (double price = 119; price > 110; price--) {
+            mouse(MouseEvent.MOUSE_DRAGGED, FREE, height(price), false);
+            // Its price on the scale is where the mouse is.
+            assertEquals(height(price), ((Number) ask("parseFloat(get('moving').style.top) + 8")).doubleValue(), 6);
+            assertEquals(ask("candles.priceFormatter().format(drag.shape.price)"), ask("get('moving').textContent"));
+        }
+        assertEquals(0, ask("whole"));
+        // The app finds other levels while the mouse holds this one.
+        ask("levels([100.03, 140.03], foundInk, edgeInk, beside)");
+        assertEquals("p100.03,p120.03,p140.03", ask("found.map(s => s.id).sort().join()"));
+        assertEquals("block", ask("get('moving').style.display"));
+        mouse(MouseEvent.MOUSE_RELEASED, FREE, height(110), false);
+        assertEquals("none", ask("get('moving').style.display"));
+        assertEquals(1, saved(drawings).size());
+    }
+
+    @Test
+    void aPivotLevelCanBeKeptOrRemovedAndBroughtBack() throws Exception {
+        openForTheMouse();
+        mouse(MouseEvent.MOUSE_MOVED, FREE, height(104.97), false);
+        assertEquals("block block", ask("[get('remove'), get('keep')].map(b => b.style.display).join(' ')"));
+        ask("get('keep').click()");
+        frame();
+        assertEquals(List.of(1_049_700L), saved(drawings));
+        untilFound(ALL.replace("104.97,", ""));
+        mouse(MouseEvent.MOUSE_MOVED, FREE, height(120.03), false);
+        ask("get('remove').click()");
+        untilFound(ALL.replace("104.97,120.03,", ""));
+        assertEquals(List.of(1_049_700L), saved(drawings));
+        Fx.run(() -> drawings.showPivots("AAPL"));
+        untilFound(ALL.replace("104.97,", ""));
+    }
+
+    @Test
+    void severalSelectedLinesGoAtOnce() throws Exception {
+        openForTheMouse();
+        // One below all others, and a line that only is in the upper left.
+        Fx.run(() -> drawings.add("AAPL", new Drawing.Level(950_000), new Drawing.Level(1_100_000)));
+        until("the user's own", () -> {
+            frame();
+            return ask("drawn.length").equals(2);
+        });
+        TextField typing = textBox();
+        clickAt(FREE, height(95), true);
+        clickAt(FREE, height(120.03), true);
+        clickAt(FREE, height(140.03), true);
+        clickAt(FREE, height(110), true);
+        clickAt(FREE, height(110), true);
+        assertEquals("3 selected", ask("get('count').textContent"));
+        assertEquals("block", ask("get('picked').style.display"));
+        Fx.run(() -> assertFalse(typing.isFocused(), "the Delete key is for the chart now"));
+        long version = drawings.version();
+        press(KeyCode.DELETE);
+        assertEquals(version + 1, drawings.version(), "one change, and one save");
+        assertEquals(List.of(1_100_000L), saved(new Drawings(folder.resolve("drawings.json"), "real")));
+        untilFound("89.97,100.03,104.97");
+        assertEquals("none", ask("get('picked').style.display"));
+    }
+
+    @Test
+    void theButtonRemovesSelectedLevelsThatAreNotSavedYet() throws Exception {
+        open(List.of(Study.VOLUME));
+        click("Generate levels");
+        until("the lines", () -> {
+            frame();
+            return ask("drawn.length").equals(PRICES.size()) && ask("reach(drawn[0]) !== null").equals(true);
+        });
+        clickAt(FREE, height(104.97), true);
+        clickAt(FREE, height(120.03), true);
+        ask("get('bulk').click()");
+        frame();
+        assertEquals("89.97,100.03,140.03", ask(OFFERED));
+        assertNotNull(button("Save 3 levels"));
+        assertEquals(List.of(), saved(drawings));
+    }
+
+    @Test
+    void theSelectionEndsWithEscapeAClickBesideItOrWhenTheUserTypes() throws Exception {
+        openForTheMouse();
+        TextField typing = textBox();
+        for (Runnable end : List.<Runnable>of(() -> assertDoesNotThrow(() -> press(KeyCode.ESCAPE)), () -> assertDoesNotThrow(() -> clickAt(FREE, height(112), false)),
+                () -> assertDoesNotThrow(() -> Fx.run(typing::requestFocus)))) {
+            // A single click selects one.
+            clickAt(FREE, height(104.97), false);
+            clickAt(FREE, height(120.03), false);
+            assertEquals("p120.03", ask("[...picked].join()"));
+            end.run();
+            assertEquals(0, ask("picked.size"));
+        }
+        // A key for the text box is not for the chart.
+        press(KeyCode.DELETE);
+        untilFound(ALL);
+        // Moving the chart keeps the selection.
+        clickAt(FREE, height(104.97), false);
+        drag(FREE, height(112), height(115));
+        assertEquals(1, ask("picked.size"));
+    }
+
+    @Test
+    void theChartComesBackAfterAnErrorOnThePage() throws Exception {
+        open(Study.DEFAULT);
+        untilFound(ALL);
+        ask("shapes = null; window.broken = true");
+        Fx.run(() -> drawings.add("AAPL", new Drawing.Level(1_120_000)));
+        until("a new page", () -> {
+            frame();
+            return ask("typeof broken").equals("undefined") && ask("typeof candleScale").equals("function");
+        });
+        untilFound(ALL);
+        assertEquals(1, ask("drawn.length"));
+    }
+
+    @Test
+    void noOtherPageTakesThePlaceOfTheChart() throws Exception {
+        open(Study.DEFAULT);
+        untilFound(ALL);
+        // A link that is dropped on the chart, and one that the user begins to drag, such as the logo.
+        for (String kind : List.of("dragstart", "dragover", "drop")) {
+            assertEquals(false, ask("document.body.dispatchEvent(new Event('" + kind + "', {bubbles: true, cancelable: true}))"), kind);
+        }
+        Fx.run(() -> ((WebView) pane.lookup(".web-view")).getEngine().loadContent("<p>another page"));
+        until("the chart again", () -> ask("typeof candleScale").equals("function"));
+        untilFound(ALL);
     }
 
     @Test

@@ -18,6 +18,7 @@ import com.heuzey.genesis.feed.FeedInfo;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
 import javafx.application.Platform;
+import javafx.beans.InvalidationListener;
 import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -28,6 +29,8 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.web.WebEngine;
@@ -46,6 +49,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -60,6 +64,10 @@ final class ChartPane extends DockedPane {
     private static final int LEAST = 500;
     /** More changed candles than this are sent as a whole new chart. */
     private static final int FEW = 5;
+    /** What the name of a pivot level begins with on the page. Its price follows. */
+    private static final String PIVOT = "p";
+    /** A page with a lasting problem must not be loaded over and over. */
+    private static final long RESTART_EVERY = 10_000_000_000L;
     private static final URI TRADING_VIEW = URI.create("https://www.tradingview.com/");
     static final String PAGE = resource("chart.html").replace("/*LIBRARY*/", resource("lightweight-charts.js"))
             .replace("/*CHART*/", resource("chart.js"));
@@ -74,6 +82,11 @@ final class ChartPane extends DockedPane {
     private final Button discard = new Button("Discard");
     private final ToggleGroup tools = new ToggleGroup();
     private final ColorPicker color = new ColorPicker();
+    /** Whether lines are selected on the page. Then the page has the keyboard, as after every click on it. */
+    private boolean picked;
+    private final InvalidationListener onFocus = o -> keyboardMoved();
+    /** When the page was last loaded again because of a problem, or null. */
+    private Long restarted;
     /** True while the page puts a tool away by itself. */
     private boolean finished;
     /** At the left edge, where the older candles will be. */
@@ -179,6 +192,8 @@ final class ChartPane extends DockedPane {
         web.setMinSize(0, 0);
         // Its own preferred size would push the other views aside.
         web.setPrefSize(100, 100);
+        // Until the page has drawn for the first time this is all there is to see, and it would be white.
+        web.setPageFill(Color.web(Look.BACKGROUND));
         engine.setCreatePopupHandler(features -> null);
         engine.setOnAlert(e -> {
             if (e.getData().equals("tradingview")) {
@@ -187,8 +202,33 @@ final class ChartPane extends DockedPane {
                 onMessage(e.getData().split(" "));
             }
         });
-        engine.getLoadWorker().stateProperty().addListener((o, before, now) -> ready = now == Worker.State.SUCCEEDED);
+        engine.getLoadWorker().stateProperty().addListener((o, before, now) -> {
+            ready = now == Worker.State.SUCCEEDED && isOwnPage();
+            if (now == Worker.State.SUCCEEDED && !ready) {
+                restart("it showed another page");
+            }
+        });
         engine.loadContent(PAGE);
+        // The Delete key belongs to the chart while lines are selected in it.
+        web.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (!picked || !ready) {
+                return;
+            }
+            if (e.getCode() == KeyCode.DELETE || e.getCode() == KeyCode.BACK_SPACE) {
+                call("removePicked", "");
+                e.consume();
+            } else if (e.getCode() == KeyCode.ESCAPE) {
+                call("unpick", "");
+            }
+        });
+        sceneProperty().addListener((o, before, now) -> {
+            if (before != null) {
+                before.focusOwnerProperty().removeListener(onFocus);
+            }
+            if (now != null) {
+                now.focusOwnerProperty().addListener(onFocus);
+            }
+        });
         for (Label l : List.of(message, older)) {
             l.setMouseTransparent(true);
             l.setWrapText(true);
@@ -219,7 +259,7 @@ final class ChartPane extends DockedPane {
             controls.add(b);
         }
         controls.add(spans);
-        controls.add(new StudyMenu(setup, drawings, s -> choose(this.setup.with(s)), this::vwapWidth));
+        controls.add(new StudyMenu(setup, drawings, () -> candles == null ? null : candles.symbol(), s -> choose(this.setup.with(s)), this::vwapWidth));
         controls.add(tool("level", "M1 6 H5 M9 6 H13 M5 6 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0", """
                 Draw a price level: click its price on the chart.
                 It snaps to the open, high, low or close of a candle. Hold Option to place it freely.
@@ -282,8 +322,21 @@ final class ChartPane extends DockedPane {
                 finished = false;
             }
             case "drawing" -> change(words);
+            case "picked" -> {
+                picked = Integer.parseInt(words[1]) > 0;
+                if (picked) {
+                    web.requestFocus();
+                }
+            }
             default -> {
             }
+        }
+    }
+
+    /** Only one chart has selected lines, and none while the user types. */
+    private void keyboardMoved() {
+        if (picked && ready && getScene() != null && getScene().getFocusOwner() != web) {
+            call("unpick", "");
         }
     }
 
@@ -398,6 +451,17 @@ final class ChartPane extends DockedPane {
         if (!ready || now < nextDraw) {
             return false;
         }
+        try {
+            return draw(now, marks, fills);
+        } catch (RuntimeException e) {
+            // Such as an error on the page. It would halt all windows, the ladders too, again with each frame.
+            e.printStackTrace();
+            restart("it could not be drawn");
+            return true;
+        }
+    }
+
+    private boolean draw(long now, String marks, String fills) {
         // Read the version first: a change that lands during this frame is then drawn in the next one.
         long version = candles == null ? 0 : candles.version();
         boolean marksChanged = !marks.equals(drawnMarks);
@@ -490,13 +554,14 @@ final class ChartPane extends DockedPane {
             return Pivots.NONE;
         }
         List<Long> marked = new ArrayList<>(drawings.levels(candles.symbol()));
+        marked.addAll(drawings.hiddenPivots(candles.symbol()));
         if (drawings.showsKeyLevels()) {
             candles.levels().all().stream().map(KeyLevels.Level::price).forEach(marked::add);
         }
         return pivots.without(marked);
     }
 
-    /** Shows those of the study, or none while the user can save some: those are {@link #shapes}, because he can move them. */
+    /** Shows those of the study, or none while the user can save some: those are {@link #shapes}. */
     private void levels() {
         ArrayNode all = Json.MAPPER.createArrayNode();
         if (offer == null) {
@@ -553,6 +618,20 @@ final class ChartPane extends DockedPane {
             return;
         }
         String symbol = candles.symbol();
+        nextDraw = 0;
+        if (words[1].equals("remove")) {
+            remove(symbol, List.of(words).subList(2, words.length));
+            return;
+        }
+        if (words[2].startsWith(PIVOT)) {
+            long pivot = price(words[2].substring(PIVOT.length()));
+            if (words[1].equals("keep")) {
+                drawings.add(symbol, new Drawing.Level(pivot));
+            } else {
+                drawings.movePivot(symbol, pivot, price(words[3]));
+            }
+            return;
+        }
         long number = words[1].equals("add") ? 0 : Long.parseLong(words[2]);
         if (number < 0) {
             changeOffer(words, number);
@@ -561,7 +640,6 @@ final class ChartPane extends DockedPane {
         Drawing old = drawings.of(symbol).get(number);
         switch (words[1]) {
             case "add" -> drawings.add(symbol, words.length == 3 ? new Drawing.Level(price(words[2])) : new Drawing.Line(point(words, 2), point(words, 4)));
-            case "remove" -> drawings.remove(symbol, number);
             case "level" -> drawings.replace(symbol, number, new Drawing.Level(price(words[3])));
             // The other end keeps its exact time, which can be between two candles of this chart.
             case "from" -> {
@@ -577,7 +655,16 @@ final class ChartPane extends DockedPane {
             case "both" -> drawings.replace(symbol, number, new Drawing.Line(point(words, 3), point(words, 5)));
             default -> throw new IllegalArgumentException(words[1]);
         }
-        nextDraw = 0;
+    }
+
+    /** @param all numbers of drawings and of offered levels, and the prices of pivot levels */
+    private void remove(String symbol, List<String> all) {
+        List<Long> pivots = all.stream().filter(w -> w.startsWith(PIVOT)).map(w -> price(w.substring(PIVOT.length()))).toList();
+        List<Long> numbers = all.stream().filter(w -> !w.startsWith(PIVOT)).map(Long::valueOf).toList();
+        drawings.remove(symbol, numbers, pivots);
+        if (offer != null && offer.keySet().removeAll(Set.copyOf(numbers))) {
+            offer(offer.isEmpty() ? null : offer);
+        }
     }
 
     /** The same for a level that is not saved yet. */
@@ -588,7 +675,6 @@ final class ChartPane extends DockedPane {
         switch (words[1]) {
             case "level" -> offer.put(number, price(words[3]));
             case "keep" -> drawings.add(candles.symbol(), new Drawing.Level(offer.remove(number)));
-            case "remove" -> offer.remove(number);
             default -> throw new IllegalArgumentException(words[1]);
         }
         offer(offer.isEmpty() ? null : offer);
@@ -731,6 +817,35 @@ final class ChartPane extends DockedPane {
 
     private void call(String function, String arguments) {
         engine.executeScript(function + "(" + arguments + ")");
+    }
+
+    private boolean isOwnPage() {
+        return engine.executeScript("typeof candleScale").equals("function");
+    }
+
+    /** Loads the page again and draws everything, because nothing else brings a chart back. */
+    private void restart(String why) {
+        ready = false;
+        long now = System.nanoTime();
+        if (restarted != null && now - restarted < RESTART_EVERY) {
+            message.setText("This chart has a problem. Close it and add another one.");
+            return;
+        }
+        restarted = now;
+        System.err.println("A chart starts again: " + why);
+        picked = false;
+        drawnStudies = null;
+        drawnPart = null;
+        drawnToday = List.of();
+        drawnMarks = "[]";
+        drawnFills = "[]";
+        drawnRest = "";
+        drawnDrawings = -1;
+        drawnShapes = "";
+        drawnLevels = "";
+        showNewest();
+        // Not from within the page's own loading.
+        Platform.runLater(() -> engine.loadContent(PAGE));
     }
 
     private String studies() {

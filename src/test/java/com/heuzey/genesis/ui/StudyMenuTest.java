@@ -39,7 +39,7 @@ class StudyMenuTest {
 
     private void open(int width) {
         drawings = new Drawings(folder.resolve("drawings.json"), "test");
-        menu = new StudyMenu(ChartSetup.DEFAULT.withVwapWidth(width), drawings, studies::add, widths::add);
+        menu = new StudyMenu(ChartSetup.DEFAULT.withVwapWidth(width), drawings, () -> "AAPL", studies::add, widths::add);
         menu.getOnShowing().handle(null);
         vwap = menu.getItems().stream().filter(CustomMenuItem.class::isInstance).map(i -> all(((CustomMenuItem) i).getContent()).toList())
                 .filter(row -> row.stream().anyMatch(n -> n instanceof CheckBox c && c.getText().equals("VWAP"))).findFirst().orElseThrow();
@@ -133,6 +133,23 @@ class StudyMenuTest {
             box.fire();
             assertEquals(List.of(Study.DEFAULT), studies.subList(1, 2).stream().map(List::copyOf).toList());
             assertEquals(0, drawings.version());
+        });
+    }
+
+    @Test
+    void removedPivotLevelsCanBeBroughtBack() throws Exception {
+        Fx.run(() -> {
+            open(2);
+            menu.getOnShowing().handle(null);
+            Button again = menu.getItems().stream().filter(CustomMenuItem.class::isInstance).flatMap(i -> all(((CustomMenuItem) i).getContent()))
+                    .filter(n -> n instanceof Button b && b.getText().startsWith("Bring back")).map(Button.class::cast).findFirst().orElseThrow();
+            assertFalse(again.isVisible(), "none was removed");
+            drawings.remove("AAPL", List.of(), List.of(1_200_300L, 1_400_300L));
+            menu.getOnShowing().handle(null);
+            assertEquals("Bring back 2", again.getText());
+            again.fire();
+            assertFalse(again.isVisible());
+            assertTrue(drawings.hiddenPivots("AAPL").isEmpty());
         });
     }
 

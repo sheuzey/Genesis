@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -78,6 +79,44 @@ class DrawingsTest {
         assertEquals(List.of(new Level(1)), of(new Drawings(file, "real"), "AAPL"));
         drawings.remove("AAPL", numbers.getFirst());
         assertEquals(List.of(), of(new Drawings(file, "real"), "AAPL"));
+    }
+
+    @Test
+    void severalGoAsOneChange() {
+        Drawings drawings = new Drawings(file, "real");
+        drawings.add("AAPL", LEVEL, LINE, new Level(1_900_000));
+        List<Long> numbers = List.copyOf(drawings.of("AAPL").keySet());
+        long version = drawings.version();
+        drawings.remove("AAPL", List.of(numbers.get(0), numbers.get(1), 999L), List.of(1_200_300L));
+        assertEquals(version + 1, drawings.version());
+        Drawings again = new Drawings(file, "real");
+        assertEquals(List.of(new Level(1_900_000)), of(again, "AAPL"));
+        assertEquals(Set.of(1_200_300L), again.hiddenPivots("AAPL"));
+        drawings.remove("AAPL", List.of(999L), List.of(1_200_300L));
+        drawings.remove("MSFT", List.of(1L), List.of());
+        assertEquals(version + 1, drawings.version(), "nothing was there any more");
+    }
+
+    @Test
+    void aPivotLevelThatTheUserMovedIsHisOwnAndStaysAwayFromWhereItWas() {
+        Drawings drawings = new Drawings(file, "real");
+        drawings.movePivot("AAPL", 1_200_300, 1_250_000);
+        drawings.add("MSFT", LEVEL);
+        Drawings again = new Drawings(file, "real");
+        assertEquals(List.of(1_250_000L), again.levels("AAPL"));
+        assertEquals(List.of(new Level(1_250_000)), of(again, "AAPL"), "the other one is no drawing");
+        assertEquals(Set.of(1_200_300L), again.hiddenPivots("AAPL"));
+        assertEquals(Set.of(), again.hiddenPivots("MSFT"));
+        // Only the removed one is left in the file.
+        again.remove("AAPL", again.of("AAPL").keySet().iterator().next());
+        again = new Drawings(file, "real");
+        assertEquals(Set.of(1_200_300L), again.hiddenPivots("AAPL"));
+        again.showPivots("AAPL");
+        long version = again.version();
+        again.showPivots("AAPL");
+        assertEquals(version, again.version());
+        assertEquals(Set.of(), new Drawings(file, "real").hiddenPivots("AAPL"));
+        assertEquals(List.of(LEVEL), of(new Drawings(file, "real"), "MSFT"));
     }
 
     @Test
