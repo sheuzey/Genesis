@@ -3,11 +3,16 @@ package com.heuzey.genesis.ui;
 import com.heuzey.genesis.chart.Candles;
 import com.heuzey.genesis.chart.ChartSetup;
 import com.heuzey.genesis.chart.Dock;
+import com.heuzey.genesis.chart.KeyLevels;
+import com.heuzey.genesis.chart.Pivots;
 import com.heuzey.genesis.chart.Dock.Side;
 import com.heuzey.genesis.chart.NewsSetup;
 import com.heuzey.genesis.chart.PaneSetup;
+import com.heuzey.genesis.chart.Span;
+import com.heuzey.genesis.chart.StockDay;
 import com.heuzey.genesis.chart.Study;
 import com.heuzey.genesis.chart.Timeframe;
+import com.heuzey.genesis.feed.AccountDay;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.net.Json;
@@ -45,6 +50,8 @@ final class ChartArea extends StackPane {
     private static final double EDGE = 24;
     private static final double DRAG_AFTER = 6;
     private static final long TICK_EVERY = 250_000_000L;
+    /** The timeframes that another chart opens with, in this order. */
+    private static final List<Timeframe> USUAL = List.of(Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30, Timeframe.H1, Timeframe.DAY);
     /** For how many frames the dividers are put back where they belong. They move while the views get their sizes. */
     private static final int SETTLING = 20;
 
@@ -58,7 +65,9 @@ final class ChartArea extends StackPane {
     }
 
     private final LadderWindows.Services services;
+    private final StockDay stock;
     private final Supplier<OrderManager> orders;
+    private final Supplier<AccountDay> account;
     private final Consumer<DockedPane> onExpand;
     private final Runnable onEmpty;
     private final Region highlight = new Region();
@@ -85,18 +94,27 @@ final class ChartArea extends StackPane {
 
     private OrderManager markedOrders;
     private long markedVersion;
+    private KeyLevels markedLevels;
     private String marks = "[]";
+    private AccountDay drawnAccount;
+    private String fills = "[]";
+    private List<KeyLevels.Level> pivots = List.of();
 
     private Point2D pressed;
     private Drop drop;
 
     /**
+     * @param stock    what the window shows. Its owner loads it, before this
+     * @param orders   those of the ladder
+     * @param account  what the ladder's account did today, or null while it is not known
      * @param onExpand shows this view in front of everything, or null for none
      * @param onEmpty  runs when the last view was closed
      */
-    ChartArea(LadderWindows.Services services, Supplier<OrderManager> orders, Consumer<DockedPane> onExpand, Runnable onEmpty) {
+    ChartArea(LadderWindows.Services services, StockDay stock, Supplier<OrderManager> orders, Supplier<AccountDay> account, Consumer<DockedPane> onExpand, Runnable onEmpty) {
         this.services = services;
+        this.stock = stock;
         this.orders = orders;
+        this.account = account;
         this.onExpand = onExpand;
         this.onEmpty = onEmpty;
         setMinWidth(MIN_WIDTH);
@@ -139,7 +157,7 @@ final class ChartArea extends StackPane {
             return;
         }
         List<Timeframe> shown = timeframes();
-        Timeframe next = Arrays.stream(Timeframe.values()).filter(t -> !shown.contains(t)).findFirst().orElse(Timeframe.M1);
+        Timeframe next = USUAL.stream().filter(t -> !shown.contains(t)).findFirst().orElse(Timeframe.M1);
         ChartPane largest = charts.stream().max(Comparator.comparing(c -> c.getWidth() * c.getHeight())).orElseThrow();
         ChartPane added = chart(new ChartSetup(next, Study.DEFAULT));
         added.show(candles);
@@ -375,20 +393,21 @@ final class ChartArea extends StackPane {
 
     /** Gives the charts their candles. */
     private void follow() {
-        Candles old = candles;
-        candles = null;
-        if (symbol != null && !charts.isEmpty()) {
-            candles = new Candles(symbol, services.history());
-            services.depth().subscribe(symbol, candles);
-            if (services.trades().info().hasEveryExchange()) {
-                services.trades().subscribe(symbol, candles);
-            }
-        }
-        if (old != null) {
-            services.depth().unsubscribe(old);
-            services.trades().unsubscribe(old);
-        }
+        candles = symbol == null || charts.isEmpty() ? null : stock.candles();
+        drawnAccount = null;
+        fills = "[]";
         charts.forEach(c -> c.show(candles));
+        pivots = List.of();
+    }
+
+    /** The pivot levels on the charts of this window, for its ladder. */
+    List<KeyLevels.Level> pivots() {
+        return pivots;
+    }
+
+    /** What the charts need, and how far back. */
+    List<Map.Entry<Timeframe, Span>> wanted() {
+        return charts.stream().map(ChartPane::wanted).toList();
     }
 
     /** Runs once per screen refresh. */
@@ -402,10 +421,11 @@ final class ChartArea extends StackPane {
         }
         if (now >= nextTick) {
             nextTick = now + TICK_EVERY;
-            if (candles != null) {
-                candles.tick(charts.stream().map(ChartPane::wanted).toList());
-            }
             marks = marks();
+            fills = fills();
+            // Where two charts have one in the same area, it has the price of the longer timeframe.
+            pivots = Pivots.join(charts.stream().sorted(Comparator.comparing((ChartPane c) -> c.wanted().getKey()).reversed()).map(ChartPane::study).toList())
+                    .levels().stream().map(l -> new KeyLevels.Level(l.name(), l.price())).toList();
         }
         if (news != null && (expanded == null || expanded == news)) {
             news.frame(now);
@@ -416,22 +436,25 @@ final class ChartArea extends StackPane {
             if (expanded != null && c != expanded) {
                 continue;
             }
-            if (c.frame(now, marks)) {
+            if (c.frame(now, marks, fills)) {
                 turn += i + 1;
                 return;
             }
         }
     }
 
-    /** The average price and the open orders, as on the ladder. */
+    /** The key levels, the average price and the open orders, as on the ladder. */
     private String marks() {
         OrderManager m = orders.get();
-        if (m == markedOrders && m.version() == markedVersion) {
+        KeyLevels levels = services.drawings().showsKeyLevels() ? stock.levels() : KeyLevels.NONE;
+        if (m == markedOrders && m.version() == markedVersion && levels.equals(markedLevels)) {
             return marks;
         }
         markedOrders = m;
         markedVersion = m.version();
+        markedLevels = levels;
         ArrayNode all = Json.MAPPER.createArrayNode();
+        levels.all().forEach(l -> all.addArray().add(Px.toDecimal(l.price())).add(Look.KEY_LEVEL).add(l.name()).add(true));
         AccountFeed.Snapshot account = m.account();
         if (account != null && account.position().shares().signum() != 0) {
             all.addArray().add(account.position().averagePrice()).add(Look.AMBER).add("AVG " + plain(account.position().shares()));
@@ -441,6 +464,27 @@ final class ChartArea extends StackPane {
                 boolean buy = o.side() == AccountFeed.Side.BUY;
                 all.addArray().add(Px.toDecimal(o.price())).add(buy ? Look.GOOD : Look.BAD)
                         .add((buy ? "BUY " : "SELL ") + plain(o.remaining()) + " " + o.type());
+            }
+        }
+        return all.toString();
+    }
+
+    /** What the ladder's account bought and sold today in this stock, or nothing if the user does not want to see it. The page has times as the chart shows them. */
+    private String fills() {
+        AccountDay day = services.drawings().showsTrades() ? account.get() : null;
+        if (day == drawnAccount) {
+            return fills;
+        }
+        drawnAccount = day;
+        ArrayNode all = Json.MAPPER.createArrayNode();
+        if (day != null && symbol != null) {
+            long ahead = orders.get().ahead();
+            for (AccountDay.Entry order : day.orders()) {
+                for (AccountDay.Execution e : order.symbol().equals(symbol) ? order.executions() : List.<AccountDay.Execution>of()) {
+                    if (e.at() != null) {
+                        all.addArray().add(ChartPane.shownTime(e.at().getEpochSecond() - ahead)).add(e.price()).add(e.shares()).add(order.isBuy());
+                    }
+                }
             }
         }
         return all.toString();

@@ -3,12 +3,15 @@ package com.heuzey.genesis.ui;
 import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.facts.StockFacts;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.NewsFeed;
 import com.heuzey.genesis.feed.PriceHistory;
 import com.heuzey.genesis.feed.TradeFeed;
 import com.heuzey.genesis.launch.JavaSettings;
 import com.heuzey.genesis.orders.OrderDesk;
+import com.heuzey.genesis.scanner.HaltList;
+import com.heuzey.genesis.scanner.Scanner;
 import com.heuzey.genesis.ui.SavedWindows.Saved;
 import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
@@ -38,9 +41,20 @@ public final class LadderWindows {
      * @param javaSettings the memory and other options that Java starts with
      * @param onLoad       runs whenever a window loads a symbol
      * @param browser      opens a web page
+     * @param tools        what helps to find stocks and to know them
      */
     public record Services(TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, Drawings drawings, OrderDesk orders, Supplier<OrderDesk> connect,
-                           List<Book> books, Connections connections, JavaSettings javaSettings, Runnable onLoad, Consumer<URI> browser, boolean debug) {
+                           List<Book> books, Connections connections, JavaSettings javaSettings, Runnable onLoad, Consumer<URI> browser, boolean debug, Tools tools) {
+    }
+
+    /**
+     * @param facts   what matters about a stock beside its price, or null if there is no source for it
+     * @param scanner null on a feed without all stocks
+     * @param halts   of all stocks
+     * @param alarm   makes a sound when a stock gets close to a halt
+     * @param ping    the same when one starts to run. It may be called from any thread
+     */
+    public record Tools(StockFacts facts, Scanner scanner, HaltList halts, Runnable alarm, Runnable ping) {
     }
 
     private static final double STEP = 30;
@@ -62,6 +76,9 @@ public final class LadderWindows {
     /** Null until it is opened for the first time. */
     private BlotterWindow blotter;
     private SavedBlotter savedBlotter;
+    /** Null until it is opened for the first time. */
+    private ScannerWindow scanner;
+    private SavedScanner savedScanner;
     /** True from a window closing until the closing has settled. */
     private boolean settling;
     private final AnimationTimer frames = new AnimationTimer() {
@@ -72,6 +89,9 @@ public final class LadderWindows {
             }
             if (blotter != null) {
                 blotter.frame(now, windows.stream().anyMatch(LadderWindow::isLive));
+            }
+            if (scanner != null) {
+                scanner.frame(now);
             }
             if (now >= nextSave) {
                 nextSave = now + SAVE_EVERY;
@@ -115,8 +135,16 @@ public final class LadderWindows {
             open(i == 0 ? first : new Stage(), last.get(i));
         }
         savedBlotter = store.blotter();
-        if (savedBlotter != null && savedBlotter.open()) {
+        savedScanner = store.scanner();
+        boolean withBlotter = savedBlotter != null && savedBlotter.open();
+        boolean withScanner = savedScanner != null && savedScanner.open();
+        if (withBlotter) {
             openBlotter(first);
+        }
+        if (withScanner) {
+            openScanner(first);
+        }
+        if (withBlotter || withScanner) {
             windows.getLast().toFront();
         }
         frames.start();
@@ -146,6 +174,28 @@ public final class LadderWindows {
             blotter = new BlotterWindow(savedBlotter != null ? savedBlotter : SavedBlotter.first(over.getX(), over.getY()), this, services);
         }
         blotter.open();
+    }
+
+    /** Opens the one scanner, or brings it to the front. */
+    void openScanner(Stage over) {
+        if (scanner == null) {
+            scanner = new ScannerWindow(savedScanner != null ? savedScanner : SavedScanner.first(over.getX(), over.getY()), this, services.tools);
+        }
+        scanner.open();
+    }
+
+    /** In the ladder that was used last. It stays behind the window that asked. */
+    void loadInLast(String symbol) {
+        if (!windows.isEmpty()) {
+            windows.getLast().load(symbol);
+        }
+    }
+
+    /** A ladder's stock got close to a price at which it halts. */
+    void nearHalt() {
+        if (scanner != null ? scanner.hasAlarm() : savedScanner == null || savedScanner.alarm()) {
+            services.tools.alarm.run();
+        }
     }
 
     void openBeside(LadderWindow from) {
@@ -197,11 +247,15 @@ public final class LadderWindows {
             if (blotter != null) {
                 blotter.close();
             }
+            if (scanner != null) {
+                scanner.close();
+            }
         }
         settle();
     }
 
-    void blotterClosed() {
+    /** The blotter or the scanner. */
+    void toolClosed() {
         settle();
     }
 
@@ -227,6 +281,11 @@ public final class LadderWindows {
         if (!now.isEmpty() && place != null && !place.equals(savedBlotter)) {
             savedBlotter = place;
             store.save(place);
+        }
+        SavedScanner scan = scanner == null ? null : scanner.state();
+        if (!now.isEmpty() && scan != null && !scan.equals(savedScanner)) {
+            savedScanner = scan;
+            store.save(scan);
         }
     }
 }

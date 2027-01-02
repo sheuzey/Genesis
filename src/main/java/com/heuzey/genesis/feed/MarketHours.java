@@ -28,8 +28,17 @@ public final class MarketHours {
     }
 
     public static boolean isRegular(long time) {
-        LocalDate day = Instant.ofEpochSecond(time).atZone(FeedInfo.MARKET).toLocalDate();
+        LocalDate day = date(time);
         return time >= open(day) && time < close(day);
+    }
+
+    /** Whether it is regular hours now, and something from that earlier moment is from the same day. */
+    public static boolean isSameRegular(long earlier, long now) {
+        return isRegular(now) && date(earlier).equals(date(now));
+    }
+
+    private static LocalDate date(long time) {
+        return Instant.ofEpochSecond(time).atZone(FeedInfo.MARKET).toLocalDate();
     }
 
     /**

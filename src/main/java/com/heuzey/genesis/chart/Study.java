@@ -10,7 +10,9 @@ import java.util.List;
 public record Study(Kind kind, int length) {
 
     public enum Kind {
-        VOLUME("Volume", 0), VWAP("VWAP", 1), MACD("MACD", 2), EMA("EMA", 1), HALT_BANDS("Halt bands", HaltBands.VALUES);
+        VOLUME("Volume", 0), VWAP("VWAP", 1), MACD("MACD", 2), EMA("EMA", 1), HALT_BANDS("Halt bands", HaltBands.VALUES),
+        /** {@link Pivots}. They belong to the whole chart and not to a candle. */
+        PIVOTS("Pivot levels", 0);
 
         private final String label;
         private final int values;
@@ -26,9 +28,10 @@ public record Study(Kind kind, int length) {
     public static final Study VWAP = new Study(Kind.VWAP, 0);
     public static final Study MACD = new Study(Kind.MACD, 0);
     public static final Study HALT_BANDS = new Study(Kind.HALT_BANDS, 0);
+    public static final Study PIVOTS = new Study(Kind.PIVOTS, 0);
     /** All that have no length to choose. */
-    public static final List<Study> SINGLE = List.of(VOLUME, VWAP, MACD, HALT_BANDS);
-    public static final List<Study> DEFAULT = List.of(VOLUME, VWAP, MACD, ema(9), ema(20));
+    public static final List<Study> SINGLE = List.of(VOLUME, VWAP, MACD, HALT_BANDS, PIVOTS);
+    public static final List<Study> DEFAULT = List.of(VOLUME, VWAP, MACD, ema(9), ema(20), PIVOTS);
 
     public static Study ema(int length) {
         return new Study(Kind.EMA, length);
@@ -48,7 +51,7 @@ public record Study(Kind kind, int length) {
         return null;
     }
 
-    /** How many numbers it has for each candle. The volume has none, because it is in the candle itself. */
+    /** How many numbers it has for each candle. The volume has none, because it is in the candle itself, and neither have the pivots. */
     public int values() {
         return kind.values;
     }

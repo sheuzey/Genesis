@@ -28,6 +28,14 @@ class MarketHoursTest {
         assertFalse(MarketHours.isRegular(at("2026-01-03T17:00:00Z")), "a Saturday");
     }
 
+    @Test
+    void whatIsFromTheDayBeforeIsNotFromTheseHours() {
+        assertTrue(MarketHours.isSameRegular(at("2026-01-06T14:30:00Z"), at("2026-01-06T20:59:59Z")));
+        assertFalse(MarketHours.isSameRegular(at("2026-01-06T20:59:00Z"), at("2026-01-06T21:00:00Z")), "after the close");
+        assertFalse(MarketHours.isSameRegular(at("2026-01-05T20:59:00Z"), at("2026-01-06T13:00:00Z")), "the next pre-market");
+        assertFalse(MarketHours.isSameRegular(at("2026-01-05T20:59:00Z"), at("2026-01-06T14:30:00Z")), "the next opening");
+    }
+
     /** As the New York Stock Exchange announced them. */
     @ParameterizedTest
     @ValueSource(strings = {"2018-07-03", "2018-11-23", "2018-12-24", "2019-07-03", "2019-11-29", "2019-12-24", "2020-11-27", "2020-12-24", "2021-11-26", "2022-11-25",

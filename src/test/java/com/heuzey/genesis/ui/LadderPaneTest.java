@@ -1,6 +1,9 @@
 package com.heuzey.genesis.ui;
 
 import com.heuzey.genesis.chart.Drawings;
+import com.heuzey.genesis.chart.KeyLevels;
+import com.heuzey.genesis.chart.StockDay;
+import com.heuzey.genesis.facts.MadeUpFacts;
 import com.heuzey.genesis.feed.DepthFeed;
 import com.heuzey.genesis.feed.DepthListener;
 import com.heuzey.genesis.feed.DepthListener.Book;
@@ -45,6 +48,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
@@ -55,8 +59,11 @@ class LadderPaneTest {
     private DepthListener feed;
     /** Whether Schwab stopped answering. */
     private volatile boolean silent;
+    private final TestClock time = new TestClock();
+    private final List<TradeListener> trades = new CopyOnWriteArrayList<>();
     private SimulatedGateway broker;
     private OrderDesk desk;
+    private int frames;
     private OrderManager orders;
     private LadderPane ladder;
     @TempDir
@@ -69,7 +76,6 @@ class LadderPaneTest {
 
     @BeforeEach
     void start() throws Exception {
-        TestClock time = new TestClock();
         time.now = Instant.parse("2026-01-05T15:00:00Z");
         SessionClock clock = new SessionClock(time, TradingDay::standard);
         broker = new SimulatedGateway(clock, Duration.ZERO, 1_000);
@@ -96,7 +102,9 @@ class LadderPaneTest {
         });
         SymbolContext context = new SymbolContext();
         Fx.run(() -> {
-            ladder = new LadderPane(context, depth, noTrades(), null, new Drawings(folder.resolve("drawings.json"), "test"), orders);
+            ladder = new LadderPane(context, depth, feed(trades), null, new Drawings(folder.resolve("drawings.json"), "test"), orders, new StockDay(noTrades(), DepthFeed.none(""), null), MadeUpFacts.facts(),
+                    page -> {
+                    });
             new Scene(ladder, 740, 800);
             context.load("TEST");
         });
@@ -114,7 +122,12 @@ class LadderPaneTest {
         broker.close();
     }
 
-    private static TradeFeed noTrades() {
+    static TradeFeed noTrades() {
+        return feed(new ArrayList<>());
+    }
+
+    /** @param listeners gets who listens to it */
+    private static TradeFeed feed(List<TradeListener> listeners) {
         return new TradeFeed() {
             @Override
             public FeedInfo info() {
@@ -123,6 +136,7 @@ class LadderPaneTest {
 
             @Override
             public void subscribe(String symbol, TradeListener listener) {
+                listeners.add(listener);
             }
 
             @Override
@@ -166,6 +180,32 @@ class LadderPaneTest {
         return all(ladder, Labeled.class).stream().map(Labeled::getText).filter(t -> t != null && t.startsWith("Send ") && t.endsWith("?")).findFirst().orElse("nothing");
     }
 
+    /** What the facts say about the prices at which the stock halts. */
+    private String haltsAt(Instant now) throws Exception {
+        time.now = now;
+        Fx.run(() -> ladder.frame(System.nanoTime() + 1_000_000_000L * ++frames));
+        List<String> texts = all(ladder, Label.class).stream().map(Label::getText).toList();
+        return texts.get(texts.indexOf("HALTS AT") + 1);
+    }
+
+    @Test
+    void itHaltsInRegularHoursOnly() throws Exception {
+        int[] rang = {0};
+        Fx.run(() -> ladder.onNearHalt(() -> rang[0]++));
+        Instant noon = Instant.parse("2026-01-05T17:00:00Z");
+        assertEquals("–", haltsAt(noon));
+        trades.forEach(t -> t.on(new FeedEvent.Limits("TEST", px("110.00"), px("90.00"), Instant.now())));
+        assertEquals("90.00–110.00", haltsAt(noon));
+        assertEquals("90.00–110.00", haltsAt(Instant.parse("2026-01-05T20:59:50Z")));
+        // The exchanges send nothing more then, and the last limits are still there.
+        feed.onTop(new Top("TEST", px("109.90"), px("110.00"), px("109.95"), 0, Arrival.now()));
+        assertEquals("–", haltsAt(Instant.parse("2026-01-05T21:00:10Z")));
+        assertEquals(0, rang[0]);
+        trades.forEach(t -> t.on(new FeedEvent.Limits("TEST", px("110.00"), px("90.00"), Instant.now())));
+        assertEquals("90.00–110.00", haltsAt(noon));
+        assertEquals(1, rang[0], "the same prices at noon");
+    }
+
     private void type(int box, String text) throws Exception {
         Fx.run(() -> all(ladder, TextField.class).get(box).setText(text));
     }
@@ -185,6 +225,19 @@ class LadderPaneTest {
             }
         });
         return found[0];
+    }
+
+    @Test
+    void thePivotLevelsOfTheChartsHaveTheirNameOnTheirRow() throws Exception {
+        assertFalse(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("100.03")))));
+        assertTrue(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("150.00")))));
+        assertFalse(shows(Look.PIVOT), "far from the prices in view");
+        Fx.run(() -> ladder.pivots(List.of(new KeyLevels.Level("PIVOT 5m", px("100.03")))));
+        assertTrue(shows(Look.PIVOT));
+        Fx.run(() -> ladder.pivots(List.of()));
+        assertFalse(shows(Look.PIVOT));
     }
 
     @Test

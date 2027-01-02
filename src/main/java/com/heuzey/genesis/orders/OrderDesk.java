@@ -138,7 +138,12 @@ public final class OrderDesk implements AutoCloseable {
         }
         if (asker != null) {
             cancelledOnArrival.add(id);
-            asker.cancelNow(id);
+            if (cancelled.containsKey(id)) {
+                // The account listed it before its number was known here, and it was cancelled there.
+                asker.say("Cancel accepted", Tone.INFO);
+            } else {
+                asker.cancelNow(id);
+            }
         }
     }
 

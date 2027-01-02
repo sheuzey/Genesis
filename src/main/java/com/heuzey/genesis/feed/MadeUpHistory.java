@@ -17,6 +17,9 @@ final class MadeUpHistory {
     /** How much further back the older candles go, in seconds: two years. */
     static final long OLDEST_MINUTES = 2 * 365 * 86_400L;
 
+    /** How many trades stand for a minute. */
+    private static final int PARTS = 12;
+
     private MadeUpHistory() {
     }
 
@@ -42,6 +45,26 @@ final class MadeUpHistory {
             Bar bar = before(random, time, price, (int) ((regular ? 900 : 300) * busier), (regular ? 20_000_000 : 4_000_000) * size);
             result.add(bar);
             price = bar.open();
+        }
+        Collections.reverse(result);
+        return result;
+    }
+
+    /** Trades that fit these candles, newest first: each goes from its open to one end, the other end and its close. */
+    static List<Print> trades(List<Bar> minutes, long from, long to) {
+        List<Print> result = new ArrayList<>();
+        for (Bar b : minutes) {
+            boolean rises = b.close() >= b.open();
+            long[] corners = {b.open(), rises ? b.low() : b.high(), rises ? b.high() : b.low(), b.close()};
+            for (int i = 0; i < PARTS; i++) {
+                long time = b.time() + i * 60 / PARTS;
+                if (time >= from && time < to) {
+                    double along = i * 3.0 / (PARTS - 1);
+                    int corner = Math.min(2, (int) along);
+                    long price = cent(corners[corner] + (corners[corner + 1] - corners[corner]) * (along - corner));
+                    result.add(new Print(time * 1_000_000_000L, price, Math.max(1, b.volume() / PARTS), true, true));
+                }
+            }
         }
         Collections.reverse(result);
         return result;

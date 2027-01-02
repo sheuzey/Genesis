@@ -4,8 +4,10 @@ import com.heuzey.genesis.connections.Connections;
 import com.heuzey.genesis.connections.Connections.Light;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
+import com.heuzey.genesis.massive.MassiveRest;
 import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.sec.SecRest;
+import com.heuzey.genesis.secrets.SecretStore;
 import com.heuzey.genesis.testing.FakeHttp;
 import com.heuzey.genesis.testing.MemorySecretStore;
 import com.heuzey.genesis.testing.TestClock;
@@ -23,9 +25,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,10 +47,12 @@ class SchwabLoginTest {
     private final AtomicInteger schwabReconnects = new AtomicInteger();
     private final AtomicInteger alpacaReconnects = new AtomicInteger();
     private final AtomicInteger secReconnects = new AtomicInteger();
+    private final AtomicInteger massiveReconnects = new AtomicInteger();
     private final AtomicInteger marketNewsReconnects = new AtomicInteger();
     private volatile FeedEvent.State schwabState;
     private volatile FeedEvent.State alpacaState;
     private volatile FeedEvent.State secState;
+    private volatile FeedEvent.State massiveState;
     private volatile FeedEvent.State marketNewsState;
     private volatile int status = 200;
     private int port;
@@ -82,12 +88,17 @@ class SchwabLoginTest {
     }
 
     private Connections connections() throws InterruptedException {
-        connections = new Connections(secrets, auth, login, new Connections.Provider(() -> schwabState, schwabReconnects::incrementAndGet),
-                new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet),
-                new Connections.Provider(() -> marketNewsState, marketNewsReconnects::incrementAndGet),
-                new Connections.Provider(() -> secState, secReconnects::incrementAndGet), clock, ZoneOffset.UTC);
+        connect(secrets);
         until("the first look", () -> connections.schwab().light() != Light.UNKNOWN && connections.alpaca().light() != Light.UNKNOWN);
         return connections;
+    }
+
+    private void connect(SecretStore store) {
+        connections = new Connections(store, auth, login, new Connections.Provider(() -> schwabState, schwabReconnects::incrementAndGet),
+                new Connections.Provider(() -> alpacaState, alpacaReconnects::incrementAndGet),
+                new Connections.Provider(() -> marketNewsState, marketNewsReconnects::incrementAndGet),
+                new Connections.Provider(() -> secState, secReconnects::incrementAndGet),
+                new Connections.Provider(() -> massiveState, massiveReconnects::incrementAndGet), clock, ZoneOffset.UTC);
     }
 
     private interface Step {
@@ -218,6 +229,49 @@ class SchwabLoginTest {
         assertEquals("log in", c.schwab().brief());
     }
 
+    /** Each look in the Keychain takes a moment, and the login comes after all keys. */
+    @Test
+    void doesNotAskForALoginBeforeItHasLookedForOne() throws Exception {
+        storeKeys();
+        auth.exchange("C");
+        CountDownLatch slow = new CountDownLatch(1);
+        connect(new SecretStore() {
+            @Override
+            public Optional<String> read(String name) throws IOException {
+                try {
+                    if (name.equals("alpaca-key-id") && !slow.await(20, TimeUnit.SECONDS)) {
+                        throw new IOException("the test did not go on");
+                    }
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return secrets.read(name);
+            }
+
+            @Override
+            public void write(String name, String value) {
+                secrets.write(name, value);
+            }
+
+            @Override
+            public void delete(String name) {
+                secrets.delete(name);
+            }
+        });
+        until("the keys", connections::hasSchwabKeys);
+        assertEquals(new Connections.Line(Light.UNKNOWN, "", "Checking"), connections.schwab());
+        slow.countDown();
+        until("the login", () -> connections.schwab().light() != Light.UNKNOWN);
+        assertEquals(Light.GOOD, connections.schwab().light());
+    }
+
+    @Test
+    void asksForALoginIfTheStoredOneCannotBeRead() throws Exception {
+        storeKeys();
+        secrets.write(SchwabAuth.TOKENS, "{");
+        assertEquals("log in", connections().schwab().brief());
+    }
+
     @Test
     void newKeysAreCheckedAndEndAnOldLogin() throws Exception {
         Connections c = connections();
@@ -305,5 +359,19 @@ class SchwabLoginTest {
         marketNewsState = new FeedEvent.State(Status.RECONNECTING, "no answer", Instant.EPOCH);
         assertEquals(Light.BUSY, c.marketNews().light());
         assertEquals(0, secReconnects.get());
+    }
+
+    @Test
+    void theKeyForTheFloatIsOptional() throws Exception {
+        Connections c = connections();
+        assertFalse(c.hasMassiveKey());
+        assertEquals(Light.UNKNOWN, c.massive().light(), "nothing that has to be done");
+        c.saveMassiveKey(" MASSIVEKEY ");
+        until("asking with it", () -> massiveReconnects.get() == 1);
+        assertEquals("MASSIVEKEY", secrets.read(MassiveRest.KEY).orElseThrow());
+        assertEquals("Key stored", c.massive().full());
+        massiveState = new FeedEvent.State(Status.FAILED, "Massive does not know this key", Instant.EPOCH);
+        assertEquals(Light.ACTION, c.massive().light());
+        assertEquals(0, marketNewsReconnects.get());
     }
 }

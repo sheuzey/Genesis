@@ -155,4 +155,146 @@ class ChartPageTest {
         open(60);
         addUnderARestingMouse(60, 20);
     }
+
+    @Test
+    void theLevelsThatTheAppFoundStayOnTheScaleOfEveryNewChart() throws Exception {
+        open(200);
+        ask("levels([98, 101], '#c9d147')");
+        String shown = "foundTags.map(t => t.options().title + t.options().price + t.options().axisLabelVisible + t.options().lineVisible).join()";
+        assertEquals("98truefalse,101truefalse", ask(shown));
+        ask("setup(studies, heights); show(all(210), true, 2, true, 0, 0)");
+        assertEquals("98truefalse,101truefalse", ask(shown), "other studies make a new chart");
+        ask("shapes([{id: 1, price: 99}], '#bc8cff')");
+        ask("levels([101], '#c9d147')");
+        assertEquals("101truefalse", ask(shown));
+        assertEquals(1, ask("tags.length"), "those of the user are not touched");
+        ask("levels([], '#c9d147')");
+        assertEquals(0, ask("foundTags.length"));
+    }
+
+    private static final String KEY = "edgeTags.map(t => t.options().title + ' ' + t.options().price).join('; ')";
+
+    @Test
+    void theHighAndTheLowAreThoseOfTheCandlesInView() throws Exception {
+        open(200);
+        // The price rises to 150 at candle 20 and falls to 50 at candle 100.
+        ask("""
+                const peaks = all(200);
+                peaks[20][2] = 150;
+                peaks[100][3] = 50;
+                peaks[180][2] = 120;
+                show(peaks.slice(), true, 2, true, 0, 0);
+                levels([], '#c9d147', '#79c0ff', 0.01)""");
+        until("both", () -> ask(KEY).equals("VIEW HIGH 150; VIEW LOW 50"));
+        assertEquals(true, ask("edgeTags.every(t => t.options().lineVisible && t.options().axisLabelVisible)"));
+        ask("chart.timeScale().setVisibleLogicalRange({from: 50, to: 150})");
+        until("the peak is out of view", () -> ask(KEY).equals("VIEW HIGH 102; VIEW LOW 50"));
+        ask("chart.timeScale().setVisibleLogicalRange({from: 150, to: 199})");
+        until("the low is, too", () -> ask(KEY).equals("VIEW HIGH 120; VIEW LOW 98"));
+        ask("update([[1000000 + 60 * 199, 100, 130, 98, 101, 1000, 0, 1]])");
+        assertEquals("VIEW HIGH 130; VIEW LOW 98", ask(KEY), "the newest candle counts at once");
+        ask("setup(studies, heights); show(peaks, true, 2, false, 0, 0)");
+        until("a new chart keeps the view and has them", () -> ask(KEY).equals("VIEW HIGH 120; VIEW LOW 98"));
+        ask("levels([], '#c9d147', null, 0.01)");
+        assertEquals("", ask(KEY), "the key levels are off");
+    }
+
+    @Test
+    void onePriceHasOneLineWithAllItsNames() throws Exception {
+        open(200);
+        String lines = "lines.map(l => l.options().title + ' ' + l.options().lineVisible + ' ' + l.options().axisLabelVisible).join('; ')";
+        String found = "foundTags.map(t => t.options().price).join()";
+        ask("levels([98.4, 100], '#c9d147', '#79c0ff', 0.01)");
+        until("them", () -> ask(KEY).equals("VIEW HIGH 102; VIEW LOW 98"));
+        assertEquals("100", ask(found), "the low in view has one line for its area");
+        ask("mark([[102, '#79c0ff', 'DAY HIGH', true], [101, '#79c0ff', 'PREV CLOSE', true], [98, '#d29922', 'AVG 100']])");
+        assertEquals("VIEW HIGH, DAY HIGH 102; VIEW LOW 98", ask(KEY));
+        assertEquals("DAY HIGH false false; PREV CLOSE true true; AVG 100 true true", ask(lines), "an order or a position always has its own");
+        ask("update([[1000000 + 60 * 199, 100, 103, 98, 101, 1000, 0, 1]])");
+        assertEquals("VIEW HIGH 103; VIEW LOW 98", ask(KEY));
+        assertEquals("DAY HIGH true true; PREV CLOSE true true; AVG 100 true true", ask(lines));
+        // What the user can save is all there, also right next to them.
+        ask("shapes([{id: -1, price: 98, offered: true}, {id: -2, price: 98.4, offered: true}], '#bc8cff')");
+        assertEquals("98,98.4", ask("tags.map(t => t.options().price).join()"));
+    }
+
+    @Test
+    void fromFarAwayOnlyTheStrongestOfSeveralLevelsHasALine() throws Exception {
+        open(200);
+        ask("levels([100, 100.05, 100.1, 101], '#c9d147')");
+        String shown = "foundTags.map(t => t.options().price).join()";
+        until("one for the three", () -> ask(shown).equals("100,101"));
+        ask("candles.priceScale().setVisibleRange({from: 99.95, to: 100.2})");
+        until("all three from close by", () -> ask(shown).equals("100,100.05,100.1,101"));
+        ask("candles.priceScale().setVisibleRange({from: 50, to: 150})");
+        until("one for all of them", () -> ask(shown).equals("100"));
+    }
+
+    @Test
+    void anOfferedLevelHasAButtonToSaveItAndOthersDoNot() throws Exception {
+        open(200);
+        ask("shapes([{id: 1, price: 101}, {id: -1, price: 99, offered: true}], '#bc8cff')");
+        String buttons = "BUTTONS.map(b => b.style.display).join()";
+        ask("pointAt(drawn[0], {x: 200, y: 100})");
+        assertEquals("block,none", ask(buttons));
+        ask("pointAt(drawn[1], {x: 200, y: 100})");
+        assertEquals("block,block", ask(buttons));
+        // At the right edge they still fit beside each other.
+        ask("pointAt(drawn[1], {x: chart.timeScale().width() - 12, y: 100})");
+        assertEquals(true, ask("BUTTONS.every(b => parseFloat(b.style.left) + 16 <= chart.timeScale().width()) && BUTTONS[0].style.left !== BUTTONS[1].style.left"));
+        ask("pointAt(null)");
+        assertEquals("none,none", ask(buttons));
+    }
+
+    /** With more prices than the scale has room for, the library pushes the outermost out of sight. */
+    @Test
+    void otherLevelsMakeRoomForTheHighAndTheLow() throws Exception {
+        open(200);
+        ask("levels([], '#c9d147', '#79c0ff', 0)");
+        ask("shapes([98.5, 99, 99.5, 100.5, 101, 101.5].map((price, i) => ({id: i + 1, price})), '#bc8cff')");
+        String labeled = "tags.filter(t => t.options().axisLabelVisible).length";
+        ask("chart.timeScale().applyOptions({rightOffset: 7})");
+        until("room for all", () -> ask(labeled).equals(6));
+        Fx.run(() -> stage.setHeight(200));
+        until("fewer on a small chart", () -> (int) ask(labeled) < 6);
+        assertEquals(6, ask("visible().length"), "they keep their lines");
+        assertEquals(true, ask("edgeTags.every(t => t.options().axisLabelVisible)"));
+        Fx.run(() -> stage.setHeight(500));
+        until("room again", () -> ask(labeled).equals(6));
+    }
+
+    @Test
+    void eachFillIsOnItsCandle() throws Exception {
+        open(200);
+        // The candles are a minute long. The second one is added to the first, the third is from before the chart, and the last from after it.
+        ask("fill([[1000605, 101, 100, true], [1000650, 102, 300, true], [999000, 101, 5, true], [1000640, 103, 50, false], [1020000, 101, 7, true]])");
+        assertEquals("10", ask("[...filled.keys()].join()"));
+        assertEquals("400 101.75 50 103", ask("[filled.get(10).bought.shares, filled.get(10).bought.price, filled.get(10).sold.shares, filled.get(10).sold.price].join(' ')"));
+        ask("show(all(210).slice(5), true, 2, false, 0, 0, true)");
+        assertEquals("5", ask("[...filled.keys()].join()"), "the rows began later");
+        ask("fill([[1000000 + 60 * 210 + 5, 101, 100, true]])");
+        ask("update([candle(210, 101)])");
+        assertEquals("205", ask("[...filled.keys()].join()"), "the candle came after the fill");
+        assertEquals(true, ask("chart.timeScale().options().secondsVisible"));
+    }
+
+    /** Daily candles begin at midnight, and today's comes with the opening. */
+    @Test
+    void aFillBeforeTheOpeningIsNotOnTheDayBefore() throws Exception {
+        open(200);
+        ask("const daily = i => [i * 86400, 100, 102, 98, 101, 1000, 0, 1]");
+        ask("const days = n => Array.from({length: n}, (x, i) => daily(100 + i))");
+        ask("show(days(50), false, 2, true, 0, 0)");
+        // At 8 AM after the last day, and at 5 PM on it.
+        ask("fill([[150 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("", ask("[...filled.keys()].join()"));
+        ask("fill([[149 * 86400 + 17 * 3600, 101, 100, true], [150 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("49", ask("[...filled.keys()].join()"));
+        ask("update([daily(150)])");
+        assertEquals("49,50", ask("[...filled.keys()].join()"), "today's candle is there");
+        // A stock that began to trade yesterday.
+        ask("show(days(1), false, 2, true, 0, 0)");
+        ask("fill([[101 * 86400 + 8 * 3600, 101, 100, true]])");
+        assertEquals("", ask("[...filled.keys()].join()"));
+    }
 }

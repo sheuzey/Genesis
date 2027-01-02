@@ -3,6 +3,7 @@ package com.heuzey.genesis.connections;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.feed.FeedEvent;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
+import com.heuzey.genesis.massive.MassiveRest;
 import com.heuzey.genesis.schwab.SchwabAuth;
 import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.sec.SecRest;
@@ -62,6 +63,7 @@ public final class Connections implements AutoCloseable {
     private final Provider alpaca;
     private final Provider marketNews;
     private final Provider sec;
+    private final Provider massive;
     private final Clock clock;
     private final ZoneId zone;
     private final ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
@@ -72,17 +74,20 @@ public final class Connections implements AutoCloseable {
     private volatile Boolean alpacaKeys;
     private volatile Boolean marketNewsKey;
     private volatile Boolean contact;
+    private volatile Boolean massiveKey;
     private volatile Instant loggedInAt;
     private volatile Instant loginEnds;
+    /** False until somebody looked for a login. The keys are there earlier. */
+    private volatile boolean loginRead;
     private boolean lookedBefore;
 
     /**
      * @param auth   null if this session does not use Schwab, like login and schwab
      * @param schwab its reconnect also runs when a new login appears
-     * @param marketNews null if this session has no news, like sec
+     * @param marketNews null if this session has no news, like sec and massive
      */
     public Connections(SecretStore secrets, SchwabAuth auth, SchwabLogin login, Provider schwab, Provider alpaca,
-                       Provider marketNews, Provider sec, Clock clock, ZoneId zone) {
+                       Provider marketNews, Provider sec, Provider massive, Clock clock, ZoneId zone) {
         this.secrets = secrets;
         this.auth = auth;
         this.login = login;
@@ -90,6 +95,7 @@ public final class Connections implements AutoCloseable {
         this.alpaca = alpaca;
         this.marketNews = marketNews;
         this.sec = sec;
+        this.massive = massive;
         this.clock = clock;
         this.zone = zone;
         reader.execute(this::readKeys);
@@ -101,7 +107,8 @@ public final class Connections implements AutoCloseable {
         return auth != null;
     }
 
-    public boolean usesNews() {
+    /** Whether it uses the services that the user can do without. */
+    public boolean usesExtras() {
         return sec != null;
     }
 
@@ -111,6 +118,9 @@ public final class Connections implements AutoCloseable {
         }
         if (!schwabKeys) {
             return new Line(Light.ACTION, "add keys", "Add your app key and secret");
+        }
+        if (!loginRead) {
+            return new Line(Light.UNKNOWN, "", "Checking");
         }
         Instant ends = loginEnds;
         if (ends == null) {
@@ -156,11 +166,15 @@ public final class Connections implements AutoCloseable {
     }
 
     public Line marketNews() {
-        return extra(marketNews, marketNewsKey, "Not used. Add a key to get press releases", "Key stored");
+        return extra(marketNews, marketNewsKey, "Not used. Add a key to get press releases", "Key stored. Connects when you open the news");
     }
 
     public Line sec() {
-        return extra(sec, contact, "Not used. Add an email address to list company filings", "Email stored");
+        return extra(sec, contact, "Not used. Add an email address to list company filings and signs of dilution", "Email stored");
+    }
+
+    public Line massive() {
+        return extra(massive, massiveKey, "Not used. Add a key to see the float and the short interest", "Key stored");
     }
 
     /** The app is complete without it, so a missing key is nothing that has to be done. */
@@ -178,11 +192,15 @@ public final class Connections implements AutoCloseable {
         if (s != null && s.status() == FeedEvent.Status.RECONNECTING) {
             return new Line(Light.BUSY, "", "Trying again: " + s.detail());
         }
-        return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : ready + ". Connects when you open the news");
+        return new Line(Light.GOOD, "", s != null && s.status() == FeedEvent.Status.LIVE ? "Connected" : ready);
     }
 
     public boolean hasMarketNewsKey() {
         return Boolean.TRUE.equals(marketNewsKey);
+    }
+
+    public boolean hasMassiveKey() {
+        return Boolean.TRUE.equals(massiveKey);
     }
 
     public boolean hasContact() {
@@ -245,6 +263,15 @@ public final class Connections implements AutoCloseable {
         });
     }
 
+    /** As {@link #saveMarketNewsKey}. */
+    public void saveMassiveKey(String key) throws IOException {
+        save(MassiveRest.KEY, key);
+        run(() -> {
+            readKeys();
+            massive.reconnect.run();
+        });
+    }
+
     /** Asks for the filings at once, which shows whether the SEC takes the address. */
     public void saveContact(String email) throws IOException {
         String address = email == null ? "" : email.strip();
@@ -285,6 +312,7 @@ public final class Connections implements AutoCloseable {
             if (sec != null) {
                 contact = secrets.has(SecRest.CONTACT);
                 marketNewsKey = secrets.has(MarketNewsRest.KEY);
+                massiveKey = secrets.has(MassiveRest.KEY);
             }
             alpacaKeys = secrets.has(AlpacaStream.KEY_ID, AlpacaStream.SECRET);
         } catch (IOException | RuntimeException e) {
@@ -305,6 +333,8 @@ public final class Connections implements AutoCloseable {
             loginEnds = null;
         } catch (IOException | RuntimeException e) {
             return;
+        } finally {
+            loginRead = true;
         }
         boolean isNew = at != null && !at.equals(loggedInAt);
         loggedInAt = at;

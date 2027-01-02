@@ -8,9 +8,17 @@ import java.time.Instant;
 /** Anything a trade feed can report, in the order it happened. */
 public sealed interface FeedEvent {
 
-    /** @param setsLast false for odd lots, late reports and others that do not count as the stock's last price */
+    /**
+     * @param setsLast false for odd lots, late reports and others that do not count as the stock's last price
+     * @param atMarket whether these shares changed hands at this price at this time. True for odd lots, and false for reports
+     *                 at an average price, late ones, and the exchanges' summaries of an auction
+     */
     record Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size,
-                 Instant time, Arrival arrival, boolean setsLast) implements FeedEvent {
+                 Instant time, Arrival arrival, boolean setsLast, boolean atMarket) implements FeedEvent {
+
+        public Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size, Instant time, Arrival arrival, boolean setsLast) {
+            this(symbol, id, exchange, price, size, time, arrival, setsLast, setsLast);
+        }
 
         public Trade(String symbol, long id, String exchange, BigDecimal price, BigDecimal size, Instant time, Arrival arrival) {
             this(symbol, id, exchange, price, size, time, arrival, true);

@@ -515,6 +515,32 @@ class OrdersTest {
         assertNull(click(Side.BUY, "99.90", 100).blocked());
     }
 
+    /** Until it is found, such an order is there twice: as the account lists it, and as one on its way. */
+    @ParameterizedTest
+    @ValueSource(longs = {0, 2_100})
+    void anUnansweredOrderThatTheAccountListsIsCancelledOnce(long untilFound) throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        broker.beforeNextFind(() -> await(go));
+        broker.loseNext(true);
+        send(click(Side.BUY, "99.90", 100));
+        untilNotice(orders, "No answer");
+        List<Order> both = orders.working();
+        assertEquals(List.of("SIM-1", "new-1"), both.stream().map(Order::id).toList());
+        orders.cancel(both.subList(0, 1));
+        untilNotice(orders, "Cancel accepted");
+        AtomicInteger again = new AtomicInteger();
+        broker.beforeNextCancel(again::incrementAndGet);
+        orders.cancel(both.subList(1, 2));
+        untilNotice(orders, "Cancelling as soon as the broker has the order");
+        // A refusal in the first two seconds after a cancel is not told, so the message would stay. Later it would be told.
+        Thread.sleep(untilFound);
+        go.countDown();
+        untilNotice(orders, "Cancel accepted");
+        nothingWorks();
+        assertEquals(0, again.get());
+        assertNull(click(Side.BUY, "99.90", 100).blocked());
+    }
+
     @Test
     void aMoveThatNeverArrivedStillCancelsTheOldOrder() throws Exception {
         Order o = rest(click(Side.BUY, "99.90", 100));

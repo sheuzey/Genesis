@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.heuzey.genesis.testing.Wait.until;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HaltTest {
@@ -176,6 +177,32 @@ class HaltTest {
         m.onHalted(false);
         assertFalse(m.halt().isOn());
         assertTrue(m.version() > version);
+    }
+
+    @Test
+    void thePricesAtWhichItHaltsEndWithTheConnection() {
+        MarketState market = new MarketState();
+        assertNull(market.limits());
+        FeedEvent.Limits limits = new FeedEvent.Limits("TEST", 55_000, 45_000, Instant.EPOCH);
+        market.on(limits);
+        assertEquals(limits, market.limits());
+        market.on(new FeedEvent.Limits("TEST", 0, 0, Instant.EPOCH));
+        assertNull(market.limits());
+        market.on(limits);
+        market.on(new FeedEvent.State(FeedEvent.Status.RECONNECTING, ""));
+        assertNull(market.limits());
+    }
+
+    @Test
+    void theMadeUpMarketSaysAtWhichPricesItHalts() throws Exception {
+        try (ReplayFeed replay = new ReplayFeed()) {
+            MarketState market = new MarketState();
+            replay.subscribe("HALT", market);
+            until("the limits", () -> market.limits() != null);
+            assertEquals(55_000, market.limits().up());
+            assertEquals(45_000, market.limits().down());
+            assertEquals(List.of(), replay.halts());
+        }
     }
 
     @Test

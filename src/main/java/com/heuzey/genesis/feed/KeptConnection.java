@@ -149,6 +149,18 @@ public final class KeptConnection<S extends SocketStream> implements AutoCloseab
         return overall;
     }
 
+    /** Connects if nobody needed it so far, and stays connected without a symbol. One that keeps failing goes on at its own pace. */
+    public void stay() {
+        if (!control.isShutdown()) {
+            control.execute(() -> {
+                idle = true;
+                if (overall == null) {
+                    sync();
+                }
+            });
+        }
+    }
+
     /** Connects now, even with no symbol yet, for when the user logged in or stored keys. */
     public void connect(boolean evenIfConnected) {
         if (control.isShutdown()) {

@@ -9,7 +9,7 @@ class ChimeTest {
 
     private static int peak(byte[] sound, double from, double to) {
         int most = 0;
-        for (int i = (int) (from * Chime.RATE); i < (int) (to * Chime.RATE); i++) {
+        for (int i = (int) (from * Sound.RATE); i < (int) (to * Sound.RATE); i++) {
             most = Math.max(most, Math.abs((short) (sound[i * 2] & 0xff | sound[i * 2 + 1] << 8)));
         }
         return most;

@@ -113,7 +113,7 @@ public final class SecNews extends WebNews {
 
     @Override
     protected Duration pause(Exception e) {
-        return e instanceof SecRest.Refused r && r.needsRest() ? Duration.ofMinutes(10) : super.pause(e);
+        return e instanceof SecRest.Refused r && r.needsRest() ? SecRest.REST : super.pause(e);
     }
 
     /** The SEC sends one list for each property, all in the same order. */

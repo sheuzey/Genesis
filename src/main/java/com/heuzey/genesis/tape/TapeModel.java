@@ -14,6 +14,22 @@ import java.util.Objects;
  */
 public final class TapeModel {
 
+    /**
+     * How fast a stock trades, and who is in a hurry.
+     *
+     * @param trades all of them, also those between the bid and the ask
+     * @param bought shares that traded at the ask or above it
+     * @param sold   shares that traded at the bid or below it
+     */
+    public record Flow(long trades, BigDecimal bought, BigDecimal sold) {
+
+        /** The part that was bought, from 0 to 1. In the middle if there was neither. */
+        public double boughtPart() {
+            double all = bought.add(sold).doubleValue();
+            return all == 0 ? 0.5 : bought.doubleValue() / all;
+        }
+    }
+
     /** Prices and sizes repeat a lot. This many different ones are shared between trades. */
     private static final int SHARED = 4096;
 
@@ -100,7 +116,7 @@ public final class TapeModel {
 
     private void trade(FeedEvent.Trade t) {
         TapeRow row = new TapeRow(t.time(), t.arrival().wall(), t.exchange() == null ? null : t.exchange().intern(), t.id(),
-                share(t.price()), share(t.size()), rows.size() == 0 ? null : rows.get(rows.size() - 1));
+                share(t.price()), share(t.size()), t.atMarket(), rows.size() == 0 ? null : rows.get(rows.size() - 1));
         row.met(quotes.before(row.time));
         trades++;
         append(row);
@@ -186,6 +202,29 @@ public final class TapeModel {
             }
         }
         return before - size();
+    }
+
+    /**
+     * The trades that arrived since a moment, whatever the filter. Reports at an average price and late ones do not count:
+     * nobody bought or sold at that moment.
+     */
+    public Flow since(Instant from) {
+        long limit = TapeRow.nanos(from);
+        long count = 0;
+        BigDecimal bought = BigDecimal.ZERO;
+        BigDecimal sold = BigDecimal.ZERO;
+        for (int i = rows.size() - 1; i >= 0 && !rows.get(i).receivedBefore(limit); i--) {
+            TapeRow row = rows.get(i);
+            if (row.atMarket && !row.cancelled) {
+                count++;
+                if (row.side == TapeRow.Side.BUY) {
+                    bought = bought.add(row.size);
+                } else if (row.side == TapeRow.Side.SELL) {
+                    sold = sold.add(row.size);
+                }
+            }
+        }
+        return new Flow(count, bought, sold);
     }
 
     /** Number of rows that pass the filter. */

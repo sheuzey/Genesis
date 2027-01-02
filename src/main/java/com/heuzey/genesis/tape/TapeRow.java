@@ -26,6 +26,8 @@ public final class TapeRow {
     /** When it reached this Mac, which decides when it is forgotten. For a gap, when it ended. */
     private final long received;
     private final boolean gap;
+    /** As in {@link com.heuzey.genesis.feed.FeedEvent.Trade}. */
+    final boolean atMarket;
     final String exchange;
     /** The exchange's id for this trade. A correction changes it. */
     long id;
@@ -34,13 +36,14 @@ public final class TapeRow {
     Side side;
     boolean cancelled;
 
-    TapeRow(Instant time, Instant received, String exchange, long id, BigDecimal price, BigDecimal size,
+    TapeRow(Instant time, Instant received, String exchange, long id, BigDecimal price, BigDecimal size, boolean atMarket,
             TapeRow before) {
         this.time = nanos(time);
         this.newest = before == null || before.gap ? this.time : Math.max(before.newest, this.time);
         this.received = nanos(received);
         this.id = id;
         this.gap = false;
+        this.atMarket = atMarket;
         this.exchange = exchange;
         this.price = price;
         this.size = size;
@@ -52,6 +55,7 @@ public final class TapeRow {
         this.newest = this.time;
         this.received = nanos(to);
         this.gap = true;
+        this.atMarket = false;
         this.exchange = "";
         this.side = Side.NEUTRAL;
     }

@@ -13,11 +13,14 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * What the user drew, by stock. All charts of a stock show the same, in every window and at every launch, so each change
@@ -29,12 +32,19 @@ public final class Drawings {
     public static final String FIRST_COLOR = "#bc8cff";
     /** Beside the sets in the file, because it is the same for all of them. */
     private static final String COLOR = "color";
+    private static final String KEY_LEVELS = "keyLevels";
+    private static final String TRADES = "trades";
+    private static final String NO_PIVOT = "noPivot";
 
     private final JsonFile file;
     private final String set;
     /** By their number, which they have for this run only. */
     private final Map<String, Map<Long, Drawing>> bySymbol = new TreeMap<>();
+    /** The prices of the {@link Pivots} that the user moved or removed. */
+    private final Map<String, Set<Long>> hidden = new TreeMap<>();
     private String color = FIRST_COLOR;
+    private boolean keyLevels;
+    private boolean trades;
     private long numbers;
     private long version;
     private String problem;
@@ -46,8 +56,15 @@ public final class Drawings {
         if (isColor(saved.path(COLOR).asString(""))) {
             color = saved.path(COLOR).asString();
         }
+        keyLevels = saved.path(KEY_LEVELS).asBoolean(true);
+        trades = saved.path(TRADES).asBoolean(true);
         saved.path(set).forEachEntry((symbol, list) -> {
             for (JsonNode n : list) {
+                long pivot = price(n.path(NO_PIVOT));
+                if (pivot > 0) {
+                    hide(symbol, pivot);
+                    continue;
+                }
                 Drawing d = read(n);
                 if (d != null) {
                     bySymbol.computeIfAbsent(symbol, s -> new LinkedHashMap<>()).put(++numbers, d);
@@ -83,6 +100,30 @@ public final class Drawings {
         }
     }
 
+    /** Whether the charts and the ladder show the {@link KeyLevels}, too. */
+    public boolean showsKeyLevels() {
+        return keyLevels;
+    }
+
+    public void showKeyLevels(boolean on) {
+        if (on != keyLevels) {
+            keyLevels = on;
+            changed();
+        }
+    }
+
+    /** Whether the charts show where the user bought and sold. */
+    public boolean showsTrades() {
+        return trades;
+    }
+
+    public void showTrades(boolean on) {
+        if (on != trades) {
+            trades = on;
+            changed();
+        }
+    }
+
     private static boolean isColor(String text) {
         return text.matches("#[0-9a-f]{6}");
     }
@@ -92,8 +133,10 @@ public final class Drawings {
         return of(symbol).values().stream().filter(d -> d instanceof Level).map(d -> ((Level) d).price()).toList();
     }
 
-    public void add(String symbol, Drawing d) {
-        bySymbol.computeIfAbsent(symbol, s -> new LinkedHashMap<>()).put(++numbers, d);
+    public void add(String symbol, Drawing... all) {
+        for (Drawing d : all) {
+            bySymbol.computeIfAbsent(symbol, s -> new LinkedHashMap<>()).put(++numbers, d);
+        }
         changed();
     }
 
@@ -106,8 +149,43 @@ public final class Drawings {
     }
 
     public void remove(String symbol, long number) {
-        if (of(symbol).containsKey(number)) {
-            bySymbol.get(symbol).remove(number);
+        remove(symbol, List.of(number), List.of());
+    }
+
+    /**
+     * Several at once, as one change. Those that are gone by now do not matter.
+     *
+     * @param numbers of what the user drew
+     * @param pivots  the prices of levels that Genesis found. They stay away until {@link #showPivots}
+     */
+    public void remove(String symbol, Collection<Long> numbers, Collection<Long> pivots) {
+        boolean changed = bySymbol.getOrDefault(symbol, new LinkedHashMap<>()).keySet().removeAll(Set.copyOf(numbers));
+        for (long price : pivots) {
+            changed |= hide(symbol, price);
+        }
+        if (changed) {
+            changed();
+        }
+    }
+
+    /** The user dragged a level that Genesis found. It is one of his own from then on, and does not come back where it was. */
+    public void movePivot(String symbol, long from, long to) {
+        hide(symbol, from);
+        add(symbol, new Level(to));
+    }
+
+    private boolean hide(String symbol, long pivot) {
+        return hidden.computeIfAbsent(symbol, s -> new TreeSet<>()).add(pivot);
+    }
+
+    /** The prices of the levels that Genesis found and the user moved or removed. */
+    public Set<Long> hiddenPivots(String symbol) {
+        return Collections.unmodifiableSet(hidden.getOrDefault(symbol, Set.of()));
+    }
+
+    /** Shows all of them again. What the user has moved stays as his own, too. */
+    public void showPivots(String symbol) {
+        if (hidden.remove(symbol) != null) {
             changed();
         }
     }
@@ -116,13 +194,18 @@ public final class Drawings {
         version++;
         ObjectNode root = file.read();
         root.put(COLOR, color);
+        root.put(KEY_LEVELS, keyLevels);
+        root.put(TRADES, trades);
         ObjectNode symbols = root.putObject(set);
-        bySymbol.forEach((symbol, drawings) -> {
-            if (!drawings.isEmpty()) {
+        Set<String> all = new TreeSet<>(bySymbol.keySet());
+        all.addAll(hidden.keySet());
+        for (String symbol : all) {
+            if (!of(symbol).isEmpty() || !hiddenPivots(symbol).isEmpty()) {
                 ArrayNode list = symbols.putArray(symbol);
-                drawings.values().forEach(d -> write(d, list.addObject()));
+                of(symbol).values().forEach(d -> write(d, list.addObject()));
+                hiddenPivots(symbol).forEach(p -> list.addObject().put(NO_PIVOT, Px.toDecimal(p)));
             }
-        });
+        }
         try {
             file.write(root);
             problem = null;

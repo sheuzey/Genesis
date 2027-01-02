@@ -35,6 +35,23 @@ public interface PriceHistory {
 
     Older older();
 
+    /**
+     * Trades from the past, newest first.
+     *
+     * @param isWhole whether these are all that were asked for, and not only the newest of them
+     */
+    record Trades(List<Print> prints, boolean isWhole) {
+    }
+
+    /**
+     * The newest trades before a moment: those of ten seconds at least, or all since the other moment.
+     *
+     * @return null if this source has no trades
+     */
+    default Trades trades(String symbol, Instant from, Instant to) throws Exception {
+        return null;
+    }
+
     /** One candle per trading day, from regular hours only and as far back as they go. It can leave out today. */
     List<Bar> days(String symbol) throws Exception;
 }

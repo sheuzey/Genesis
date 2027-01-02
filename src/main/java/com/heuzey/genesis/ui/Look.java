@@ -46,6 +46,11 @@ final class Look {
     static final String HALT = "#39c5cf";
     static final String HALT_SHADE = "#0d2b30";
 
+    /** Prices of today and the day before, such as the high of pre-market. */
+    static final String KEY_LEVEL = "#79c0ff";
+    /** A level that Genesis found in the candles. */
+    static final String PIVOT = "#c9d147";
+
     /** Real orders. */
     static final String LIVE = "#da3633";
 
@@ -98,6 +103,23 @@ final class Look {
     static String shares(BigDecimal n) {
         BigDecimal s = n.stripTrailingZeros();
         return String.format(Locale.US, "%,." + Math.max(0, s.scale()) + "f", s);
+    }
+
+    /** In few letters, such as 950, 12.5K or 8.2M. */
+    static String brief(long n) {
+        long size = Math.abs(n);
+        if (size < 1_000) {
+            return Long.toString(n);
+        }
+        // A number that would round up to 1,000 of its unit takes the next one.
+        String[] units = {"K", "M", "B", "T"};
+        double value = n / 1_000.0;
+        int unit = 0;
+        while (Math.abs(value) >= 999.5 && unit < units.length - 1) {
+            value /= 1_000;
+            unit++;
+        }
+        return String.format(Locale.US, Math.abs(value) < 99.95 ? "%.1f%s" : "%.0f%s", value, units[unit]);
     }
 
     /** With a sign, such as +1,250.00. */

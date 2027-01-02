@@ -3,6 +3,7 @@ package com.heuzey.genesis.alpaca;
 import com.heuzey.genesis.feed.Bar;
 import com.heuzey.genesis.feed.CheckedPrices;
 import com.heuzey.genesis.feed.PriceHistory;
+import com.heuzey.genesis.feed.Print;
 import com.heuzey.genesis.feed.Px;
 import tools.jackson.databind.JsonNode;
 
@@ -22,6 +23,7 @@ public final class AlpacaPrices implements PriceHistory.Older, CheckedPrices.Che
 
     /** The most that Alpaca sends at once. */
     private static final int MOST = 10_000;
+    private static final long TEN_SECONDS = 10_000_000_000L;
 
     private final AlpacaRest rest;
 
@@ -67,6 +69,30 @@ public final class AlpacaPrices implements PriceHistory.Older, CheckedPrices.Che
             }
         }
         return answer.path("next_page_token").asString("");
+    }
+
+    /** Needs that plan too, for the last 15 minutes. */
+    @Override
+    public PriceHistory.Trades trades(String symbol, Instant from, Instant to) throws IOException, InterruptedException {
+        List<Print> result = new ArrayList<>();
+        String next = "";
+        do {
+            // The end counts too.
+            JsonNode answer = rest.get("/v2/stocks/trades?symbols=" + AlpacaRest.symbol(symbol) + "&start=" + from + "&end=" + to.minusNanos(1) + "&limit=" + MOST
+                    + "&feed=sip&sort=desc" + (next.isEmpty() ? "" : "&page_token=" + URLEncoder.encode(next, StandardCharsets.UTF_8)), "trades");
+            for (JsonNode ofSymbol : answer.path("trades")) {
+                for (JsonNode t : ofSymbol) {
+                    // Those that were taken back or corrected later are still in the list.
+                    String changed = t.path("u").asString("");
+                    if (!changed.equals("canceled") && !changed.equals("incorrect")) {
+                        Instant at = Instant.parse(t.path("t").asString());
+                        result.add(new Print(at.getEpochSecond() * 1_000_000_000L + at.getNano(), price(t, "p"), t.path("s").asLong(0), AlpacaMessages.setsLast(t), AlpacaMessages.atMarket(t)));
+                    }
+                }
+            }
+            next = answer.path("next_page_token").asString("");
+        } while (!next.isEmpty() && (result.isEmpty() || result.getFirst().nanos() - result.getLast().nanos() < TEN_SECONDS));
+        return new PriceHistory.Trades(result, next.isEmpty());
     }
 
     /** Null if it makes no sense. */

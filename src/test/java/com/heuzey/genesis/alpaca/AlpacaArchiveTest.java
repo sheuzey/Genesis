@@ -5,6 +5,8 @@ import com.heuzey.genesis.feed.FeedEvent.Status;
 import com.heuzey.genesis.feed.Headline;
 import com.heuzey.genesis.feed.Headline.Kind;
 import com.heuzey.genesis.feed.NewsList;
+import com.heuzey.genesis.feed.PriceHistory;
+import com.heuzey.genesis.feed.Print;
 import com.heuzey.genesis.net.Json;
 import com.heuzey.genesis.net.ServiceException;
 import com.heuzey.genesis.testing.FakeHttp;
@@ -224,5 +226,25 @@ class AlpacaArchiveTest {
         assertNull(summary.link());
         assertFalse(read(article(7, "2026-01-05T15:00:00Z", ",\"summary\":\"Article 7\",\"url\":null")).hasMore());
         assertNull(read("{\"id\":1,\"headline\":\"No time\"}"));
+    }
+
+    private static String trade(String time, String more) {
+        return "{\"t\":\"" + time + "\",\"x\":\"V\",\"p\":10.5,\"s\":100,\"i\":1,\"z\":\"C\"" + more + "}";
+    }
+
+    @Test
+    void tradesComeNewestFirstUntilThereIsAWholeCandle() throws Exception {
+        answer = q -> !q.contains("page_token")
+                ? "{\"trades\":{\"SPY\":[" + trade("2026-12-31T20:59:59.5Z", ",\"c\":[\"@\"]") + "," + trade("2026-12-31T20:59:58Z", ",\"c\":[\"@\",\"I\"]") + "," + trade("2026-12-31T20:59:57Z", ",\"c\":[\"@\"],\"u\":\"canceled\"") + "]},\"next_page_token\":\"2\"}"
+                : "{\"trades\":{\"SPY\":[" + trade("2026-12-31T20:59:40Z", ",\"c\":[\"B\"]") + "]},\"next_page_token\":\"3\"}";
+        PriceHistory.Trades trades = new AlpacaPrices(rest).trades("SPY", Instant.parse("2026-12-31T05:00:00Z"), Instant.parse("2026-12-31T21:00:00Z"));
+        assertEquals(List.of("GET /v2/stocks/trades?symbols=SPY&start=2026-12-31T05:00:00Z&end=2026-12-31T20:59:59.999999999Z&limit=10000&feed=sip&sort=desc",
+                "GET /v2/stocks/trades?symbols=SPY&start=2026-12-31T05:00:00Z&end=2026-12-31T20:59:59.999999999Z&limit=10000&feed=sip&sort=desc&page_token=2"), queries);
+        assertFalse(trades.isWhole());
+        long end = Instant.parse("2026-12-31T21:00:00Z").getEpochSecond() * 1_000_000_000L;
+        assertEquals(List.of(new Print(end - 500_000_000L, 105_000, 100, true, true), new Print(end - 2_000_000_000L, 105_000, 100, false, true),
+                new Print(end - 20_000_000_000L, 105_000, 100, false, false)), trades.prints());
+        answer = q -> "{\"trades\":{},\"next_page_token\":null}";
+        assertEquals(new PriceHistory.Trades(List.of(), true), new AlpacaPrices(rest).trades("SPY", Instant.EPOCH, Instant.parse("2026-12-31T21:00:00Z")));
     }
 }

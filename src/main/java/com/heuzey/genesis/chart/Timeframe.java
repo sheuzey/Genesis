@@ -13,18 +13,19 @@ import java.util.List;
 /** How much time one candle covers. From the smallest to the largest. */
 public enum Timeframe {
 
-    M1("1m", 1), M5("5m", 5), M15("15m", 15), M30("30m", 30), H1("1h", 60), DAY("1D", 0);
+    /** Only of today, and made from the trades. */
+    S10("10s", DayTrades.SECONDS), M1("1m", 60), M5("5m", 300), M15("15m", 900), M30("30m", 1_800), H1("1h", 3_600), DAY("1D", 86_400);
 
     /** From 4 AM to 8 PM, in seconds. */
     private static final long DAY_BEGINS = 4 * 3600;
     private static final long DAY_LASTS = 16 * 3600;
 
     private final String label;
-    private final int minutes;
+    private final int seconds;
 
-    Timeframe(String label, int minutes) {
+    Timeframe(String label, int seconds) {
         this.label = label;
-        this.minutes = minutes;
+        this.seconds = seconds;
     }
 
     /** The default if the label is unknown. */
@@ -43,12 +44,12 @@ public enum Timeframe {
 
     /** Whether a candle is only a part of a day. */
     public boolean isIntraday() {
-        return minutes > 0;
+        return this != DAY;
     }
 
     /** How long a candle lasts. */
     long seconds() {
-        return this == DAY ? 86_400 : minutes * 60L;
+        return seconds;
     }
 
     /** When the candle that holds this moment began. Both are in seconds since 1970. */
@@ -85,13 +86,13 @@ public enum Timeframe {
 
     /** Candles from this day up to now, or all of them if they are of a day. They can be smaller than wanted, so {@link #join} them. */
     PriceHistory.Read read(PriceHistory history, String symbol, LocalDate from) throws Exception {
-        return this == DAY ? new PriceHistory.Read(history.days(symbol), true) : history.read(symbol, Math.min(minutes, 30), Instant.ofEpochSecond(midnight(from)));
+        return this == DAY ? new PriceHistory.Read(history.days(symbol), true) : history.read(symbol, Math.min(seconds / 60, 30), Instant.ofEpochSecond(midnight(from)));
     }
 
     /** The next candles before this moment, or none at the beginning. Join them too. */
     List<Bar> readOlder(PriceHistory history, String symbol, long before) throws Exception {
         // All days come at once.
-        return this == DAY ? List.of() : history.older().older(symbol, minutes, Instant.ofEpochSecond(before));
+        return this == DAY ? List.of() : history.older().older(symbol, seconds / 60, Instant.ofEpochSecond(before));
     }
 
     /** Puts smaller candles together. */

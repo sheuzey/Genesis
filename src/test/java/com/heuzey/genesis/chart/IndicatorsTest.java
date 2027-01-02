@@ -81,7 +81,7 @@ class IndicatorsTest {
 
     @Test
     void studiesAreSavedByName() {
-        for (Study s : List.of(Study.VOLUME, Study.VWAP, Study.MACD, Study.HALT_BANDS, Study.ema(9), Study.ema(200))) {
+        for (Study s : List.of(Study.VOLUME, Study.VWAP, Study.MACD, Study.HALT_BANDS, Study.PIVOTS, Study.ema(9), Study.ema(200))) {
             assertEquals(s, Study.of(s.label()));
         }
         for (String bad : List.of("", "EMA", "EMA 0", "EMA 1", "EMA 501", "EMA x", "RSI")) {

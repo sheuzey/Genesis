@@ -4,11 +4,15 @@ import atlantafx.base.theme.PrimerDark;
 import com.heuzey.genesis.alpaca.AlpacaNews;
 import com.heuzey.genesis.alpaca.AlpacaPrices;
 import com.heuzey.genesis.alpaca.AlpacaRest;
+import com.heuzey.genesis.alpaca.AlpacaScan;
+import com.heuzey.genesis.alpaca.AlpacaSplits;
 import com.heuzey.genesis.alpaca.AlpacaStream;
 import com.heuzey.genesis.alpaca.AlpacaTradeFeed;
 import com.heuzey.genesis.blotter.Book;
 import com.heuzey.genesis.chart.Drawings;
 import com.heuzey.genesis.connections.Connections;
+import com.heuzey.genesis.facts.MadeUpFacts;
+import com.heuzey.genesis.facts.StockFacts;
 import com.heuzey.genesis.feed.AccountFeed;
 import com.heuzey.genesis.feed.CheckedPrices;
 import com.heuzey.genesis.feed.DepthFeed;
@@ -23,6 +27,7 @@ import com.heuzey.genesis.launch.JavaSettings;
 import com.heuzey.genesis.marketnews.MarketNews;
 import com.heuzey.genesis.marketnews.MarketNewsRest;
 import com.heuzey.genesis.marketnews.MarketNewsStream;
+import com.heuzey.genesis.massive.MassiveRest;
 import com.heuzey.genesis.orders.OrderDesk;
 import com.heuzey.genesis.orders.OrderGateway;
 import com.heuzey.genesis.orders.OrderLog;
@@ -30,6 +35,11 @@ import com.heuzey.genesis.orders.OrderManager;
 import com.heuzey.genesis.orders.OrderRules;
 import com.heuzey.genesis.orders.SessionClock;
 import com.heuzey.genesis.orders.SimulatedGateway;
+import com.heuzey.genesis.scanner.HaltList;
+import com.heuzey.genesis.scanner.ListedHalts;
+import com.heuzey.genesis.scanner.ListedStocks;
+import com.heuzey.genesis.scanner.MadeUpScan;
+import com.heuzey.genesis.scanner.Scanner;
 import com.heuzey.genesis.schwab.SchwabAccount;
 import com.heuzey.genesis.schwab.SchwabAccountFeed;
 import com.heuzey.genesis.schwab.SchwabAuth;
@@ -40,12 +50,15 @@ import com.heuzey.genesis.schwab.SchwabLogin;
 import com.heuzey.genesis.schwab.SchwabPrices;
 import com.heuzey.genesis.schwab.SchwabRest;
 import com.heuzey.genesis.schwab.SchwabStream;
+import com.heuzey.genesis.sec.SecDilution;
 import com.heuzey.genesis.sec.SecNews;
 import com.heuzey.genesis.sec.SecRest;
 import com.heuzey.genesis.secrets.KeychainSecretStore;
 import com.heuzey.genesis.secrets.SecretStore;
+import com.heuzey.genesis.ui.Alarm;
 import com.heuzey.genesis.ui.Chime;
 import com.heuzey.genesis.ui.LadderWindows;
+import com.heuzey.genesis.ui.Ping;
 import com.heuzey.genesis.ui.SavedWindows;
 import javafx.application.Application;
 import javafx.application.Platform;
@@ -62,9 +75,11 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Entry point. {@code --feed=} picks the data: sip (default, all exchanges, needs a paid Alpaca plan) or iex
@@ -79,6 +94,8 @@ public class GenesisApp extends Application {
 
     /** One for real and simulated orders. */
     private static final Chime CHIME = new Chime();
+    private static final Alarm ALARM = new Alarm();
+    private static final Ping PING = new Ping();
 
     /** @param closing what to close at the end, in this order */
     private record Setup(LadderWindows.Services services, List<AutoCloseable> closing) {
@@ -150,8 +167,9 @@ public class GenesisApp extends Application {
     private static Setup replay(Launch launch) {
         ReplayFeed replay = new ReplayFeed();
         SessionClock clock = SessionClock.weekdays(startingAt(launch.time));
+        Scanner scanner = new Scanner(new MadeUpScan(), MadeUpScan::floats, replay);
         return simulated(launch, replay, replay.depth(), replay.history(), replay.news(), clock, null, null, null, () -> {
-        }, new CopyOnWriteArrayList<>());
+        }, new LadderWindows.Tools(MadeUpFacts.facts(), scanner, new HaltList(replay::halts, null, scanner), ALARM::play, PING::play), new CopyOnWriteArrayList<>());
     }
 
     /** Alpaca's made-up trades, which come at any time of the day. */
@@ -159,10 +177,10 @@ public class GenesisApp extends Application {
         SecretStore secrets = new KeychainSecretStore();
         AlpacaTradeFeed trades = trades(FeedInfo.TEST, launch, http(), secrets);
         Connections connections = new Connections(secrets, null, null, null, new Connections.Provider(trades::connection, () -> trades.connect(true)),
-                null, null, Clock.systemUTC(), ZoneId.systemDefault());
+                null, null, null, Clock.systemUTC(), ZoneId.systemDefault());
         String why = "The test feed has trades only";
         return simulated(launch, trades, DepthFeed.none(why), null, NewsFeed.none(why), SessionClock.weekdays(Clock.systemUTC()), null, null, connections, () -> {
-        }, new CopyOnWriteArrayList<>(List.of(connections)));
+        }, new LadderWindows.Tools(null, null, new HaltList(trades::halts, null, null), ALARM::play, PING::play), new CopyOnWriteArrayList<>(List.of(connections)));
     }
 
     private static HttpClient http() {
@@ -195,7 +213,22 @@ public class GenesisApp extends Application {
         AlpacaNews articles = new AlpacaNews(archive, listener -> AlpacaStream.news(http, AlpacaStream.BASE, secrets, listener),
                 () -> trades.connection() != null && trades.connection().status() == FeedEvent.Status.LIVE);
         MarketNews releases = new MarketNews(http, MarketNewsStream.ADDRESS, new MarketNewsRest(http, MarketNewsRest.BASE, secrets));
-        SecNews filings = new SecNews(new SecRest(http, SecRest.DATA, SecRest.SITE, secrets));
+        // One for the news and the signs of dilution, so that their requests go one after the other.
+        SecRest sec = new SecRest(http, SecRest.DATA, SecRest.SITE, secrets);
+        SecNews filings = new SecNews(sec);
+        MassiveRest massive = new MassiveRest(http, MassiveRest.BASE, secrets, Clock.systemUTC());
+        AlpacaSplits splits = new AlpacaSplits(archive, Clock.systemUTC());
+        StockFacts facts = new StockFacts(s -> massive.floats().get(s), s -> massive.shorts().get(s), splits, new SecDilution(sec, Clock.systemUTC()));
+        // The free plan only has the trades of one small exchange.
+        Scanner scanner = !info.hasEveryExchange() ? null : new Scanner(new AlpacaScan(archive, new ListedStocks(http, ListedStocks.LIST), splits),
+                () -> massive.floats().entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().free())), trades);
+        LadderWindows.Tools tools = new LadderWindows.Tools(facts, scanner, new HaltList(trades::halts, new ListedHalts(http, ListedHalts.LIST), scanner), ALARM::play, PING::play);
+        Runnable askAgain = () -> {
+            facts.retry();
+            if (scanner != null) {
+                scanner.retry();
+            }
+        };
         NewsFeed news = new JoinedNews(new JoinedNews.Source("Schwab", depth.news()), new JoinedNews.Source("Alpaca", articles),
                 new JoinedNews.Source("MarketNewsAPI", releases), new JoinedNews.Source("SEC", filings));
         Connections connections = new Connections(secrets, auth, new SchwabLogin(auth, launch.browser::accept), new Connections.Provider(depth::connection, () -> {
@@ -207,14 +240,21 @@ public class GenesisApp extends Application {
         }), new Connections.Provider(trades::connection, () -> {
             trades.connect(true);
             articles.retry();
+            askAgain.run();
         }), new Connections.Provider(releases::connection, releases::retry),
-                new Connections.Provider(filings::connection, filings::retry), Clock.systemUTC(), ZoneId.systemDefault());
+                new Connections.Provider(filings::connection, () -> {
+                    filings.retry();
+                    askAgain.run();
+                }), new Connections.Provider(massive::state, () -> {
+                    massive.forget();
+                    askAgain.run();
+                }), Clock.systemUTC(), ZoneId.systemDefault());
         if (launch.viewOnly) {
             OrderDesk desk = new OrderDesk(OrderGateway.none("View only"), account, new OrderRules(), clock, OrderLog.NONE,
                     OrderManager.Timing.NORMAL, "View only");
             desk.onFill(CHIME::play);
             return new Setup(new LadderWindows.Services(trades, depth, prices, news, launch.drawings, desk, null, List.of(new Book("Schwab", true, account, null)), connections, launch.javaSettings,
-                    hours::refresh, launch.browser, launch.debug),
+                    hours::refresh, launch.browser, launch.debug, tools),
                     List.of(connections, trades, depth, articles, releases, filings, desk, account, hours));
         }
         List<AutoCloseable> closing = new CopyOnWriteArrayList<>(List.of(connections, articles, releases, filings, account, hours));
@@ -233,7 +273,7 @@ public class GenesisApp extends Application {
                 return desk;
             }
         };
-        return simulated(launch, trades, depth, prices, news, clock, live, account, connections, hours::refresh, closing);
+        return simulated(launch, trades, depth, prices, news, clock, live, account, connections, hours::refresh, tools, closing);
     }
 
     private static Path logs() {
@@ -247,7 +287,8 @@ public class GenesisApp extends Application {
      * @param account the real account, or null where there is none
      */
     private static Setup simulated(Launch launch, TradeFeed trades, DepthFeed depth, PriceHistory history, NewsFeed news, SessionClock clock,
-                                   Supplier<OrderDesk> live, AccountFeed account, Connections connections, Runnable onLoad, List<AutoCloseable> closing) {
+                                   Supplier<OrderDesk> live, AccountFeed account, Connections connections, Runnable onLoad, LadderWindows.Tools tools,
+                                   List<AutoCloseable> closing) {
         SimulatedGateway broker = new SimulatedGateway(clock, Duration.ofMillis(40), 300);
         OrderDesk desk = new OrderDesk(broker, broker, new OrderRules(), clock, new OrderLog(logs(), "sim"), OrderManager.Timing.NORMAL, null);
         desk.onFill(CHIME::play);
@@ -256,7 +297,7 @@ public class GenesisApp extends Application {
         Book pretend = new Book("Simulated", false, broker, () -> desk);
         List<Book> books = account == null ? List.of(pretend) : List.of(pretend, new Book("Schwab", true, account, live));
         return new Setup(new LadderWindows.Services(trades, watched, history, news, launch.drawings, desk, live, books, connections, launch.javaSettings, onLoad,
-                launch.browser, launch.debug), closing);
+                launch.browser, launch.debug, tools), closing);
     }
 
     /** A clock that reads this time in New York now, on a weekday, and runs at normal speed. */

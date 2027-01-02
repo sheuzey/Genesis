@@ -1,5 +1,6 @@
 package com.heuzey.genesis.ui;
 
+import com.heuzey.genesis.chart.KeyLevels;
 import com.heuzey.genesis.feed.AccountFeed.Order;
 import com.heuzey.genesis.feed.AccountFeed.Position;
 import com.heuzey.genesis.feed.AccountFeed.Side;
@@ -22,18 +23,27 @@ import javafx.scene.text.TextAlignment;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
-/** Draws the ladder: Buy Orders, Bid Size, Price, Ask Size, Sell Orders, P/L. */
+/** Draws the ladder: Volume if the user wants it, Buy Orders, Bid Size, Price, Ask Size, Sell Orders, P/L. */
 final class LadderCanvas extends RowCanvas {
 
     private static final double PAD = 10;
-    /** Right edge of each column, as a share of the width. */
-    private static final double[] EDGES = {0.22, 0.37, 0.52, 0.67, 0.88, 1};
+    /** Left edge of each column, as a share of the width, and where the last one ends. The first column is the volume. */
+    private static final double[] WITHOUT_VOLUME = {0, 0, 0.22, 0.37, 0.52, 0.67, 0.88, 1};
+    private static final double[] WITH_VOLUME = {0, 0.13, 0.32, 0.45, 0.58, 0.71, 0.89, 1};
+    private static final int BUYS = 1;
+    private static final int BIDS = 2;
+    private static final int PRICES = 3;
+    private static final int ASKS = 4;
+    private static final int SELLS = 5;
+    private static final int PROFIT = 6;
 
     private static final Color PANEL = Color.web(Look.PANEL);
     private static final Color MARKET = Color.web("#6e7681");
@@ -50,6 +60,12 @@ final class LadderCanvas extends RowCanvas {
     /** As faint as the average cost. */
     private static final double LEVEL_ROW = 0.22;
     private static final Font TAG = Font.font("System", FontWeight.BOLD, 9);
+
+    private static final Color KEY_LEVEL = Color.web(Look.KEY_LEVEL);
+    private static final Color KEY_LEVEL_ROW = Color.web(Look.KEY_LEVEL, 0.1);
+    private static final Color PIVOT = Color.web(Look.PIVOT);
+    private static final Color PIVOT_ROW = Color.web(Look.PIVOT, 0.1);
+    private static final Color VOLUME_BAR = Color.web("#264a73");
 
     private static final Color HALT = Color.web(Look.HALT);
     private static final Color HALT_ROW = Color.web(Look.HALT, 0.2);
@@ -72,12 +88,40 @@ final class LadderCanvas extends RowCanvas {
     record Ghost(Side side, int row, String label, boolean blocked, long shares, long price) {
     }
 
-    /** The prices that the user marked on a chart, in the color they have there. */
-    record Levels(List<Long> prices, Color color) {
+    /**
+     * @param prices that the user marked on a chart
+     * @param color  the one they have there
+     * @param key    those that Genesis finds by itself
+     * @param pivots those that it finds in the candles of the charts
+     */
+    record Levels(List<Long> prices, Color color, List<KeyLevels.Level> key, List<KeyLevels.Level> pivots) {
     }
+
+    /**
+     * @param byPrice the shares that traded today at each price in view
+     * @param isWhole false while trades from earlier today are still missing
+     */
+    record Volume(Map<Long, Long> byPrice, boolean isWhole) {
+    }
+
+    private double[] edges = WITHOUT_VOLUME;
 
     LadderCanvas() {
         setMinSize(360, 120);
+    }
+
+    boolean showsVolume() {
+        return edges == WITH_VOLUME;
+    }
+
+    void showVolume(boolean on) {
+        edges = on ? WITH_VOLUME : WITHOUT_VOLUME;
+        redraw();
+    }
+
+    private boolean isIn(int column, double x) {
+        double at = x / getWidth();
+        return at >= edges[column] && at < edges[column + 1];
     }
 
     /** The row under a point, or -1. */
@@ -88,18 +132,16 @@ final class LadderCanvas extends RowCanvas {
 
     /** The side a click at this point trades, or null outside the two size columns. */
     Side sizeColumn(double x) {
-        double at = x / getWidth();
-        return at >= EDGES[0] && at < EDGES[1] ? Side.BUY : at >= EDGES[2] && at < EDGES[3] ? Side.SELL : null;
+        return isIn(BIDS, x) ? Side.BUY : isIn(ASKS, x) ? Side.SELL : null;
     }
 
     /** The side whose order bubbles are at this point, or null. */
     Side orderColumn(double x) {
-        double at = x / getWidth();
-        return at >= 0 && at < EDGES[0] ? Side.BUY : at >= EDGES[3] && at < EDGES[4] ? Side.SELL : null;
+        return isIn(BUYS, x) ? Side.BUY : isIn(SELLS, x) ? Side.SELL : null;
     }
 
     boolean onClose(double x) {
-        double right = orderColumn(x) == Side.BUY ? getWidth() * EDGES[0] : getWidth() * EDGES[4];
+        double right = getWidth() * edges[(orderColumn(x) == Side.BUY ? BUYS : SELLS) + 1];
         return x >= right - CLOSE;
     }
 
@@ -116,6 +158,7 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /**
+     * @param volume   only used if there is a column for it
      * @param halt     the prices that matter during a halt, or none
      * @param position used to mark orders that no longer fit it, or null if unknown
      * @param flash   row to light up, or -1
@@ -126,40 +169,45 @@ final class LadderCanvas extends RowCanvas {
      * @param silent  whether there is no depth because Schwab stopped sending it
      * @param message shown instead of prices while there are none
      */
-    void draw(LadderGrid grid, Depth depth, Top top, Levels levels, List<Halt.Level> halt, List<Order> orders, Position position, Session session, int hover,
+    void draw(LadderGrid grid, Depth depth, Top top, Volume volume, Levels levels, List<Halt.Level> halt, List<Order> orders, Position position, Session session, int hover,
               int flash, Ghost ghost, String dragged, boolean silent, String message) {
         GraphicsContext g = graphics();
         double w = getWidth();
         double h = getHeight();
-        double buyEnd = Math.floor(w * EDGES[0]);
-        double bidEnd = Math.floor(w * EDGES[1]);
-        double priceEnd = Math.floor(w * EDGES[2]);
-        double askEnd = Math.floor(w * EDGES[3]);
-        double sellEnd = Math.floor(w * EDGES[4]);
+        double buyStart = Math.floor(w * edges[BUYS]);
+        double buyEnd = Math.floor(w * edges[BIDS]);
+        double bidEnd = Math.floor(w * edges[PRICES]);
+        double priceEnd = Math.floor(w * edges[ASKS]);
+        double askEnd = Math.floor(w * edges[SELLS]);
+        double sellEnd = Math.floor(w * edges[PROFIT]);
 
         g.setFill(BACKGROUND);
         g.fillRect(0, 0, w, h);
         g.setTextBaseline(VPos.CENTER);
         if (grid.placed()) {
             rows(g, grid, depth, top, hover, w, buyEnd, bidEnd, priceEnd, askEnd);
+            if (showsVolume()) {
+                volume(g, grid, volume, buyStart);
+            }
             boolean held = position != null && position.shares().signum() != 0;
             boolean preview = position != null && ghost != null && ghost.shares() != 0;
             if (held || preview) {
                 profit(g, grid, position, preview ? ghost : null, sellEnd, w);
             }
             if (held) {
-                average(g, grid, top, position, bidEnd, sellEnd, w);
+                average(g, grid, top, position, buyStart, bidEnd, priceEnd, sellEnd);
             }
-            levels(g, grid, levels, bidEnd, priceEnd, sellEnd);
-            halt(g, grid, halt, buyEnd, bidEnd, sellEnd);
+            named(g, grid, levels, buyStart, askEnd, sellEnd);
+            levels(g, grid, levels, buyStart, bidEnd, priceEnd, sellEnd);
+            halt(g, grid, halt, buyStart, buyEnd, bidEnd, sellEnd);
             if (flash >= 0) {
                 g.setFill(FLASH);
                 g.fillRect(0, HEADER + flash * ROW, w, ROW - 1);
             }
-            bubbles(g, grid, orders, position, session, dragged, Side.BUY, 0, buyEnd);
+            bubbles(g, grid, orders, position, session, dragged, Side.BUY, buyStart, buyEnd);
             bubbles(g, grid, orders, position, session, dragged, Side.SELL, askEnd, sellEnd);
             if (ghost != null) {
-                ghost(g, ghost, ghost.side() == Side.BUY ? 0 : askEnd, ghost.side() == Side.BUY ? buyEnd : sellEnd);
+                ghost(g, ghost, ghost.side() == Side.BUY ? buyStart : askEnd, ghost.side() == Side.BUY ? buyEnd : sellEnd);
             }
         }
         if (!message.isEmpty()) {
@@ -169,7 +217,10 @@ final class LadderCanvas extends RowCanvas {
 
         g.setFill(BACKGROUND);
         g.fillRect(0, 0, w, HEADER);
-        header(g, "BUY ORDERS", 0, buyEnd);
+        if (showsVolume()) {
+            header(g, volume.isWhole() ? "VOLUME" : "LOADING…", 0, buyStart);
+        }
+        header(g, "BUY ORDERS", buyStart, buyEnd);
         if (silent) {
             // In the header, so that nothing on the ladder moves.
             g.setFill(SILENT);
@@ -241,16 +292,48 @@ final class LadderCanvas extends RowCanvas {
         }
     }
 
+    /** The shares that traded today at the prices of each row. */
+    private static void volume(GraphicsContext g, LadderGrid grid, Volume volume, double to) {
+        Map<Long, Long> byRow = new HashMap<>();
+        volume.byPrice().forEach((price, shares) -> byRow.merge(grid.indexOf(grid.rowOf(price)), shares, Long::sum));
+        long most = byRow.values().stream().mapToLong(Long::longValue).max().orElse(0);
+        byRow.forEach((index, shares) -> {
+            if (index >= 0 && index < grid.rows()) {
+                double y = HEADER + index * ROW;
+                g.setFill(VOLUME_BAR);
+                g.fillRect(0, y, Math.max(1, (to - 2) * shares / most), ROW - 1);
+                text(g, NUMBERS, TEXT, TextAlignment.RIGHT, Look.brief(shares), to - 6, y + ROW / 2, to - 8);
+            }
+        });
+    }
+
+    /** Names the rows of the prices that many traders watch, and of those where the stock turned. The names stand beside the sell orders, away from those of the average cost and of halts. */
+    private static void named(GraphicsContext g, LadderGrid grid, Levels levels, double from, double askEnd, double to) {
+        // Zoomed out, several can share a row, and the high of the day is often that of pre-market.
+        Map<Long, String> names = new TreeMap<>();
+        levels.key().forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.name(), (a, b) -> a + ", " + b));
+        Set<Long> key = Set.copyOf(names.keySet());
+        levels.pivots().forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.name(), (a, b) -> a + ", " + b));
+        names.forEach((index, name) -> {
+            if (index >= 0 && index < grid.rows()) {
+                double y = HEADER + index * ROW;
+                g.setFill(key.contains(index) ? KEY_LEVEL_ROW : PIVOT_ROW);
+                g.fillRect(from, y, to - from, ROW - 1);
+                text(g, TAG, key.contains(index) ? KEY_LEVEL : PIVOT, TextAlignment.LEFT, name, askEnd + 6, y + ROW / 2, to - askEnd - 10);
+            }
+        });
+    }
+
     /** Highlights the row of the average cost. */
-    private static void average(GraphicsContext g, LadderGrid grid, Top top, Position position, double bidEnd, double from, double to) {
+    private static void average(GraphicsContext g, LadderGrid grid, Top top, Position position, double from, double bidEnd, double priceEnd, double to) {
         long index = grid.indexOf(grid.rowOf(Px.of(position.averagePrice())));
         // Beside the price if there is room for both, otherwise at the left edge.
-        boolean roomy = (EDGES[2] - EDGES[1]) * to >= 112;
-        double tag = roomy ? bidEnd + 4 : 4;
+        boolean roomy = priceEnd - bidEnd >= 112;
+        double tag = roomy ? bidEnd + 4 : from + 4;
         if (index >= 0 && index < grid.rows()) {
             double y = HEADER + index * ROW;
             g.setFill(AVERAGE_ROW);
-            g.fillRect(0, y, from, ROW - 1);
+            g.fillRect(from, y, to - from, ROW - 1);
             boolean onMarket = roomy && top != null && top.last() > 0 && grid.indexOf(grid.rowOf(top.last())) == index;
             text(g, TAG, onMarket ? BRIGHT : AVERAGE, TextAlignment.LEFT, "AVG", tag, y + ROW / 2, 24);
         } else {
@@ -262,13 +345,13 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /** Highlights the rows of the user's price levels, with a frame that also shows on the market's row and the average cost. */
-    private static void levels(GraphicsContext g, LadderGrid grid, Levels levels, double bidEnd, double priceEnd, double to) {
+    private static void levels(GraphicsContext g, LadderGrid grid, Levels levels, double from, double bidEnd, double priceEnd, double to) {
         // Zoomed out, several can share a row.
         for (long index : levels.prices().stream().map(price -> grid.indexOf(grid.rowOf(price))).distinct().toList()) {
             if (index >= 0 && index < grid.rows()) {
                 double y = HEADER + index * ROW;
                 g.setFill(levels.color().deriveColor(0, 1, 1, LEVEL_ROW));
-                g.fillRect(0, y, to, ROW - 1);
+                g.fillRect(from, y, to - from, ROW - 1);
                 g.setStroke(levels.color());
                 g.setLineWidth(2);
                 g.strokeRect(bidEnd + 1, y + 1, priceEnd - bidEnd - 2, ROW - 3);
@@ -278,7 +361,7 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /** The rows of the prices that matter for the reopening, each with its name, and a line beside the prices in between. */
-    private static void halt(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double buyEnd, double bidEnd, double to) {
+    private static void halt(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double from, double buyEnd, double bidEnd, double to) {
         // Zoomed out, several can share a row.
         Map<Long, String> names = new TreeMap<>();
         levels.forEach(l -> names.merge(grid.indexOf(grid.rowOf(l.price())), l.mark().label(), (a, b) -> a + ", " + b));
@@ -286,11 +369,11 @@ final class LadderCanvas extends RowCanvas {
             if (index >= 0 && index < grid.rows()) {
                 double y = HEADER + index * ROW;
                 g.setFill(HALT_ROW);
-                g.fillRect(0, y, to, ROW - 1);
-                text(g, TAG, HALT, TextAlignment.LEFT, name, 6, y + ROW / 2, buyEnd - 8);
+                g.fillRect(from, y, to - from, ROW - 1);
+                text(g, TAG, HALT, TextAlignment.LEFT, name, from + 6, y + ROW / 2, buyEnd - from - 8);
             }
         });
-        haltOutOfSight(g, grid, levels, buyEnd);
+        haltOutOfSight(g, grid, levels, from, buyEnd);
         if (levels.size() > 1) {
             long top = Math.max(0, levels.stream().mapToLong(l -> grid.indexOf(grid.rowOf(l.price()))).min().orElseThrow());
             long bottom = Math.min(grid.rows() - 1, levels.stream().mapToLong(l -> grid.indexOf(grid.rowOf(l.price()))).max().orElseThrow());
@@ -302,15 +385,15 @@ final class LadderCanvas extends RowCanvas {
     }
 
     /** Points toward the others. Not on the first and the last row, where the number of orders out of sight is. */
-    private static void haltOutOfSight(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double buyEnd) {
+    private static void haltOutOfSight(GraphicsContext g, LadderGrid grid, List<Halt.Level> levels, double from, double buyEnd) {
         int above = 1;
         int below = grid.rows() - 2;
         for (Halt.Level l : levels) {
             long index = grid.indexOf(grid.rowOf(l.price()));
             if (index < 0) {
-                text(g, TAG, HALT, TextAlignment.LEFT, "▲ " + l.mark().label() + " " + Px.format(l.price()), 6, HEADER + (above++ + 0.5) * ROW, buyEnd - 8);
+                text(g, TAG, HALT, TextAlignment.LEFT, "▲ " + l.mark().label() + " " + Px.format(l.price()), from + 6, HEADER + (above++ + 0.5) * ROW, buyEnd - from - 8);
             } else if (index >= grid.rows()) {
-                text(g, TAG, HALT, TextAlignment.LEFT, "▼ " + l.mark().label() + " " + Px.format(l.price()), 6, HEADER + (below-- + 0.5) * ROW, buyEnd - 8);
+                text(g, TAG, HALT, TextAlignment.LEFT, "▼ " + l.mark().label() + " " + Px.format(l.price()), from + 6, HEADER + (below-- + 0.5) * ROW, buyEnd - from - 8);
             }
         }
     }

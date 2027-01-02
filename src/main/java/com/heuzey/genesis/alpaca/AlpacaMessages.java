@@ -1,6 +1,7 @@
 package com.heuzey.genesis.alpaca;
 
 import com.heuzey.genesis.feed.FeedEvent;
+import com.heuzey.genesis.feed.HaltCodes;
 import com.heuzey.genesis.feed.HaltTracker;
 import com.heuzey.genesis.feed.Px;
 import com.heuzey.genesis.feed.ShareClass;
@@ -23,7 +24,7 @@ final class AlpacaMessages {
         String exchange = m.path("x").asString("");
         return switch (type) {
             case "t" -> new FeedEvent.Trade(symbol, m.path("i").asLong(), exchange, number(m, "p"), number(m, "s"),
-                    time(m), at, setsLast(m));
+                    time(m), at, setsLast(m), atMarket(m));
             case "q" -> new FeedEvent.Quote(symbol, quoted(m, "bp"), quoted(m, "ap"), m.path("bs").asLong(0), m.path("as").asLong(0), time(m), at);
             case "c" -> new FeedEvent.Correction(symbol, exchange, m.path("oi").asLong(), m.path("ci").asLong(),
                     number(m, "cp"), number(m, "cs"));
@@ -56,8 +57,10 @@ final class AlpacaMessages {
         return isNew(trade) && trade.path("c").valueStream().noneMatch(c -> NOT_LAST.contains(c.asString("")));
     }
 
-    /** The reasons that mean a volatility pause, on both tapes. */
-    private static final Set<String> VOLATILITY = Set.of("M", "LUDP", "LUDS", "T5", "T7");
+    /** An odd lot does not set the last price, but it is a trade like any other. */
+    static boolean atMarket(JsonNode trade) {
+        return isNew(trade) && trade.path("c").valueStream().map(c -> c.asString("")).noneMatch(c -> !c.equals("I") && NOT_LAST.contains(c));
+    }
 
     /**
      * The messages that are about halts. An "imbalance" is not one: Alpaca only gives a price, without any shares, and its
@@ -78,29 +81,12 @@ final class AlpacaMessages {
 
     /** The codes are those of the two tapes: numbers for NYSE and the smaller exchanges, letters for Nasdaq. The others are not about halts. */
     private static boolean status(HaltTracker tracker, String code, String reason, String text, Instant at) {
-        boolean volatility = code.equals("P") || VOLATILITY.contains(reason);
+        boolean volatility = code.equals("P") || HaltCodes.isVolatility(reason);
         return switch (code) {
-            case "2", "H", "P" -> tracker.halted(volatility ? "Volatility pause" : reason(reason, text), volatility, at);
-            case "Q" -> tracker.quoting(reason(reason, text), at);
+            case "2", "H", "P" -> tracker.halted(volatility ? "Volatility pause" : HaltCodes.reason(reason, text), volatility, at);
+            case "Q" -> tracker.quoting(HaltCodes.reason(reason, text), at);
             case "3", "T" -> tracker.trading(at);
             default -> false;
-        };
-    }
-
-    private static String reason(String code, String text) {
-        return switch (code) {
-            case "T1", "P" -> "News pending";
-            case "T2", "D" -> "News released";
-            case "T3" -> "News released, reopening is set";
-            case "T6" -> "Unusual market activity";
-            case "T12", "A" -> "The exchange asked the company for information";
-            case "H10" -> "Suspended by the SEC";
-            case "I" -> "Order imbalance";
-            case "IPO1", "IPOQ", "IPOE" -> "New listing, not trading yet";
-            case "MWC1", "1" -> "Market-wide halt, level 1";
-            case "MWC2", "2" -> "Market-wide halt, level 2";
-            case "MWC3", "3" -> "Market-wide halt, level 3";
-            default -> text;
         };
     }
 

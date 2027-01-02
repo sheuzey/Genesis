@@ -127,7 +127,7 @@ final class BlotterWindow {
             if (exporter != null) {
                 exporter.close();
             }
-            windows.blotterClosed();
+            windows.toolClosed();
         });
     }
 
