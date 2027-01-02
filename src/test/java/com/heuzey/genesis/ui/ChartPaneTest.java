@@ -19,6 +19,7 @@ import javafx.event.Event;
 import javafx.event.EventType;
 import javafx.geometry.Point2D;
 import javafx.scene.Scene;
+import javafx.scene.canvas.Canvas;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.TextField;
@@ -396,6 +397,63 @@ class ChartPaneTest {
         drag(FREE, height(levels.getFirst() / 10_000.0), height(130));
         assertEquals(130, saved(new Drawings(folder.resolve("drawings.json"), "real")).getFirst() / 10_000.0, 0.5);
         assertEquals(1, saved(drawings).size());
+    }
+
+    @Test
+    void aClickThatSlipsSelectsTheLineAndDoesNotMoveIt() throws Exception {
+        openForTheMouse();
+        double y = height(120.03) + 3;
+        mouse(MouseEvent.MOUSE_MOVED, FREE, y, false);
+        mouse(MouseEvent.MOUSE_PRESSED, FREE, y, false);
+        mouse(MouseEvent.MOUSE_DRAGGED, FREE + 2, y - 2, false);
+        mouse(MouseEvent.MOUSE_RELEASED, FREE + 2, y - 2, false);
+        frame();
+        assertEquals("p120.03", ask("[...picked].join()"));
+        assertEquals(List.of(), saved(drawings));
+        untilFound(ALL);
+    }
+
+    @Test
+    void draggingALevelSidewaysMovesTheChart() throws Exception {
+        openForTheMouse();
+        ask("chart.timeScale().setVisibleLogicalRange({from: 30, to: 52})");
+        until("the newest candles only", () -> {
+            frame();
+            return ((Number) ask("chart.timeScale().getVisibleLogicalRange().from")).doubleValue() > 25 && ask("prices(foundHere()).includes(120.03)").equals(true);
+        });
+        String view = "chart.timeScale().getVisibleLogicalRange().from";
+        double y = height(120.03), before = ((Number) ask(view)).doubleValue();
+        mouse(MouseEvent.MOUSE_MOVED, 300, y, false);
+        mouse(MouseEvent.MOUSE_PRESSED, 300, y, false);
+        for (int x = 300; x <= 500; x += 10) {
+            mouse(MouseEvent.MOUSE_DRAGGED, x, y + 1, false);
+        }
+        mouse(MouseEvent.MOUSE_RELEASED, 500, y + 1, false);
+        until("the older candles", () -> {
+            frame();
+            return ((Number) ask(view)).doubleValue() < before - 3;
+        });
+        assertEquals(List.of(), saved(drawings));
+        untilFound(ALL);
+        // The mouse is free again.
+        assertEquals("true true 0", ask("[drag === null, pressed === null, picked.size].join(' ')"));
+    }
+
+    @Test
+    void aClickInTheLadderEndsTheSelection() throws Exception {
+        openForTheMouse();
+        // Like the ladder's, it does not take the keyboard.
+        Canvas ladder = new Canvas(10, 10);
+        ladder.setManaged(false);
+        Fx.run(() -> pane.getChildren().add(ladder));
+        clickAt(FREE, height(120.03), false);
+        assertEquals(1, ask("picked.size"));
+        Fx.run(() -> Event.fireEvent(ladder, new MouseEvent(MouseEvent.MOUSE_PRESSED, 1, 1, 1, 1, MouseButton.PRIMARY, 1,
+                false, false, false, false, true, false, false, false, false, true, null)));
+        assertEquals(0, ask("picked.size"));
+        press(KeyCode.BACK_SPACE);
+        untilFound(ALL);
+        assertEquals(Set.of(), drawings.hiddenPivots("AAPL"));
     }
 
     @Test

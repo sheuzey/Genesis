@@ -113,6 +113,10 @@ let touched = {x: 0, y: 0};
 let picked = new Set();
 /** Where the mouse went down beside all shapes, or null. */
 let pressed = null;
+/** Within this many pixels of where the mouse went down it is a click, and nothing moves. */
+const SLIP = 4;
+/** True while the library gets a press that a shape had first. */
+let passing = false;
 
 /** The point of a candle that the mouse has caught, with its name, or null. */
 let caught = null;
@@ -1478,7 +1482,22 @@ const hold = e => {
     e.stopPropagation();
 };
 
+/** The user drags a level sideways, where it cannot go: that moves the chart, as it does beside the lines. */
+function pass() {
+    const {target, clientX, clientY, screenX, screenY} = drag.press;
+    drag = null;
+    pointAt(null);
+    refresh();
+    get('chart').classList.remove('grab');
+    passing = true;
+    target.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, view: window, detail: 1, buttons: 1, clientX, clientY, screenX, screenY}));
+    passing = false;
+}
+
 document.addEventListener('mousedown', e => {
+    if (passing) {
+        return;
+    }
     drew = tool !== null || e.detail > 1 && drew;
     const at = chart && !isButton(e.target) ? mouse(e) : null;
     if (!at || e.button !== 0) {
@@ -1507,7 +1526,7 @@ document.addEventListener('mousedown', e => {
         pickAlso(hit.shape);
     } else if (hit) {
         hold(e);
-        drag = {...hit, at, before: JSON.stringify(hit.shape)};
+        drag = {...hit, at, press: e, moves: false, before: JSON.stringify(hit.shape)};
         pointAt(hit.shape, at);
         // Takes it out of what stays as it is during the drag.
         refresh();
@@ -1523,7 +1542,17 @@ document.addEventListener('mousemove', e => {
         return;
     }
     if (drag) {
-        const s = drag.shape, was = JSON.parse(drag.before);
+        const s = drag.shape, was = JSON.parse(drag.before), right = Math.abs(at.x - drag.at.x), up = Math.abs(at.y - drag.at.y);
+        if (!drag.moves) {
+            if (Math.hypot(right, up) < SLIP) {
+                return;
+            }
+            if (drag.part === 'level' && right > up) {
+                pass();
+                return;
+            }
+            drag.moves = true;
+        }
         if (drag.part === 'level') {
             s.price = aim(e, at)[1];
         } else if (drag.part === 'both') {
@@ -1564,14 +1593,13 @@ document.addEventListener('mousemove', e => {
 
 document.addEventListener('mouseup', e => {
     if (drag) {
-        const {shape, part, before} = drag;
+        const {shape, part, before, moves} = drag;
         drag = null;
         caught = null;
         if (JSON.stringify(shape) !== before) {
             const end = shape.ends && shape.ends[part === 'from' ? 0 : 1];
             alert('drawing ' + part + ' ' + shape.id + ' ' + (part === 'level' ? shape.price.toFixed(4) : words(part === 'both' ? shape.ends : [end])));
-        } else {
-            // A click without a move.
+        } else if (!moves) {
             pick([shape.id]);
         }
         pointAt(shape, mouse(e, true));
@@ -1588,7 +1616,7 @@ document.addEventListener('mouseup', e => {
     } else if (pressed && !e.shiftKey) {
         const at = mouse(e, true);
         // A click beside all lines. After a drag the user only looks at another part of the chart, to select more there.
-        if (at && Math.hypot(at.x - pressed.x, at.y - pressed.y) < 4) {
+        if (at && Math.hypot(at.x - pressed.x, at.y - pressed.y) < SLIP) {
             unpick();
         }
     }

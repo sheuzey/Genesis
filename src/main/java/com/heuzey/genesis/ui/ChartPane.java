@@ -20,6 +20,7 @@ import com.heuzey.genesis.net.Json;
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
 import javafx.concurrent.Worker;
+import javafx.event.EventHandler;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -31,6 +32,7 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.web.WebEngine;
@@ -85,6 +87,11 @@ final class ChartPane extends DockedPane {
     /** Whether lines are selected on the page. Then the page has the keyboard, as after every click on it. */
     private boolean picked;
     private final InvalidationListener onFocus = o -> keyboardMoved();
+    private final EventHandler<MouseEvent> onPress = e -> {
+        if (e.getTarget() != web) {
+            unpick();
+        }
+    };
     /** When the page was last loaded again because of a problem, or null. */
     private Long restarted;
     /** True while the page puts a tool away by itself. */
@@ -224,9 +231,11 @@ final class ChartPane extends DockedPane {
         sceneProperty().addListener((o, before, now) -> {
             if (before != null) {
                 before.focusOwnerProperty().removeListener(onFocus);
+                before.removeEventFilter(MouseEvent.MOUSE_PRESSED, onPress);
             }
             if (now != null) {
                 now.focusOwnerProperty().addListener(onFocus);
+                now.addEventFilter(MouseEvent.MOUSE_PRESSED, onPress);
             }
         });
         for (Label l : List.of(message, older)) {
@@ -333,9 +342,15 @@ final class ChartPane extends DockedPane {
         }
     }
 
-    /** Only one chart has selected lines, and none while the user types. */
+    /** Only one chart has selected lines, and none while the user types or works elsewhere. A click in the ladder leaves the keyboard here. */
     private void keyboardMoved() {
-        if (picked && ready && getScene() != null && getScene().getFocusOwner() != web) {
+        if (getScene() != null && getScene().getFocusOwner() != web) {
+            unpick();
+        }
+    }
+
+    private void unpick() {
+        if (picked && ready) {
             call("unpick", "");
         }
     }
